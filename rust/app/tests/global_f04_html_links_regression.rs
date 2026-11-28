@@ -38,8 +38,8 @@ fn every_shipped_html_has_both_exact_links() {
             has_pair(&html, GITHUB_URL, "github star me"),
             "{rel}: github pair missing"
         );
-        assert_eq!(html.matches(LINKEDIN_URL).count(), 1, "{rel}: linkedin URL count");
-        assert_eq!(html.matches(GITHUB_URL).count(), 1, "{rel}: github URL count");
+        assert_eq!(html.matches(&format!("href=\"{LINKEDIN_URL}\"")).count(), 1, "{rel}: linkedin href count");
+        assert_eq!(html.matches(&format!("href=\"{GITHUB_URL}\"")).count(), 1, "{rel}: github href count");
     }
 }
 

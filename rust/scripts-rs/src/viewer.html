@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ · github star me → https://github.com/walsykerem/walsy-3d -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>walsy-3d Turntable</title>
@@ -81,10 +82,12 @@ const DEG = Math.PI / 180;
 const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
 const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
+const Q = new URLSearchParams(location.search);
+const qnum = (key, fallback) => Q.has(key) ? Number(Q.get(key)) : fallback;
 const DEFAULTS = {
-  angle: 35, squash: 0.75, spacing: 1, scale: 6, slices: 0, // 0 = embedded strip's slice count
-  playing: true, time: 40, sun: 315, light: true, shadow: true, outline: true,
-  mode: 'stack'
+  angle: qnum('angle', 35), squash: qnum('squash', 0.75), spacing: qnum('spacing', 1), scale: qnum('scale', 6), slices: qnum('slices', 0), // 0 = embedded strip's slice count
+  playing: Q.get('playing') !== '0', time: qnum('time', 40), sun: qnum('sun', 315), light: true, shadow: true, outline: true,
+  mode: Q.get('mode') || 'stack'
 };
 const state = { ...DEFAULTS, dirty: true, lastMs: 0 };
 const ids = ['title','meta','readout','play','restart','angle','angleOut','squash','squashOut','spacing','spacingOut','scale','scaleOut','slices','time','timeOut','sun','sunOut','chkLight','chkShadow','chkOutline','mode','file','export','stage','view'];
