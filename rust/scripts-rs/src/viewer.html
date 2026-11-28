@@ -849,6 +849,7 @@ async function boot(){
   layout();
   sync();
   walsyDrawFrame();
+  document.documentElement.dataset.walsyReady = String(((Math.round(state.angle) % 360) + 360) % 360);
 }
 
 boot().catch(err => { els.readout.textContent = 'Load failed: ' + err.message; });
