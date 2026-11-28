@@ -849,9 +849,13 @@ async function boot(){
   layout();
   sync();
   walsyDrawFrame();
+  document.documentElement.dataset.walsyRender = 'ok';
 }
 
-boot().catch(err => { els.readout.textContent = 'Load failed: ' + err.message; });
+boot().catch(err => {
+  document.documentElement.dataset.walsyRender = 'error';
+  els.readout.textContent = 'Load failed: ' + err.message;
+});
 requestAnimationFrame(walsyTick);
 </script>
 </body>

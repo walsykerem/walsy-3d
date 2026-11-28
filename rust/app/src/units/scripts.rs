@@ -785,6 +785,23 @@ fn render_angle(dir: &Path, preset: &str, angle: i32) -> Result<(String, String,
             output.status
         ));
     }
+    let dom = Command::new(&chrome)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=720,540",
+            "--virtual-time-budget=1500",
+            "--dump-dom",
+            &url,
+        ])
+        .output()
+        .map_err(|e| format!("chrome dom check spawn failed: {e}"))?;
+    let dom_text = String::from_utf8_lossy(&dom.stdout);
+    if !dom_text.contains("data-walsy-render=\"ok\"") {
+        return Err(format!("chrome angle {angle}: viewer did not report a successful render"));
+    }
     Ok((command, shot.display().to_string(), elapsed_us))
 }
 
