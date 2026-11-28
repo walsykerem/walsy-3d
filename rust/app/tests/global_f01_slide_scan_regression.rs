@@ -10,7 +10,7 @@ fn failures(html: &str) -> Vec<&'static str> {
         out.push("angle-derived scan index helper");
     }
     if !html.contains("return Math.floor((((state.angle % 360) + 360) % 360) * n / 360) % n;") {
-        out.push("scan index derived from view angle");
+        out.push("scan index tied to view angle");
     }
     if html.contains("state.scan") {
         out.push("no competing scan timer or phase");
@@ -75,7 +75,7 @@ fn negative_control_old_wobbly_viewer_fails() {
     for expected in [
         "pixel-snapped slice lift",
         "pixel-snapped ground lift",
-        "scan index derived from view angle",
+        "scan index tied to view angle",
         "no competing scan timer or phase",
         "restart keeps the angle-derived scan phase",
     ] {

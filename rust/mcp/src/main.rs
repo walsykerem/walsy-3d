@@ -76,7 +76,7 @@ fn tools() -> Vec<Value> {
                 "properties": {
                     "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
                     "out": {"type": "string", "description": "Path for the carved slice strip"},
-                    "compose": {"type": "string", "enum": ["apple", "banana", "orange"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
+                    "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
                     "side_nose": {"type": "string", "enum": ["auto", "left", "right"]},
@@ -289,7 +289,7 @@ mod tests {
             .find(|t| t["name"] == "walsy_carve")
             .unwrap();
         let compose = &carve["inputSchema"]["properties"]["compose"];
-        assert_eq!(compose["enum"], json!(["apple", "banana", "orange"]));
+        assert_eq!(compose["enum"], json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye"]));
     }
 
     #[test]

@@ -3,7 +3,9 @@
 
 use std::f64::consts::PI;
 
-pub const PRESETS: &[&str] = &["apple", "banana", "orange"];
+pub const PRESETS: &[&str] = &[
+    "apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye",
+];
 
 pub struct PresetDefaults {
     pub slices: i64,
@@ -41,6 +43,50 @@ pub fn defaults(kind: &str) -> Option<PresetDefaults> {
             dark_thresh: 70,
             bg_tol: 28,
         },
+        "grape" => PresetDefaults {
+            slices: 40,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.12,
+            rounded: true,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
+        "koltuk" => PresetDefaults {
+            slices: 40,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.2,
+            rounded: false,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
+        "sandalye" => PresetDefaults {
+            slices: 32,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.2,
+            rounded: false,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
+        "pear" => PresetDefaults {
+            slices: 40,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.12,
+            rounded: true,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
         "orange" => PresetDefaults {
             slices: 64,
             top_nose: "down",
@@ -61,7 +107,11 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     match kind {
         "apple" => Ok(apple_sheet()),
         "banana" => Ok(banana_sheet()),
+        "grape" => Ok(grape_sheet()),
+        "koltuk" => Ok(furniture_sheet("koltuk")),
+        "sandalye" => Ok(furniture_sheet("sandalye")),
         "orange" => Ok(orange_sheet()),
+        "pear" => Ok(pear_sheet()),
         _ => Err(format!(
             "unknown sheet preset '{kind}' (choose from {})",
             PRESETS.join(", ")
@@ -459,6 +509,388 @@ fn banana_sheet() -> (usize, usize, Vec<[u8; 4]>) {
     (w, h, px)
 }
 
+// Grape: four analytic views of one bunch; berry, stem and leaf stay separate primitives.
+// Bağlantılar: https://www.linkedin.com/in/kerem-urhan-225870436/ — https://github.com/walsykerem/walsy-3d
+const G_W: usize = 40;
+const G_H: usize = 40;
+const G_GAP: usize = 48;
+const G_BG: [u8; 4] = [0, 0, 0, 0];
+const G_OUTLINE: [u8; 4] = [44, 16, 58, 255];
+const G_STEM: [u8; 4] = [96, 66, 30, 255];
+const G_LEAF: [u8; 4] = [74, 138, 58, 255];
+const G_TONES: [[u8; 4]; 4] = [
+    [82, 32, 124, 255],
+    [116, 48, 158, 255],
+    [152, 72, 186, 255],
+    [190, 112, 210, 255],
+];
+const G_VIEWS: [&str; 4] = ["TOP", "SIDE", "FRONT", "BACK"];
+const G_BERRIES: [[i32; 3]; 8] = [
+    [20, 16, 6],
+    [13, 21, 6],
+    [27, 21, 6],
+    [20, 24, 6],
+    [9, 28, 5],
+    [31, 28, 5],
+    [15, 32, 6],
+    [25, 32, 6],
+];
+
+pub fn grape_berry(x: i32, y: i32, cx: i32, cy: i32, r: i32) -> bool {
+    let dx = x - cx;
+    let dy = y - cy;
+    dx * dx + dy * dy <= r * r
+}
+
+// Berry index, centre and radius under the cursor; side views nudge alternating berries.
+pub fn grape_berry_at(x: i32, y: i32, top: bool) -> Option<(usize, i32, i32, i32)> {
+    for (i, b) in G_BERRIES.iter().enumerate() {
+        let cx = b[0] + if top { 0 } else { (i % 2) as i32 };
+        if grape_berry(x, y, cx, b[1], b[2]) {
+            return Some((i, cx, b[1], b[2]));
+        }
+    }
+    None
+}
+
+pub fn grape_stem(x: i32, y: i32) -> bool {
+    (19..=21).contains(&x) && (2..=10).contains(&y)
+}
+
+pub fn grape_leaf(x: i32, y: i32, top: bool) -> bool {
+    if top {
+        (23..=30).contains(&x)
+            && (4..=10).contains(&y)
+            && (x - 23) * (x - 23) + (y - 7) * (y - 7) <= 12
+    } else {
+        (10..=17).contains(&x)
+            && (3..=8).contains(&y)
+            && (x - 13) * (x - 13) + (y - 5) * (y - 5) <= 8
+    }
+}
+
+pub fn grape_body(x: i32, y: i32, top: bool) -> bool {
+    grape_berry_at(x, y, top).is_some() || grape_stem(x, y) || grape_leaf(x, y, top)
+}
+
+pub fn grape_tone(x: i32, y: i32, top: bool) -> [u8; 4] {
+    if grape_stem(x, y) {
+        return G_STEM;
+    }
+    if grape_leaf(x, y, top) {
+        return G_LEAF;
+    }
+    if let Some((_, cx, cy, r)) = grape_berry_at(x, y, top) {
+        let u = ((x - cx) + (y - cy) + r) * 3 / (2 * r + 1);
+        return G_TONES[u.clamp(0, 3) as usize];
+    }
+    G_BG
+}
+
+pub fn grape_outline_cells(body: &[[bool; G_W]; G_H]) -> Vec<(usize, usize)> {
+    let mut cells = Vec::new();
+    for y in 0..G_H as i32 {
+        for x in 0..G_W as i32 {
+            if !body[y as usize][x as usize] {
+                continue;
+            }
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= G_W as i32 || ny >= G_H as i32 {
+                        continue;
+                    }
+                    if !body[ny as usize][nx as usize] {
+                        cells.push((nx as usize, ny as usize));
+                    }
+                }
+            }
+        }
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    cells
+}
+
+pub fn grape_draw_view(view: &str) -> Result<Vec<[u8; 4]>, String> {
+    let index = G_VIEWS
+        .iter()
+        .position(|name| *name == view)
+        .ok_or_else(|| format!("unknown grape view '{view}'"))?;
+    let top = index == 0;
+    let mut px = vec![G_BG; G_W * G_H];
+    let mut body = [[false; G_W]; G_H];
+    for y in 0..G_H as i32 {
+        for x in 0..G_W as i32 {
+            if grape_body(x, y, top) {
+                body[y as usize][x as usize] = true;
+                px[y as usize * G_W + x as usize] = grape_tone(x, y, top);
+            }
+        }
+    }
+    for (x, y) in grape_outline_cells(&body) {
+        put(&mut px, G_W, G_H, x as i32, y as i32, G_OUTLINE);
+    }
+    Ok(px)
+}
+
+fn grape_sheet() -> (usize, usize, Vec<[u8; 4]>) {
+    let w = 4 * G_W + 3 * G_GAP;
+    let mut px = blank(w, G_H, G_BG);
+    for (view, name) in G_VIEWS.iter().enumerate() {
+        let ox = (view * (G_W + G_GAP)) as i32;
+        let local = grape_draw_view(name).expect("fixed view name");
+        for y in 0..G_H {
+            for x in 0..G_W {
+                put(&mut px, w, G_H, ox + x as i32, y as i32, local[y * G_W + x]);
+            }
+        }
+    }
+    (w, G_H, px)
+}
+
+// Pear: narrow neck widening into a round base; stem and leaf stay separate primitives.
+// Bağlantılar: https://www.linkedin.com/in/kerem-urhan-225870436/ — https://github.com/walsykerem/walsy-3d
+const P_W: usize = 40;
+const P_H: usize = 40;
+const P_GAP: usize = 48;
+const P_BG: [u8; 4] = [0, 0, 0, 0];
+const P_OUTLINE: [u8; 4] = [58, 54, 20, 255];
+const P_STEM: [u8; 4] = [96, 66, 30, 255];
+const P_LEAF: [u8; 4] = [74, 138, 58, 255];
+const P_TONES: [[u8; 4]; 4] = [
+    [150, 158, 44, 255],
+    [178, 184, 56, 255],
+    [206, 206, 76, 255],
+    [232, 226, 108, 255],
+];
+const P_VIEWS: [&str; 4] = ["TOP", "SIDE", "FRONT", "BACK"];
+
+pub fn pear_half_width(y: i32) -> f64 {
+    let t = ((y - 10) as f64 / 24.0).clamp(0.0, 1.0);
+    let mut r = 5.0 + 11.0 * t.sqrt();
+    if y > 30 {
+        r *= ((36 - y) as f64 / 6.0).clamp(0.0, 1.0).sqrt();
+    }
+    r
+}
+
+pub fn pear_flesh(x: i32, y: i32) -> bool {
+    (11..=36).contains(&y) && (x as f64 - 20.0).abs() <= pear_half_width(y)
+}
+
+pub fn pear_stem(x: i32, y: i32) -> bool {
+    (19..=21).contains(&x) && (2..=10).contains(&y)
+}
+
+pub fn pear_leaf(x: i32, y: i32, top: bool) -> bool {
+    let (cx, cy, r) = if top { (26, 7, 12) } else { (13, 5, 8) };
+    (cx - 3..=cx + 3).contains(&x)
+        && (cy - 3..=cy + 3).contains(&y)
+        && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r
+}
+
+pub fn pear_body(x: i32, y: i32, top: bool) -> bool {
+    pear_flesh(x, y) || pear_stem(x, y) || pear_leaf(x, y, top)
+}
+
+pub fn pear_tone(x: i32, y: i32, top: bool) -> [u8; 4] {
+    if pear_stem(x, y) {
+        return P_STEM;
+    }
+    if pear_leaf(x, y, top) {
+        return P_LEAF;
+    }
+    if pear_flesh(x, y) {
+        let r = pear_half_width(y);
+        let dx = (x as f64 - 20.0).abs();
+        let step = (3.0 * (1.0 - dx / r)).round() as usize;
+        return P_TONES[step.clamp(0, 3)];
+    }
+    P_BG
+}
+
+pub fn pear_outline_cells(body: &[[bool; P_W]; P_H]) -> Vec<(usize, usize)> {
+    let mut cells = Vec::new();
+    for y in 0..P_H as i32 {
+        for x in 0..P_W as i32 {
+            if !body[y as usize][x as usize] {
+                continue;
+            }
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= P_W as i32 || ny >= P_H as i32 {
+                        continue;
+                    }
+                    if !body[ny as usize][nx as usize] {
+                        cells.push((nx as usize, ny as usize));
+                    }
+                }
+            }
+        }
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    cells
+}
+
+pub fn pear_draw_view(view: &str) -> Result<Vec<[u8; 4]>, String> {
+    let index = P_VIEWS
+        .iter()
+        .position(|name| *name == view)
+        .ok_or_else(|| format!("unknown pear view '{view}'"))?;
+    let top = index == 0;
+    let mut px = vec![P_BG; P_W * P_H];
+    let mut body = [[false; P_W]; P_H];
+    for y in 0..P_H as i32 {
+        for x in 0..P_W as i32 {
+            if pear_body(x, y, top) {
+                body[y as usize][x as usize] = true;
+                px[y as usize * P_W + x as usize] = pear_tone(x, y, top);
+            }
+        }
+    }
+    for (x, y) in pear_outline_cells(&body) {
+        put(&mut px, P_W, P_H, x as i32, y as i32, P_OUTLINE);
+    }
+    Ok(px)
+}
+
+fn pear_sheet() -> (usize, usize, Vec<[u8; 4]>) {
+    let w = 4 * P_W + 3 * P_GAP;
+    let mut px = blank(w, P_H, P_BG);
+    for (view, name) in P_VIEWS.iter().enumerate() {
+        let ox = (view * (P_W + P_GAP)) as i32;
+        let local = pear_draw_view(name).expect("fixed view name");
+        for y in 0..P_H {
+            for x in 0..P_W {
+                put(&mut px, w, P_H, ox + x as i32, y as i32, local[y * P_W + x]);
+            }
+        }
+    }
+    (w, P_H, px)
+}
+
+// Koltuk/sandalye: four analytic orthographic views; the box silhouettes are
+// built from the same 40x40 primitives so carve sees consistent spans.
+// Bağlantılar: https://www.linkedin.com/in/kerem-urhan-225870436/ — https://github.com/walsykerem/walsy-3d
+#[derive(Clone, Copy)]
+struct FurnitureSpec {
+    left: i32,
+    right: i32,
+    back: i32,
+    seat: i32,
+    foot: i32,
+    arms: bool,
+    tones: [[u8; 4]; 4],
+    wood: [u8; 4],
+    outline: [u8; 4],
+}
+
+fn furniture_spec(kind: &str) -> Option<FurnitureSpec> {
+    Some(match kind {
+        "koltuk" => FurnitureSpec {
+            left: 6,
+            right: 34,
+            back: 6,
+            seat: 26,
+            foot: 36,
+            arms: true,
+            tones: [
+                [104, 48, 42, 255],
+                [138, 62, 52, 255],
+                [172, 80, 66, 255],
+                [202, 108, 90, 255],
+            ],
+            wood: [78, 48, 24, 255],
+            outline: [52, 24, 22, 255],
+        },
+        "sandalye" => FurnitureSpec {
+            left: 12,
+            right: 28,
+            back: 6,
+            seat: 24,
+            foot: 36,
+            arms: false,
+            tones: [
+                [96, 66, 30, 255],
+                [132, 92, 42, 255],
+                [168, 122, 58, 255],
+                [204, 158, 82, 255],
+            ],
+            wood: [72, 44, 20, 255],
+            outline: [44, 28, 16, 255],
+        },
+        _ => return None,
+    })
+}
+
+fn furniture_leg(s: FurnitureSpec, x: i32, y: i32) -> bool {
+    ((s.left + 1..=s.left + 3).contains(&x) || (s.right - 3..=s.right - 1).contains(&x))
+        && (s.seat + 5..=s.foot).contains(&y)
+}
+
+fn furniture_body(s: FurnitureSpec, x: i32, y: i32, top: bool) -> bool {
+    if top {
+        return (s.left..=s.right).contains(&x) && (s.back..=s.foot).contains(&y);
+    }
+    let back = (s.left..=s.right).contains(&x) && (s.back..=s.seat).contains(&y);
+    let cushion = (s.left..=s.right).contains(&x) && (s.seat..=s.seat + 5).contains(&y);
+    let arms = s.arms
+        && ((s.left..=s.left + 3).contains(&x) || (s.right - 3..=s.right).contains(&x))
+        && (s.seat - 8..=s.seat + 5).contains(&y);
+    back || cushion || arms || furniture_leg(s, x, y)
+}
+
+fn furniture_tone(s: FurnitureSpec, x: i32, y: i32, top: bool) -> [u8; 4] {
+    if !top && furniture_leg(s, x, y) {
+        return s.wood;
+    }
+    let step = ((x - s.left + y - s.back).max(0) / 7) as usize;
+    s.tones[step.min(3)]
+}
+
+pub fn furniture_draw_view(kind: &str, view: &str) -> Result<Vec<[u8; 4]>, String> {
+    let s = furniture_spec(kind).ok_or_else(|| format!("unknown furniture preset '{kind}'"))?;
+    let index = G_VIEWS
+        .iter()
+        .position(|name| *name == view)
+        .ok_or_else(|| format!("unknown {kind} view '{view}'"))?;
+    let top = index == 0;
+    let mut px = vec![G_BG; G_W * G_H];
+    let mut body = [[false; G_W]; G_H];
+    for y in 0..G_H as i32 {
+        for x in 0..G_W as i32 {
+            if furniture_body(s, x, y, top) {
+                body[y as usize][x as usize] = true;
+                px[y as usize * G_W + x as usize] = furniture_tone(s, x, y, top);
+            }
+        }
+    }
+    for (x, y) in grape_outline_cells(&body) {
+        put(&mut px, G_W, G_H, x as i32, y as i32, s.outline);
+    }
+    Ok(px)
+}
+
+fn furniture_sheet(kind: &str) -> (usize, usize, Vec<[u8; 4]>) {
+    let w = 4 * G_W + 3 * G_GAP;
+    let mut px = blank(w, G_H, G_BG);
+    for (view, name) in G_VIEWS.iter().enumerate() {
+        let ox = (view * (G_W + G_GAP)) as i32;
+        let local = furniture_draw_view(kind, name).expect("fixed view name");
+        for y in 0..G_H {
+            for x in 0..G_W {
+                put(&mut px, w, G_H, ox + x as i32, y as i32, local[y * G_W + x]);
+            }
+        }
+    }
+    (w, G_H, px)
+}
+
 // Orange: flat analytic disk, no bands; shading comes from the carve engine.
 fn orange_sheet() -> (usize, usize, Vec<[u8; 4]>) {
     let (cell, gap, views) = (128usize, 44usize, 4usize);
@@ -511,10 +943,86 @@ mod tests {
     }
 
     #[test]
+    fn grape_keeps_four_analytic_views_with_stem_and_leaf() {
+        let (w, h, px) = sheet("grape").unwrap();
+        assert_eq!((w, h), (304, 40));
+        assert_eq!(px[20 * w + 40], G_BG);
+        assert!(grape_berry(20, 16, 20, 16, 6));
+        assert!(!grape_berry(0, 0, 20, 16, 6));
+        assert!(grape_stem(20, 5));
+        assert!(grape_leaf(26, 7, true));
+        assert_eq!(grape_tone(20, 5, true), G_STEM);
+        assert_eq!(grape_tone(26, 7, true), G_LEAF);
+        assert!(grape_draw_view("NOPE").is_err());
+        for name in G_VIEWS {
+            assert_eq!(grape_draw_view(name).unwrap().len(), G_W * G_H);
+        }
+        let mut body = [[false; G_W]; G_H];
+        for y in 0..G_H as i32 {
+            for x in 0..G_W as i32 {
+                body[y as usize][x as usize] = grape_body(x, y, true);
+            }
+        }
+        let cells = grape_outline_cells(&body);
+        assert!(!cells.is_empty());
+        assert!(cells.iter().all(|&(x, y)| !body[y][x]));
+    }
+
+    #[test]
+    fn pear_silhouette_narrows_at_neck_and_widens_at_base() {
+        assert!(pear_half_width(12) < 9.0);
+        assert!(pear_half_width(30) > 14.0);
+        assert!(pear_half_width(12) < pear_half_width(30));
+        assert!(pear_flesh(20, 20));
+        assert!(!pear_flesh(20, 9));
+        assert!(pear_stem(20, 5));
+        assert!(pear_leaf(26, 7, true));
+        assert_eq!(pear_tone(20, 5, true), [96, 66, 30, 255]);
+        assert_eq!(pear_tone(13, 5, false), [74, 138, 58, 255]);
+        for name in P_VIEWS {
+            assert_eq!(pear_draw_view(name).unwrap().len(), P_W * P_H);
+        }
+        let mut body = [[false; P_W]; P_H];
+        for y in 0..P_H as i32 {
+            for x in 0..P_W as i32 {
+                body[y as usize][x as usize] = pear_body(x, y, true);
+            }
+        }
+        let cells = pear_outline_cells(&body);
+        assert!(!cells.is_empty());
+        assert!(cells.iter().all(|&(x, y)| !body[y][x]));
+    }
+
+    #[test]
+    fn furniture_presets_have_four_distinct_views() {
+        for kind in ["koltuk", "sandalye"] {
+            let sheet = sheet(kind).unwrap();
+            assert_eq!(sheet.0, 4 * G_W + 3 * G_GAP);
+            assert_eq!(sheet.1, G_H);
+            for view in G_VIEWS {
+                assert_eq!(furniture_draw_view(kind, view).unwrap().len(), G_W * G_H);
+            }
+            assert_ne!(
+                furniture_draw_view(kind, "TOP").unwrap(),
+                furniture_draw_view(kind, "SIDE").unwrap()
+            );
+        }
+        assert!(furniture_draw_view("koltuk", "NOPE").is_err());
+        assert!(furniture_draw_view("nope", "TOP").is_err());
+    }
+
+    #[test]
     fn presets_drive_carve_defaults() {
         assert_eq!(defaults("apple").unwrap().slices, 40);
         assert_eq!(defaults("banana").unwrap().slices, 14);
+        assert_eq!(defaults("grape").unwrap().slices, 40);
+        assert_eq!(defaults("koltuk").unwrap().slices, 40);
         assert_eq!(defaults("orange").unwrap().slices, 64);
+        assert_eq!(defaults("pear").unwrap().slices, 40);
+        assert_eq!(defaults("sandalye").unwrap().slices, 32);
+        assert!(sheet("koltuk").is_ok());
+        assert!(sheet("pear").is_ok());
+        assert!(sheet("sandalye").is_ok());
         assert!(defaults("nope").is_none());
         assert!(sheet("nope").is_err());
     }

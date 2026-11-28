@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ · github star me → https://github.com/walsykerem/walsy-3d -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>walsy-3d Turntable</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#eceef1;color:#1c2026}
+*{box-sizing:border-box}
+body{margin:0;padding:20px;background:#eceef1}
+main{max-width:880px;margin:0 auto}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.01em}
+#meta{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#6b7480}
+.links{display:flex;gap:12px;white-space:nowrap;margin-left:auto}
+.links a{font-size:12px;color:#4a7f8c;text-decoration:none}
+.links a:hover{text-decoration:underline}
+.stage{display:flex;justify-content:center;overflow:auto;border:1px solid #d7dbe0;border-radius:10px;background:#f7f8f9;padding:8px;transition:background .2s}
+canvas{display:block;image-rendering:crisp-edges;image-rendering:pixelated;touch-action:none;cursor:grab;border-radius:4px}
+canvas.dragging{cursor:grabbing}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:12px 16px;margin-top:14px;align-items:end}
+label{font-size:12px;color:#5d6673;display:flex;flex-direction:column;gap:5px}
+label.check{flex-direction:row;align-items:center;gap:6px;font-size:12px}
+.out{font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8b939e;margin-left:auto}
+.checks{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-bottom:4px}
+input[type=range]{width:100%;accent-color:#4a7f8c}
+input[type=number],select{width:100%;padding:4px 6px;border:1px solid #d7dbe0;border-radius:5px;background:#fff;color:inherit;font:inherit;font-size:12px}
+input[type=file]{font-size:11px;color:#5d6673;max-width:100%}
+button{background:#37414c;color:#f4f6f8;border:0;border-radius:7px;padding:8px 14px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;width:100%}
+button:hover{filter:brightness(1.12)}
+#play.playing{background:#4a7f8c}
+#readout{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673;margin-top:10px;min-height:18px}
+footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 id="title">walsy-3d Turntable</h1>
+  <div id="meta">loading…</div>
+  <div class="links"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" target="_blank" rel="noopener">my linkedin</a><a href="https://github.com/walsykerem/walsy-3d" target="_blank" rel="noopener">github star me</a></div>
+</header>
+<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="View mode"></canvas></div>
+<div id="readout">loading…</div>
+<div class="grid">
+  <div><button id="play" type="button" class="playing" title="Space: pause / play">Pause</button></div>
+  <div><button id="restart" type="button" title="Restore default controls">Restart</button></div>
+  <label>Angle <span class="out" id="angleOut">35°</span>
+    <input id="angle" type="range" min="0" max="360" step="1" value="35"></label>
+  <label>Squash <span class="out" id="squashOut">0.75</span>
+    <input id="squash" type="range" min="0.45" max="1" step="0.01" value="0.75"></label>
+  <label>Spacing <span class="out" id="spacingOut">1.00</span>
+    <input id="spacing" type="range" min="0" max="4" step="0.05" value="1"></label>
+  <label>Scale <span class="out" id="scaleOut">6x</span>
+    <input id="scale" type="range" min="2" max="14" step="1" value="6"></label>
+  <label>Slices
+    <input id="slices" type="number" min="1" max="256" step="1" value="36"></label>
+  <label>Time <span class="out" id="timeOut">Day</span>
+    <input id="time" type="range" min="0" max="100" step="1" value="40"></label>
+  <label>Sun <span class="out" id="sunOut">315°</span>
+    <input id="sun" type="range" min="0" max="360" step="1" value="315"></label>
+  <label>Mode
+    <select id="mode">
+      <option value="stack">Stacked</option>
+      <option value="scan">Slice scan</option>
+      <option value="explode">Exploded</option>
+    </select></label>
+  <div class="checks">
+    <label class="check"><input id="chkLight" type="checkbox" checked>Light</label>
+    <label class="check"><input id="chkShadow" type="checkbox" checked>Shadow</label>
+    <label class="check"><input id="chkOutline" type="checkbox" checked>Outline</label>
+  </div>
+  <label>Sheet <input id="file" type="file" accept="image/png,image/webp"></label>
+  <div><button id="export" type="button">Export 16 angles</button></div>
+</div>
+<footer id="hint">drag to rotate · shift+drag for sun · vertical drag squashes · Space pause · W/A/S/D nudge</footer>
+</main>
+<script>
+const EMBEDDED = {"title":"grape-slices","slices":40,"sliceWidth":33,"sliceHeight":37,"sheet":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABSgAAAAlCAYAAABBNwfxAAAs9ElEQVR4nO2dCXgURdrHqxPw4AZJwpHMTCBccrkiLiAkIYGgu+LxuaeEQ1gvdlfddXFVcEVR8D52vXDlBu8TV+UIAUIE5JJTlCszQwiQBAhHWFiO/p63uqvT06nJ9FHVM0nq/zz99Ex3db0/apo5/nmrXgkJCQkJCXHRU5nzZOOxSStGStFiCJSXIG/rdu4zDJ5fxVBWgrwJ7dCk5bmuMggJCQkJCQkJCQkJCQnFrhpEG0BISIit5oz6Sp6f/yUalNYfP/d6WqPRc3/pqhk0Z/TX8vxlX+LH6Wn9kMebgEbP+YWrDHNHfyPPW7YQpaf1x6ZY+jW90ag5N9RrUwzMyWgLzMlo6K4ez8kQG+4Fore3P+Tq/XBXj+erGdZvb5/gOkOgIoC8Lbwoo+9VaOX6za4zCAkJCQkJCQkJCQkJGSV+lAgJMdRs1RwEpXfsh/dgzo1x0SAEgxL2gWC5doyYMul9erliVoJBCXswKcGgDJQd1M4NuqaXK2YlGJSwDwTKQkwpkFtmJcleDJZX/fsvIhmBQZSR1t+VTEYag6wypLvFoGZQBnWvAxwIVPhReqcBrmRTgkFpPAb3AahgwxZXzEqjQZnRV4nv9yv3qBtGoZ4BDEpQwF+qcLjEcHePF2T/cT/yNffhMfDD/9HSEjR9+9/EdxIhISEhISEhISGheqq4aAMICdU15WYND3keDJShcd2nybCBgekWx4HyMpSW2g41iGtINTDdUIcWHVHH1HaoQ5KHamDyFDYmA2WouLwUZV3bJ4QBjk/JnOvaOEgoDmX2/RnyJSZHnAJeFxnAfIONxgDH76SYh26Pw12uMkgos+9VKBAoj5hhyZNBUv8vRIMBzEm9vInt0NSsd2XYwMB0g0FISEhISEhISEhIKHYkDEohIQ6KlxqghvGX4m3Bpn+GnHPLpIQMJTBAwIYoDH6EOiZ50YHi466YlGDKwqZnWBX8EJuEB/ZX4HNTMue4Pg6EIT5OWd3CLZMyhCHwARrceSCKi4t3xSCEdSdh0zMUBD5AmSoDnLuzx7Ouj0NB4H3MkKoahW6ZlHqGKZ88goLBI5pZeVcUGJ78+GEkSRLyJbZ3xSCEzFnY9AxzNryIkMoA54Yl/4krA8Qmm8aw/oWQ88NS+DJ0aXq1DDFgm5b1Ht7gGHJREPO9scu0+GRzk6Fr06vlZ7Le17Z7er4owzHXGbLf17Z7er7kOoOQkJCQkJCQkFD0JdagFKozeiJjtrxqz1r8eFCaMr0a9PjKMa5NGwTjzagxfSfg/ez1zyNv67bcGfRTu2kMIy7ej6IhPUNun1hgeIB7PH95SY0Mg7y/RdGQniE9Jhh+F3WGDBcY/BV+vAdDksbgba6sG+u29Ay+5gO4x/NXrMZ7X4sBVAa3BBwUBhkYfjq5yZXPDb86vV57XlaC7u75ouxLaIceyf+9Kwyz1z+HxvR9SHue6RuBMtEIeYV/AfrRpXGYve45NOZaPUMuykS58gr/fFcYns3+QDNEi0oP4H1qYnv092W/de37w709X5bJHyr8KgPozW1/cY+h18tyakJ7VFRWFR8zbHWPQUhISEhISKj+ShiUdUAzR34pF27cirPDHrn1Ke342HnDXftCOWvkl/KqTdtQsCKARmTdiILBcuTxtEZ3uMhAjEliUuqNS7eNyqzOg7QfOSBvQluU6bvdrfCCQbfuZrjXwrguZTReiwvyhagzXIwJhovcY/srAnif3SWdylB0rAhFexzcYBg19Ga8Lw4epTKQdTkXz3qNG8Pjv3oW7/eHYchQGW6fNZQbAzFE46Q4KkMmul32JbR3xSTUM0A2KawR65ZRSYxJMM0VBhJK1oxKGIeH83/Hj0E1JuHfrn8t9EalL7EdengZPwaagAWyOd00KsGYJCYl0fUp98mpLVJdMyqN5qT/mB/dkHK/7Gvpc8WovLfXKyHZs/5jRcjXMhW9ufUBYZIKCQkJCQnVcQmD0qFmjlwoF27cppqDU7TjY+fd5OoXqYF9emEGomCwDE3OmCl7PAmuGZWDru6JFuQHdAzl6ImMWbJbRqXX2xrvDx3rig4dq8BfakH9OvwMn5s96j/ymLk3uvMjo+wgkqQ4jYGsfeemoslAiuI0jL+MyqAvmlO/X4sL9YIBiuGAGsRdQr8fKvah+nA/jFbNwcKNP1AZyPkls16v0+MARXFA+8tLqQzkvCssYcYBjMpoMUCFdbyPAQYwSKPOkMifQTOIpbhqDMSofGvbX136/lCCl1zQ35Mkw9K9bEolTDWGXi/L0cimBA7FJHXHqBw3NDXEJF23rg3y/AOhrx5cI0xSISEhISEhjqrVBuWM3C/wF4hx82+WyGNijBGBOQbneXIM7NMzxBwETU6fKXu8rV01Kod2uAN9tCJPe/7zDr21DEu3TMrOV3RDH+oY+nW4Ssuw5G1SkoITEESfibR23/do7T7FqIRsSjcyKY0MsK4b6NzFs9yneZPMwEvjLw/L4JbCjUP7Zu798I5lhvPyOe1HOC+RWGmtOlMZLsjnULTHASp5F+xWpv3y0qghN+H96k07qQwZnfojrzcBLZn9etTGIcWfhHy+BK6xScXucAwefxJyS+EYZPkiLpoTVQZ0EUHmYHQZZO4GoV/NlouT4qkMQMFb/tKSqkxSKoN7qum1cMukNDJAZiksDwEMbpmURgaSSemGSUlM0dSWqRQGxaj8Zv+rXMeg5MebQhiSmyF08RWEbki5Vo57YJ0wKoWEhISEhDip1v0lEIxIYkCC+UgzKIl4GZOQNRlUzbAt+/dS2wwf+HO852VQgukIWZLBsoPo2H9Ph2FQ1mHkZU5CdmSgXMmEO3a6ktrmKk8a3j++8g5ODLPloLrO39GwDJ1UBj7G5JMZs7VxOHr6FLXNz1SGf3BigArhsA8eD6AmDa+gtmnVqAnez9jxCBeGP3R/Rg4cV37MNWnYitrmikZN8f6dHQ/XWYahyePxazEqezj6tKCQ2ubUuWN4v7T4DS4MOcnj5ZGqIffpylXUNpUqwxKODKOG3Iyz4Tb6d0aFYf6YxTKu5l5WgsoqlQJRRt2WkY73ubOHcWF4evACmfzRoKyygtrmGt+VeD9x+QguDFMHL5D9ERj6qgyP8mLIelcOqEZUaeUxOkNqd4Uh/3YuDFCABgw5MHsaNWhObXNtag+85zWtGqZtk7VIGzVoRm2T2ER575q+7UEuDPeoDGOG3oI+WJ5PbZOkMrzFjeEl2V9RhMbk3Io+yF8WhkH5LONlCgLD4GuVP6K+HyUGMByBochfhtbu20Jt06aJ8l2XlzEJht/gztfhx2vCMJw5r3y34WUMKgwDVYbNUWPI6qIwrN4bHQYhISEhIaH6rlpVxZtmQhr1486jeDPb3o45qX9+5kIlats0EW/wGLa0Vmlo5w9HqO1ZCKZugzkZmaFcm+rNw5zUPw/HcOoUvT0bhtkmGWRqe1bmpBmGkyqDsT1LczISQ6vL2lDbszIGzTC0vCyJ2p6Fhibfq5mTkRigHbTnZU5GYrgqqS+1PStj0AxDb5Uhp44yPD14PjYnIzFs2VaCoB20Z8+wwNQ4VJz4H7U9K3PSDMMxlWEqD4asd80xHD9Lbc9Cd/d8AZuTkRiOHj+DswqhPXuGF02NQ7NLWlHbszInzTA0VRnu4cLwkkmGltT2dYUB1pYsqiiKyNDkkhYI2kF7Hqac/nk4hh6JV1HbCwZ+usHzgDy+16t4g8ewcQwnJCQkJCRUu6Z4P54+Q/tgfKJgnOS0nR2RzMl1/m0IFgynndtetg3vGzXuyTJ0VRw1c/I7/1bMYORQGJS/QDcO9EI89V0RYWgSluHnTfgyHDxZGnEc+jVRpprzUokpBuXLNWuRzMmSk4cjMrQ7w3fqJDB0atWNek5jaMqXoUHcpdQx0DO0b6oYpazlba5MlT5w8lBEBtIWFXNBwWstrvl+V433A2+9m78o4j3JSzBlG7Qg/5uIDKTtkuI3uLAU7t0QkWFgs2sQT+0/ccAEQ9+oMwzixEAyJ4MniiMyeM4mI54KHi9GHVsqGe1hGZrzZYDp1JHeozzNU7gySFI8KtiwvcbXwusGw/ptERg8XGKTLNbZS4MR70lYcoCnZi39Imrv1UTLd6+OAYZvo86Qvyv6DGBEhnt/ICblN8FXRAankJCQkFCdVK1YgxJMT5jO/cqXz6DzF5Usj3Af3iD/sVV4A5OAGKZOzVKypuTLC6eFMJBO4a/bknpsX0VRCANci/soGOuMQc2E/GTzvy0zjL3yadmT0BZNXumMgWRCfrz5besM3afKsP6i0+ne47pPlT2t26GPN0+3zADXQpsZOx51yDAN/1s+ssSgGFckg9HpVGvSz7rihZYZhibfI3uaex0zkEzI74q/sMwwZ/TX8qoNWx1PtSaZkHYY5o7+Rp63bCFaWvymQwYlA/DQye9NM4CA4anMefLKPWscT/cmWYgHbTIU7FnjeKo1TKmem/cF+mDT6+Zfiw3K/82nBs+Xfd4Ex1OtSSbk+zYYyLUTl+c6ZFCyEN/f9JoNBuVap9O97+rxPK4A/Z4NBrgW2ry9fYIjhrt7vCDDWpLvbfyX5f+bcC20mb79b84Y1EzI1cFPrDOo107f5pRByUJcHfzYBoNyrdPp3ten/Fn2tfChb20wwLXQZtH+fzFgSEXfBj+KIsN96jiYZwApDEoG46L9/3TMAPsDJ9ZHjYFkQhafWGeZgVzrdJrzc9kfyct3FdpmgCnhDy37tSOGrk37yKktBtpmKKooRD+e3MjMLOzWtI8MMSIxQLudDOOG0x97vYpfa5LpCwyvb73fVXMUGPSZxtFgEBISEhJyT1KsZ1CS/sCgPHpIKebgV6sttlYzByEOabdeza70JSqL25/6X9W6Y3Z5iMEIBuWRg/8LYSDSf3iC9AyV/ztR1ZcNk5JU4wbBlO3GDZtZZthZ8pN23I5RCeYiVOkmmaqNGja1znBwV8i5mRZNQmJMEjVq2MQyw48qQ6AiiLwtPJaNSmJMEl1ui2E3nmJMMvmsmoTGKdpd23ayzLDkxzyUmzUcPy7YuNUyA5iCWhYiQqhL2zTLDIntG+F9MFCGCvastWwS6hlgPHO6ZltmSGrfGE/vBYFBZ51hvAxFbkghhZyuWZYZzp7/r3bcjlE5b8wieV7ewiomBwyB8hKUfk1vNHL29ZIdY9IRw4UzWoGnjGt6WzYqwVyEIjf43xEoQ5fEX2aZ4X8XzijXl5Ugb0I7y0YlGHsZfXsjv1+5py6Jv9QGw1ltHOyYhMSYJGpog2H3odBzVhmIMakxxF1imWHPISXDjciqUQnmIilyA1O205J81hkO+7VsOzC1rBqVw1L+LGd2GqBUZYZCVUleGwwBLdsPtNiiQUeMSaKONhiW/bQy5JxVk5AYk1UMHtcZPhiXLy9ft9khQ4F2/I6cW9BvZ2RZYvhw3HKNAeJkd0l3xDA251b0mxmDLTE8l/2hXATrsKoFb7K6DLLMkP9T1brGsHblQ8t+I9kxJomcM9gzKp8f8hH+LpX/U6FtBrJm5YQ8Z0apwvOxbJVhQt6vJJ7GZE0MvE1CPYMxvlsMVSz/pJik9wmTVEhISCiaGZRmzT3W07qJ/vPtOrwmDqimACSzskj9gIcpyL1SOjBh+LLwOwqDpH5wSrr4cjWG3ikdbceFQjiwdWvXGW0J7rXFAIV0BnS8Cu0s2YX7sqNVm7ahbm074cXDbTGcrlQYDu5GdgUFcbo6YDiqMtiR3hi8vGFjBwyn0LCu2Wjxj8u0fs0ahJD5CIVwIPuxa9s0zED6tcIAhXRKS06jxHaNcGEd6Hdp8VsmGarWbuzStqNthtV7S0NeC+jXrEFoZDhy+qQjhjOqQWeFYd7ob3BnKzduRTldB9seB3h/AIaz58/gwjqj0HB55JwbzDGMWaSNw1AGDPp+zZqUkPkIhXBYMew6VIQL60C/k0wahHf1eA4XogGD8mDxCbTBv9P2ezUZB+gP+n17+0MmGZSsQ9Al8ZfYfn8gDLtVgw76NWsQ6hkaOmCAQjp2GUjmI2aIa2ibAQrpAMOeQwGtX7Mm5bCUP+EiMGBQNohrgEpPHUPxUkPrDKcUBugLNuh38f7XTDIoGX+gtCQPHod4qYENhqNoSJd0lKcaU9CvWZPy/bHLcGcr1m/GhhwwxNlguLxBMzwOYI5BYZ0x6Bb5dzOzzTGMy1cY1gFDisoQ74wh51Y0Bt0q/86iQQjFaIKBIw4YmmIGj5deiC6SoBAOGEtxkoQOnSq39T5JGC7KMu7PjlIT2qMOicm236sva9AEM8iy/SURwVSUJMSAATkW9GWXgaXsMPBXeAb3JIWMitsMYE6GO+62SfkLz1/klqmfoGNFt6Gvgy8Lg1RISKhOKubf3O648ikle1GXtYafe1qjwk3KepOzfpgkmW1nNT5MjSYGn/FHVpEuqwE+MHC7otvwPlXNWCCfavCjs+XlSsbYzB8mSlbjX9agMTp4sswxQ9umCejM+UpLHJA9iRniG7FjuHDaUhYlmZp9KUOGsyqDmSzKIcn34MuHdhmMAmUHmTF4E9qipT8tx8fyIhiEYCJiFg4MeSpDJJOSGINDumRyYFihMrwZ8wzEnCwpPsGcoV2ykiEdyaSEadnEiGLNcO6Ckik+acXImhnUKdFgRDFnuKhkzEcyKcm07AYcGM6rDJEyKYkxCCYQa4a9h4P4WCSDMBYYwMCDfVbnQcwZ8ncpGVORDMJYYHhPNQZhzWrWDDCTA/T7CAYhMScDHBi8KkMkk5KYkwF/GXsGn5ItbcakfDb7A4WDMQPo78t+a+o7zLPZH6oMJQwZlCzlv5vMYITsSdj7GTKQbG2zWZSQPakwHGDIoGQTWsmiHN/rFXVJFDYMoDe2PmD7NxUUwrHL8AbjLMKqad2RGXhlMMYCAzEE9c+NDCA3jEI9h5FBGJVCQkJ1TbViDcpwGnh1T818ZNGuJkEVw8pzVVO1aR+aesF58uFJrj/y35KoM1SeO14rGWBKNqjzFV2ZMZA+7ag+vxaCQfnRT8xB1q8F6Vu8FuKetCKyzACZusr0nlT7Fvdk7bknyTIDEqSpMWYgfUdmKFUYEA8GpW+rEp+b0R0HmF4OkhgykD5r6/1Ai2GFwS1jkMYA7VkbhL/wPKBOp5YiMoBNC+2/dqFoEI3BbcUCw4gMj2aWLlgZZD7uuZlV/Rs1f0VQop0nxw9nVy8EmrTsMD7vFkMphSHRbYYhFIY86wwjM71hGeatCEi08+T44SHKH370SsorxectMQyugWF5QKKdJ8cPZ1MYlpXi864xhBsHiwy3pk6kMjTxzY/IMKbX1+i1he+GfG6Bnt/orCYITRP6KLVK0tp40N1fmZtpUysNSrNZj3ayI81oVfBDvL+lywPaMfLBSfug0P9lC9rp110ifdmJP7TDHSHH7TLY4QiqP047X9GNGQPp06mcMLCSWwyD0vpzYyB9Ly1+K+bHIZ3jOJC+lxa/aZuvPt2TscBA1mska+uxZNCvBRnr4wBrofJi0PqOUPXe19zHjUHrez+K+deCmGdxUhxzBrvGHEsGFhIM7o9DlTkoMWNwYg6yYmAlwaBf69Hca8FbkRjcyFqMxADteGYxKoZgeIYRqR6Zh1EYniX0uVuxzQjMSL1JCc/dFpiRepMyMRoMeYeR3qSE524LTDi9OQfPXWdYVor0JiU8ryvjACbjnqN7bF3HS3pzEjT9l8tkuyZl9W/PQmEFH8bhPpDTm8yyfE1tYRiRdSPeWDIY+4yk3Owb8caSwdhnOD2ZMVtO79gPZXfOqLE/Owwg6Bf6hzhhGTLnqFNpL+HCQPolcWiakjlHTk/rh7I6p3NhgH6h/yk1MszVpvPyYCD9kjg1Ta2Oj2vAhYH0S+LEKsOd6rqP8epabswZpHhsEEKccAywRiTsUxNTuDCQfu+qkUGZWp2amMyJIbna+pKxyIDXfTzu14o3sGaAfqF/MoU7nDI7XYc3Hgy0vs2qvn5/EAyKoPCJvvgJi9fC2Kd4LcQ48FK4e9JNCYb6NQ6VgZGo7ckn8EbToMZ0hiYzc9BVn4/HW7QYGs/MQb0/H4+3qDHMyEG9PxuPN6c6FchFbU5OxhtNAxvP5M/gz0VtTkzGG5WhUQwzvJODen86Hm8sRExGmtlIYyDZk/r2xERkLVb9CoNSSEhISEhISEhISEhISEgo6rKb6cUyQ0wwiHGoi/eDW+ZkWlobVGeneM/I/ULLlggGQ9dmC5YfxOtLjpt/s2S2ndX4j9w6RavgXZMKToVOwTYK0nBJX2Pn3WQh/lN4/9GKvIgVA80wnDl/Sutz7LzhyIqKjhUxY+iLrFU1J+vysWRICrSwxIDjlx7A67GxYrgoX9QW2xcMbS1N5+X1WliZ1hut+yFQrjB2SPTwGwc1hhmJ/xfRHYeMvkrlcSjKwouBxHh7O7396CE3a+/VvBhIjMWzXkORJO5JfuNACqNElSHRPAOpeMyawY5Yfofx2VyHkClDy1hgSLUVH8SKgaciMbghwSDGwe37YfMtb2iPk5ZVP7+qks5wsOnjzBi26BgSo8Vwq44hL/oMSRSGwsqx1OsONZ3Mh4HyWhSeDsPQjCHD/0UYBxcYjIbgodORGXhO6zZq0Q/56Pors9CeQ0H8uF5mUILpyLKdVcHaI8Y1UGjHeMoNBjB8jaavU4ZIfcbKOJBp1w3jL+XKQPqnTfMON72bOUMN07z/0P0ZGSqgNuDMAP1DHIhHYwi31iBLBtI/laHHs7K/vKTa1GrWDNA/xIF4xnN3qsfAnOTJQPq/k8qgTHnuYJhazZ5B6Z82zTvc9G7WDDVN815wxxI5o2/valOr2TMkI4gD8aozLNUqRvNkIP2TeHpNzXpX9gfKTBV4csIA/UMciBexMScGVuLNAFWSYePBYKZv3K60BG9cGEz0bVb14X6IFQb/sSK8sWSI1KdV1ZfXQjDULLKuZKTXgncVbVjjsSYGN9eANMbiFdtY7IZW/Ia3jMVuSqPBYCh2Qyt+w1vGIi+0oi/cGQzFbmjFb+rDOLDIguSVPQki602COQn6rOhp2+8PMbOwbTiRzMjzx5qgz7d9qYOW0G3pmfiRPoPyk4IVuKob+fVyS8/hqEFL5a+bdjIoQTNHLsTdnTvauBpD+AWbQxkatqrEj8fOu8kyw+SMmbir7/ZtQbf0usk2w+dbF6Kfd+it9LlyrCWOJzKUhU/X7tvsmKFfByUT5/GV1qpHPaGad2v3fc+A4WcqwxjJikEJ5hneVwQcM5DCEyRD6tyFs3j/Dx3TuO7TNFOOLGzPkwFa7D2sFDCaseMRSW/UdUjyuMaw77Dy5vbOjodjh0EzBlPcYyhVKoK8s/3vkt4sTHWRoUhl+LfGQIzBZBcZlOos/97+EO5s/pjFiikXPOIag8dzBX6cO3sY7oyYhWCaucXg9bbGj0fMysGdTR28QLlMklxjQLLS6tHlI7T3KWIYusYA8fNvp753T8t6T+bN8Ej+72v83Li754uh48GQgZyZvu3BGhnuURkQBwY4B3orIsNLIUYyWwZFb237q6nvEYSFJYPZ2ET39nwZd+Wv8DtmINmTb277iyWGG1Lu114TpwxE3+x/tdYx6DlYMNiJX43H84BsleEbDtWroSo2MsEA4lU9OxYY9IVywjPwNyj1HDQGN+ILCQkJuSnTb2qPp8/Q3qSfKBgnOW1nNe7W/fvQmQuKyUc67evrqcUh7db7t+FjBOKy+MaoV0oHRzyT0xWDcMv+vdUY6EMoV2PonaJMaZ5cYM0YNBqUMB3FLgNMQ2FhUDplYGFQOmcwZ1DqTcK0JOUHAfzwJVPFnDDAjxzyg3fPYX+IKUiLbzQpWTPQzEmicAYhDwajMRgrDEOTx+PLYJqp0RjjwQCG2Jy8L/DzpcVv4I5yVIZRLjLMVRmWxBBDTSYlLwa9OUn0tGoQSgaDkAeDrBqDE3XGYE0mJQ8GmjlZk0nJhaEGc5JmUrJmiGRO0kxKVgxmzUmaScmKwaw5STMp2TEgywah3qBkxWDVoLw+5T7tnnDKQO6FRfv/adscdMrAwqCMFoOegwUDe4PSHAMPg5JmENIYeBqDscJgNCmNctscBBYwKcGgrKvG5NApfWVa9W3Iolz62HrJeF5/PFyfcN4KQ86UvjKt+jZkUS55bL1kPK8/Hq7PJVYZnuor06pvQxblkknrJeN5/fGwDJOsM9CqTkP2IImlP68/zpSBUn0bsig1Bt15/XFmDE/XMA4T10vG8/rjYRkmWmMwVsjWr/OY/Wp3adjT11a7HxZPXCfRriNrQ8J1KEYV82tQEoHBRwzCsK82VPpskapVOSTGYNXfGu0JTEUwKWkMkq7v1BbKOjhwxMhA+nEEghD+MkS+TFlhYLlGTrQYgro18Zwy6PsyKzKlLVARxD8wnDJAFoWMLsYMg9fkumLRYggcV8xTMCh5M5BYVI5AGZKkOP4MgTLBUMM4kOPRfi2I6vP/zfrEYFVwLSsGY/ZgNBh8McFgfd1DuE6JxYbBqerzd7lYYQBTEUxKpwwszEncT/AVCUxKswy8zMlQVWcAhatAz5tBz+EWAxiBNJMyGgYhjon/fv6y26FdFZiORhOSdp7n1G8wHY0mJO08z6nfYDIZTSfaeZ5Tv8FsM5pvtPM8pzyD6Wg0IWnneU79jvY4wHrHxrUk9UVoen16b9VxMCNXI7QYZVc9D1PZO1ZV69aghC8FLNs5ZZDVDYxR8pg1A8l2JNmPdhnsZk+SbMdA+UHUtlmSIwa4Hvqxmj0JmrHjUXxNO4cM5HrSn1mVnjqG994WnhDT2w4Dnq7ZQnnDaHaJkp0VSYHSEq4M0H/Y2McDyuYCA4kVi+MQbYb0tP54c5NBHxM/7zQAb64y6GIaVZ/vh1hiwP933Xh/MDEW07f9TeLBQPo1I5LlqM98dMbgtZQ9qc9y9DFiIOak2exJfZYhmIpsGHy2shdJpiELBn1/tY2BZqY5+U5rx5yLBYZY+G5Pk950rImBtzkJmYm07EQwBV/fej/1XF1kqGJ5WTJubsWur2p78gk0qPEsVBkYST0P52hqMjMH/WrtM3gfLYbGM3PQbWufwfuoMczIQbeteQbvnarNycloYOOZ6FQgl3oeznFnODEZDWw0E53yh2FoFMMM7+Sg21Y/g/d2RcxJsr4jFKABk3FR4brQdgYz8vqB12IjkxSsIde5WTiHq0EJ06PJxqKdHZFMRPhy0COhyqzT67bBQ/C6MPr2LESyHyMxwAcnjcFp9iSYisGyg6ht00Ttr7ZmGaA9XAfX2zEniWaqhh6YjLYYVGOQ9ONUdhjsiEx3btWoCReGo2cOhcShxQ8eD6B9FXtQYuOWXBhOnD2C+4c4NI6lxW9KudnD0YA+V3JlgP4hDsSjMYzMvgld16c7VwboH+IYGWCadUZafzzV1pPQhisD9A9xIB6Z3g2atGKk8gPXRQZ9XPx4ea76Ixu5w2CISzRRfe4Ggz5eKIMy1dmT0JYzQ1vq9G4y3dpfVoJNC54M0D/EoU3vBk3frph3PBn0cWL18yLWGCDbT5/x54TB2Jd5hiK8sWEI7cuu6uv9ECsMelPRCYNTc5Jcb5eBlTkawhR8RaIZkMDwxtb7qed4m4SwuW0K0hjCmZZCdU/EaIGKwFblpHqwYBDjUFvvh3AFcEi2JGGIdXOyVmRQBssP4g2vwYVkvJ4kbF27tdLO6dsVfL8WlZz04zbQPsVzRUg7JwKTEfppeXmjEKMStsYNm+GNfLE5eDKA20F7FlO7QTN/mKgYhKpJqf9CRWM4cfaoZk7qr3fEYDApTTMwMieNWZRWGJxkT5KsPpLtqM/MscpQLSsoQsYgKDdrON7INawZjDEiiRdDJMFUWzLdlheDPkasjkO0GQJlJXhzg8EYK5bGwcjH7Z40OQbRHIdYY6BlUTphsJI9WcXwoKRMD5cdMWBzuMJvKXuSaNH+f6nXOGMg+VtV/dUuBloGoz0Ge5mLscRgNNWsMoTrxwmHHQZmU6t1JqUVBh7mJM2oBFPSbWNSSChWxMrYEQxiHOri/QBTv8OtTVkbpnLX+jUoaRp4dU9UuGkbs3ZmBCbf2Cufxt8Qu115BeqGlB9O0z57DA3y/AY/XvX9dyHtmQQ2xAfTEbJqvtu3WTtXee649njTjh9Q5bmTTM1JjWHHo9LY7lNlMB29rdviwjnhGHYe3M08cxLMxSHt78GvQcM4pbr29tLwDGRBn3MXz+I1yfIOvGWZI6/4LWlI8j3y94e/Q/GS8t9GQnH4xwIpCmGGgfy4IFkoF+Q9Wv81xR8995fSnFFfyQOu7oZWb9qJ/Mf9zBh8zRGCfkmcsAxzfiFNyZwjJ7dOQMXlZcwZoN9goAw9tmJ0WIbHVoySpmTOlZNbJ6Li8lIODIlaHFp8yCR8KnOeDJmFsCYdZHWxZoB+aZmLegZSzRti8WIg6/iR6t16QTVtqOYNGXVwkh9DSUj1bqMgq/Eutao4LwYwBt8OEx/09vYJ0l09nsd3BB8GWYsTywwku/HuHi/IPBhI/8jWuoPOGVjILgNL1XcGMPagWI1dBifGYCwxkPUX9cfMMOivd8pA4zDLwNoc1HPUxMArvpCQUKg+7vew8qAffWRWVd6BEKq+9mJj7zzt8SnKeSv6hAFDpVOG/ipD/9hlKKwcC/Nnqh1v4p2vY0jky3A6DIOPIcMAlWGA+wzEgNTWnfxBlwlZpEz9Jm2weVn1cUXNmAyXbRkrivkMylk/TJJg008dh23c/JvxBuestGMhMPsgK7JwI930JFmTrM1Jffzg8aC2ruSvM4fgbem+WejM+Uq87SzZpbAcDzI3STHDjkelYIWS9QdVuWH7TeYQtOvITnTmwmm8gTmJGSoCzMxJImIygulIKnKDfC2r1urxJbTHX2h/OrQbt9NfZyumaiJekM/j52BekOwcffECGoPXd4WWjUOKLZB+IpmTRIFgOd7ID38WDCDoj/RtVjwYrCpaDP7yErzxZNDHiNVxEAxiHGgCE5HHPWlnavfi/a9JLBhIP3a0WM32I7GtMVStHUn6sSN9BqPPIoOy7qSzzMXqDD6LDD4mDLQsRrMM+utYSM+gN2BpDD5fay4M4Uw2GoN+BUQe5qA5Bj7x9f3W1Hf+T4VoQt6va2wjJCTEX6SAjrHad6TnLEUK6BirfUd6zpRBLaBjrPYd6TlLkcIxxirXkZ4zZVAL6BirfUd6XlvHgbaGpN5w1E//ro3mJEh8yNZyDWl/t3x71o348bTPJmlZnGBM5h2YLrnFMCitH/J4WqMF+f9BHvULPxiTvBmeyJhdLbVi1Z61eE+m5oE8rduhx1eOYcLypBrz230btAX74Qt0oKxqGYHUxPbaY58vAeWv26Q9h4yc6zpcgx//wyLTk5lzlNh711f1b5OB6LqOfRWWGjIX9YIsStgXMmQYqDLUlD2p1x+6P4MZ9p8oZsaQ0iwZ79/Z8XBEhj+oGYxBqBIsScwY8NqS6n37DiVzUS+SRRngwED+7/w7IoOSvRioCHBg8NaYPalXTvIflYxSxgygJcWvm7onY4FhWPKflAt0rZ0yEF9icbE1k25YisrCgMGJQUhY7DI4jV3F8GeNAUQy52gMM5d8po2ZwuDclANdb2BANTDMWvKZ8riFDzMsYspQVQ1Yr/AMqXjdSVYMVSz3GcajOgNo1pLPmRqDRgYcVzcmPh0DPqfeE7wY9BmMvpZV45GaEMqxfNe33DMHCQsYlHqO5bsKRdaikJCQkJBQPZAwKIXqhPRGpd6gZGlM0kzKk6dktHDXv9CYvhNCzq/Y/W3Ic/gRtML/Lvpr+vPo8Kn9tsxJLbZqEHo9rdHUzx5DN3X+s2WGlwomoIGeXyNvQjuFxaQxaDQIB13TC039dJJtBmKomzUGaQzwb5i/8RXXGfQmZUan/mjuhpdsMzx22zQ0N2+haXOSZlKyYjBrThLlJI9X/+9JzBiIK7ZEVyDIrEHIjsG8MWhkgD5XBt6zzTDqmgfRyt2rbTEQkxIMXicMozHDGlvmJFGXpldjFrsMoJ9ObmL2/g08ZhlYxg1nVPrU91/82KdM+5m99HPtGCtj0qiuTa+WM30jqmInVDflgMNf8S36kdM4KAxVlTB9iZSxWPIZVwaaUak3KMGQ42UK0hiISak3KMGYc4sBzEGaQemGMSkkJCQkJCQkBBJfOISEbGpc92kh2ZuFwY+0H+D6H73+itXYDNQrXMVuK7HT+/RC8/O/RHFSA5TRSVkQY876F8IyZHpvVx4f96PkZu0ds4BBCAYl6N38ry0zkIxFO+akngEMSq83AS3I/8oyw0X5AvI299pmICYl+SFXsGetZYb0tH6Yf8WGzZbMSaNBSOI6YZib94VlYzBWGBSOP8pgUDpnWGjZGNQzgNkB92XBnjU2GBR+MCjtMoBJSTJQoQCXVYYMjWGNbXPSmElplQHEKnuxJqPSyMDLmKQZlZnqmBgNSl7GZDij0mhQTv5oAndTMJQht5pBOfnDv7nGICQkJCQkJCQkFBsSX/6EhBiZlFAwiKhgr5LFiY+rBhgrczJcfFDHJCWWz5uA9hSVaFPBfc196Lx8jgsHyWQk6pDk0RhmLf0UxUnxGsO+ir0h42HXmAzHAGYM9K9n2Ft0EBXuXRfCAHJiTOo1lJhzaf1VU6w/NrmCwSMaw76iQ2jV3u80Bk9CG80A0q8/ttSGKac3CNNtMujXF1vilKHTAFSwew2dwX9Yy3DmwUDLpjQyrFj/PQqoa/hWZ7CesRiZQTGhyNRvhWEzvlcJA14LL6Gd7azJSNmUxLRFERjIdH2QU2MyhCPlTzIZByJgWLl+i2ZGAgMRHONlTgoJCQkJCQkJCQkJxabEDwAhIYZmITEpjQYlS1OSFlf/nEzbBq3ao5guII/OGGTNYzQpFY622CyrdpyRMWjU0OR7ZZohTDLZaFpa/CYTBjApwaBcqYtDMth8rateD6+3Nd7PXfYlhcWpKTdeJtl35N+rLwDh1XOo0zjnqVOZ2RmD42UwKDGDarZ5dWu86e9NYlKB/IEyrb1TBmM2JRiUmGfDlmocUKGbPAaDkpUxGMowIGTqLJhyNBGDkjUDmJSaQYlfeyVTbyUYlBWBkHsEBMdYmpPhzEqjQQkSpqSQkJCQkJCQkJBQ/ZUwKIWE6ppJmtAOGy9gQsLz4PEANid5mqThzEowIeE5yWxkbUrWZFZCPIgLJiQxL1makvS4ZD3GKnMQDB8wH+HcqOzh1QxKp8Zk+DUhQxnA+CMmptGgXMKVQTEoAxX+KgZi2qnmIUzrZs1Qfdq1F/nxOLwuEfOShylZE8PooTejOUu/0BhIARK3GMCsHDX0ZjR36RfYhCRTwXmbkkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCKFb1/3TL98OmSNi+AAAAAElFTkSuQmCC","top":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAlCAYAAADMdYB5AAACCUlEQVR4nO2XsW4CMQyGk4i9EtNNSJUyVeqKVKkTE2vXzoiJgb2oQ9VHYOrExAN0YrqJ6R6AKRMT070ClU/1NTmcxDlOwFBLSIAc5zv7d5yTj3dPoo0Nh4dj87+iyGSbWErcgPW6ClQUmRi8izo7+w8hr54JG+hqECkgN6GJf4izM1Ga166qIWTKYaX7o6jQTJmDIJNalA3BAdB97fzemC95UWE2AVJMcTIAH0gzF0BnA8hCvbb1sc1Z7APwxTJlLtma6Apgs8tPfCmdqEsCgI319NiJMGMAWmdJ8VTqxqkAtj/4UppRnFKkAiy/1yQA2uz585jYovTGbQE43VER6v6IhKDEN34YCXPYC1OaKHgFuV3Ue59k4vdgcRcHAPDJAcC3prkO14z11OkS1dQCgnAATjZkANgPiiBxTXgANtvC+R/KEgMAvVAzxgth1zgG0BQrJUQfAJh8uX8LtiUGxRMwpU0hO5x1ZCYoPTTTHQMA44ITs4NOGQbEMsUAfEaVqgfjlRoqdX3xGN65gNCa6FMB7sIPQgkVbL6aSMWhpURl+9ilSgFwLjUw46ls4BNyxzbngmMbZKGGQBD8Psv+BgyrGyKg4GPMwdk4er1bbheSmqjsk5O64umMBEi7T3gA5qsJyy9kgRMzl/U9ghk45OfLQhBC8F9eoj4hgCoA9w3Mvg2BZs71s+0H8RXXZCQSDT4AAAAASUVORK5CYII=","side":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACUAAAAoCAYAAAB5ADPdAAACNUlEQVR4nO2YsW7CMBCG7Sh7pUyZkCp5qtQVqRITE2vXzqgTA3tRh4pHYOrE1AfoxMSUiQdg8sTElFdIdQ4GJ/HZZ5eoldqTEIj4zp/Pd7+t8PubBxZrw+Gxsv2/2+U8OihjLHU9HLwy66Rghzf2rYldlrBfaP9Q/5n6EzXllIQ+2z4aCjORjZV+lZKxTHw0npXyiYms1jdZbqMWxUMVXQP5xwn1vZHvvNeaCgUCm4jnqleoUKBYS66ZpTaQyAewfcqXmmVvocdslwnkiudqgqRvoNloafVx1VrSd4Y2+y3qg4FFFzoFSIjc63NF8ewWdGeMB+jsI2mZqmTZTLkZOARo9VmrPeazKhZqPgrUj1vnmMGKnNz2xCyZtioW3Hf2KSiRjVEgW2Bfp9n8TtunOKyF3hI2cmDIjJkVCVcHoh8r6sWLTFTm4Z3YtkxniRTY0gB0v8tumLpFP/uQwJti1/yfCITVHBmKCqTH6vExQGD88faF1G16Al3MIYou5TGoCayKTu021/N2VkLiJyEO7dX2AQSWwr1Gd5/LQU207waWx0MXfN8FAanwxmeMzddTnlLqwzxcgzN5Gk8Bct+nLA6wFb7UT+6auoN1lwsILNVKartwmVtBqQUzU6HNorfuDKXB9O9ZvqxiBJG6ABgPMmGCmGaVBDi1KcXfAApcAHzbgFAozLAJ5uupFcq3AMzQY6aWivgJfOOxLDmhAt8DcOPjNReQChbygmM2ujRA+7Z4jfHavgC6a91EX3QFFQAAAABJRU5ErkJggg==","front":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAoCAYAAABw65OnAAACEUlEQVR4nO2Xr24CQRDGZy/nm5w6RdJkVZNakiYoFLa2uqlC1JdUNDwCqqqKB6hCoVA8AGoV6tS9wjV7MHRZdvZmd2mD4DP8ue9mf8zOzB7i/uYBYtTvV435eb0uRVQgAMipC713OFrE1PYDohd0KYML0BXimomLrIn8v9owCoKSLIbt/KgVQCHn7Xe1egJZ7OaKqpfB8CJkYiIAfV22rwv1Kf6kJrgAWiP50vwJBBcgRllqFmwAWfb0drT3dGWvszC5AWwAXxyqaLMUADMLJsB4MPV6WRApAFqLzdLppQo2OzeAlCXppRQM4QsaA+AsTKoeXAHNLCDA7HtOds1sNdFvdXxxcQfYydh2ZeIcWTA1W01E0AHWFbDthA3Pv9+OE+UhGXB1gqwkKH2kMvz7dbSvMQ+6LAUgGLgYHn2Hc4N3dhAAi9U6GNhVX1kqAHrQR/l10VJzQzzevrG3AscxZ2IqVZHj276vuzscxUV6rVblADi3gzLbv8q+HgugleszHruDMrcL7GeB6VHVdvcQY80K9OnW9cYEgNevZ5F3Vbevsg8AxC+nCtFub293+CobQUd3x71PLozdYwFo5Ti57AcOM8W+TJmZ4ExMU3orDhAIgu/H5bQJDcwdWLhw53a45oEvcAoACeESOZTqZdAZw4bYtS3/OTIFgISAsP+TLB+1FW0A7h/i8eC3WO0noxifqR8pcsVcxyRhsAAAAABJRU5ErkJggg==","back":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACEAAAAoCAYAAABw65OnAAACEUlEQVR4nO2Xr24CQRDGZy/nm5w6RdJkVZNakiYoFLa2uqlC1JdUNDwCqqqKB6hCoVA8AGoV6tS9wjV7MHRZdvZmd2mD4DP8ue9mf8zOzB7i/uYBYtTvV435eb0uRVQgAMipC713OFrE1PYDohd0KYML0BXimomLrIn8v9owCoKSLIbt/KgVQCHn7Xe1egJZ7OaKqpfB8CJkYiIAfV22rwv1Kf6kJrgAWiP50vwJBBcgRllqFmwAWfb0drT3dGWvszC5AWwAXxyqaLMUADMLJsB4MPV6WRApAFqLzdLppQo2OzeAlCXppRQM4QsaA+AsTKoeXAHNLCDA7HtOds1sNdFvdXxxcQfYydh2ZeIcWTA1W01E0AHWFbDthA3Pv9+OE+UhGXB1gqwkKH2kMvz7dbSvMQ+6LAUgGLgYHn2Hc4N3dhAAi9U6GNhVX1kqAHrQR/l10VJzQzzevrG3AscxZ2IqVZHj276vuzscxUV6rVblADi3gzLbv8q+HgugleszHruDMrcL7GeB6VHVdvcQY80K9OnW9cYEgNevZ5F3Vbevsg8AxC+nCtFub293+CobQUd3x71PLozdYwFo5Ti57AcOM8W+TJmZ4ExMU3orDhAIgu/H5bQJDcwdWLhw53a45oEvcAoACeESOZTqZdAZw4bYtS3/OTIFgISAsP+TLB+1FW0A7h/i8eC3WO0noxifqR8pcsVcxyRhsAAAAABJRU5ErkJggg=="};
+const DEG = Math.PI / 180;
+const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
+const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
+const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
+const DEFAULTS = {
+  angle: 35, squash: 0.75, spacing: 1, scale: 6, slices: 0, // 0 = embedded strip's slice count
+  playing: true, time: 40, sun: 315, light: true, shadow: true, outline: true,
+  mode: 'stack'
+};
+const state = { ...DEFAULTS, dirty: true, lastMs: 0 };
+const ids = ['title','meta','readout','play','restart','angle','angleOut','squash','squashOut','spacing','spacingOut','scale','scaleOut','slices','time','timeOut','sun','sunOut','chkLight','chkShadow','chkOutline','mode','file','export','stage','view'];
+const els = {};
+for (const id of ids) els[id] = document.getElementById(id);
+const view = els.view, ctx = view.getContext('2d');
+
+let payloadSlices = 0, sliceW = 0, sliceH = 0, sheetData = null, sheetW = 0;
+let frontPx = null, backPx = null, vol = null, defaultSheet = null;
+let art = null, artCtx = null, artData = null, artW = 0, artH = 0;
+let solid = null, glow = { r: null, g: null, b: null };
+let panX = 0, panY = 0;
+const sil = { front: 0, back: 0 };
+
+const ENVS = [
+  { t: 0,   bg: [12, 16, 28],    amb: [0.44, 0.50, 0.70], sun: [0.55, 0.66, 1.00], sunI: 0.92, pool: 1.5, shadowA: 0.18, outline: [8, 10, 18],  ground: [26, 30, 44] },
+  { t: 40,  bg: [238, 240, 243], amb: [0.76, 0.78, 0.82], sun: [1.04, 1.01, 0.95], sunI: 1.00, pool: 0.35, shadowA: 0.34, outline: [46, 50, 58], ground: [198, 202, 208] },
+  { t: 70,  bg: [250, 224, 200], amb: [0.80, 0.66, 0.58], sun: [1.26, 0.84, 0.58], sunI: 1.00, pool: 0.95, shadowA: 0.26, outline: [58, 36, 32], ground: [212, 178, 152] },
+  { t: 100, bg: [12, 16, 28],    amb: [0.44, 0.50, 0.70], sun: [0.55, 0.66, 1.00], sunI: 0.92, pool: 1.5, shadowA: 0.18, outline: [8, 10, 18],  ground: [26, 30, 44] }
+];
+
+function phaseName(t){
+  if (t < 22) return 'Night';
+  if (t < 58) return 'Day';
+  if (t < 88) return 'Sunset';
+  return 'Night';
+}
+
+function envAt(t){
+  const x = clampN(t, 0, 100);
+  let i = 0;
+  while (i < ENVS.length - 2 && x >= ENVS[i + 1].t) i++;
+  const a = ENVS[i], b = ENVS[i + 1];
+  const k = clampN((x - a.t) / Math.max(1e-6, b.t - a.t), 0, 1);
+  const mix = (p, q) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+  return {
+    bg: mix(a.bg, b.bg), amb: mix(a.amb, b.amb), sun: mix(a.sun, b.sun),
+    outline: mix(a.outline, b.outline), ground: mix(a.ground, b.ground),
+    sunI: a.sunI + (b.sunI - a.sunI) * k,
+    pool: a.pool + (b.pool - a.pool) * k,
+    shadowA: a.shadowA + (b.shadowA - a.shadowA) * k,
+    name: phaseName(x)
+  };
+}
+
+function loadImage(src){
+  if (!src) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image load failed'));
+    img.src = src;
+  });
+}
+
+function pixels(img){
+  const cv = document.createElement('canvas');
+  cv.width = img.naturalWidth || img.width;
+  cv.height = img.naturalHeight || img.height;
+  const cc = cv.getContext('2d', { willReadFrequently: true });
+  cc.drawImage(img, 0, 0);
+  return { data: cc.getImageData(0, 0, cv.width, cv.height).data, width: cv.width, height: cv.height };
+}
+
+function buildVolume(){
+  if (!sheetData) return;
+  const n = clampN(state.slices | 0 || payloadSlices, 1, 256);
+  state.slices = n;
+  const w = sliceW, h = sliceH, len = w * h * n;
+  const minX = new Int16Array(n), maxX = new Int16Array(n), minY = new Int16Array(n), maxY = new Int16Array(n);
+  vol = {
+    w: w, h: h, n: n,
+    occ: new Uint8Array(len), r: new Uint8Array(len), g: new Uint8Array(len), b: new Uint8Array(len),
+    nx: new Int8Array(len), ny: new Int8Array(len), nz: new Int8Array(len),
+    ao: new Uint8Array(len), emis: new Uint8Array(len),
+    foot: new Uint8Array(w * h), emisCount: 0,
+    minX: minX, maxX: maxX, minY: minY, maxY: maxY
+  };
+  for (let z = 0; z < n; z++){
+    minX[z] = w; maxX[z] = -1; minY[z] = h; maxY[z] = -1;
+    const sz = n === 1 ? 0 : Math.round(z * (payloadSlices - 1) / (n - 1));
+    for (let y = 0; y < h; y++){
+      const rowBase = y * sheetW + sz * sliceW;
+      for (let x = 0; x < w; x++){
+        const si = (rowBase + x) * 4;
+        if (sheetData[si + 3] < 24) continue;
+        const i = (z * h + y) * w + x;
+        vol.occ[i] = 1;
+        vol.r[i] = sheetData[si];
+        vol.g[i] = sheetData[si + 1];
+        vol.b[i] = sheetData[si + 2];
+        const lum = sheetData[si] * 0.3 + sheetData[si + 1] * 0.59 + sheetData[si + 2] * 0.11;
+        if (lum > 196){
+          const e = clampN((lum - 196) * 9, 0, 255) | 0;
+          vol.emis[i] = e;
+          if (e > 40) vol.emisCount++;
+        }
+        vol.foot[y * w + x] = 1;
+        if (x < minX[z]) minX[z] = x;
+        if (x > maxX[z]) maxX[z] = x;
+        if (y < minY[z]) minY[z] = y;
+        if (y > maxY[z]) maxY[z] = y;
+      }
+    }
+  }
+  const at = (x, y, z) => (x < 0 || y < 0 || z < 0 || x >= w || y >= h || z >= n) ? 0 : vol.occ[(z * h + y) * w + x];
+  for (let z = 0; z < n; z++){
+    for (let y = 0; y < h; y++){
+      for (let x = 0; x < w; x++){
+        const i = (z * h + y) * w + x;
+        if (!vol.occ[i]) continue;
+        vol.nx[i] = at(x + 1, y, z) - at(x - 1, y, z);
+        vol.ny[i] = at(x, y + 1, z) - at(x, y - 1, z);
+        vol.nz[i] = at(x, y, z + 1) - at(x, y, z - 1);
+        const occ6 = at(x + 1, y, z) + at(x - 1, y, z) + at(x, y + 1, z) + at(x, y - 1, z) + at(x, y, z + 1) + at(x, y, z - 1);
+        vol.ao[i] = 255 - occ6 * 26;
+      }
+    }
+  }
+  sil.front = matchMask(frontPx);
+  sil.back = matchMask(backPx);
+  els.meta.textContent = state.slices + ' slices · ' + sliceW + 'x' + sliceH + 'px';
+}
+
+function matchMask(img){
+  if (!img || !vol) return 0;
+  let hit = 0, tot = 0;
+  for (let y = 0; y < vol.h; y++){
+    for (let x = 0; x < vol.w; x++){
+      if (!vol.foot[y * vol.w + x]) continue;
+      tot++;
+      const sx = Math.min(img.width - 1, Math.floor(x * img.width / vol.w));
+      const sy = Math.min(img.height - 1, Math.floor(y * img.height / vol.h));
+      if (img.data[(sy * img.width + sx) * 4 + 3] > 40) hit++;
+    }
+  }
+  return tot ? Math.round(hit * 100 / tot) : 0;
+}
+
+function spread(){
+  return state.spacing * (state.mode === 'explode' ? 2.2 : 1);
+}
+
+function groundY(){
+  return Math.round(artH / 2 + vol.h * 0.5 * state.squash);
+}
+
+function layout(){
+  if (!vol) return;
+  const S = spread();
+  const halfW = vol.w / 2, halfH = vol.h / 2;
+  let mx = 0;
+  for (let a = 0; a <= 90; a += 3){
+    const c = Math.cos(a * DEG), s = Math.sin(a * DEG);
+    mx = Math.max(mx, halfW * c + (vol.n - 1) * S * s * 0.5);
+  }
+  const maxHalfW = mx + 6;
+  const maxHalfH = halfH + halfW * MAX_SINP + (vol.n - 1) * S * MAX_SINP * 0.5 + 8;
+  artW = Math.ceil(maxHalfW * 2) + 4;
+  artH = Math.ceil(maxHalfH * 2) + 4;
+  art = document.createElement('canvas');
+  art.width = artW;
+  art.height = artH;
+  artCtx = art.getContext('2d');
+  artData = artCtx.createImageData(artW, artH);
+  solid = new Uint8Array(artW * artH);
+  glow = { r: new Float32Array(artW * artH), g: new Float32Array(artW * artH), b: new Float32Array(artW * artH) };
+  resize();
+  state.dirty = true;
+}
+
+function resize(){
+  if (!artData) return;
+  const s = clampN(Math.round(state.scale) || 6, 2, 14);
+  view.width = artW * s;
+  view.height = artH * s;
+  view.style.width = (artW * s) + 'px';
+  view.style.height = (artH * s) + 'px';
+  ctx.imageSmoothingEnabled = false;
+  state.dirty = true;
+}
+
+function background(px, env){
+  const c = env.bg;
+  for (let y = 0; y < artH; y++){
+    const k = y / Math.max(1, artH - 1);
+    const r = c[0] * (1 - 0.10 * k), g = c[1] * (1 - 0.10 * k), b = c[2] * (1 - 0.08 * k);
+    const row = y * artW * 4;
+    for (let x = 0; x < artW; x++){
+      const o = row + x * 4;
+      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+    }
+  }
+}
+
+function groundLine(px, env){
+  const y = Math.min(artH - 1, groundY() + 2);
+  const c = env.ground;
+  for (let x = 0; x < artW; x++){
+    const edge = Math.min(x, artW - 1 - x) / (artW * 0.16 + 1);
+    const a = 0.55 * Math.min(1, edge);
+    if (a <= 0.02) continue;
+    const o = (y * artW + x) * 4;
+    px[o] = px[o] * (1 - a) + c[0] * a;
+    px[o + 1] = px[o + 1] * (1 - a) + c[1] * a;
+    px[o + 2] = px[o + 2] * (1 - a) + c[2] * a;
+  }
+}
+
+function addGlow(px, cx, cy, rad, r, g, b, k){
+  for (let y = Math.max(0, cy - rad); y <= Math.min(artH - 1, cy + rad); y++){
+    const dy = (y - cy) / rad;
+    for (let x = Math.max(0, cx - rad); x <= Math.min(artW - 1, cx + rad); x++){
+      const dx = (x - cx) / rad;
+      const f = 1 - Math.sqrt(dx * dx + dy * dy);
+      if (f <= 0) continue;
+      const a = f * f * k;
+      const o = (y * artW + x) * 4;
+      px[o] = Math.min(255, px[o] + r * a);
+      px[o + 1] = Math.min(255, px[o + 1] + g * a);
+      px[o + 2] = Math.min(255, px[o + 2] + b * a);
+    }
+  }
+}
+
+// ground-plane passes (shadow, light pools) share one projection of the slice bottoms
+function groundPass(px, env, ca, sa, S){
+  const w = vol.w, h = vol.h, n = vol.n;
+  const half = (n - 1) * 0.5;
+  const zs = Math.max(1, Math.round(n / 22));
+  const stepX = Math.max(1, Math.round(w / 18));
+  const stepY = Math.max(1, Math.round(h / 18));
+  const sr = state.sun * DEG;
+  const skewX = -Math.cos(sr) * 7, skewY = -Math.sin(sr) * 2;
+  const gy = groundY();
+  if (state.shadow){
+    const a = env.shadowA;
+    for (let z = 0; z < n; z += zs){
+      const off = Math.round(z * S) - Math.round(half * S);
+      for (let y = vol.h - 1; y >= 0; y -= stepY){
+        for (let x = 0; x < w; x += stepX){
+          if (!vol.foot[y * w + x]) continue;
+          const u = x - w / 2;
+          const ax = Math.round(artW / 2 + u * ca + off * sa + skewX);
+          const ay = Math.round(gy + 2 + skewY + (off * sa - u * sa) * 0.05);
+          if (ax < 0 || ay < 0 || ax >= artW || ay >= artH) continue;
+          const o = (ay * artW + ax) * 4;
+          px[o] = px[o] * (1 - a) + 18 * a;
+          px[o + 1] = px[o + 1] * (1 - a) + 21 * a;
+          px[o + 2] = px[o + 2] * (1 - a) + 27 * a;
+          if (ax + 1 < artW){
+            const o2 = o + 4;
+            px[o2] = px[o2] * (1 - a) + 20 * a;
+            px[o2 + 1] = px[o2 + 1] * (1 - a) + 23 * a;
+            px[o2 + 2] = px[o2 + 2] * (1 - a) + 29 * a;
+          }
+        }
+      }
+    }
+  }
+  if (!vol.emisCount) return;
+  const hz = Math.max(1, Math.round(n / 12));
+  for (let z = 0; z < n; z += hz){
+    const off = (z - half) * S;
+    for (let y = 0; y < h; y += stepY){
+      for (let x = 0; x < w; x += stepX){
+        const i = (z * h + y) * w + x;
+        const e = vol.emis[i];
+        if (e < 120) continue;
+        const u = x - w / 2;
+        const ax = Math.round(artW / 2 + u * ca + off * sa);
+        const ay = Math.round(gy + 1);
+        addGlow(px, ax, ay, 6, vol.r[i], vol.g[i], vol.b[i], (e / 255) * env.pool * 0.4);
+      }
+    }
+  }
+}
+
+function paintGhost(px, img, ca, sa, alpha, offsetY){
+  if (!img) return;
+  const w = img.width, h = img.height, cx = w / 2, cy = h / 2;
+  const a = ca >= 0 ? Math.max(ca, 0.13) : Math.min(ca, -0.13);
+  const invA = 1 / a, invSq = 1 / state.squash;
+  const ox = artW / 2, b = sa * sinPitch();
+  const base = alpha / 255;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (let c = 0; c < 4; c++){
+    const u = (c & 1 ? cx : -cx), vv = (c & 2 ? cy : -cy);
+    const ax = ox + u * a, ay = offsetY + vv * state.squash + u * b;
+    if (ax < x0) x0 = ax;
+    if (ax > x1) x1 = ax;
+    if (ay < y0) y0 = ay;
+    if (ay > y1) y1 = ay;
+  }
+  const ax0 = Math.max(0, Math.floor(x0)), ax1 = Math.min(artW - 1, Math.ceil(x1));
+  const ay0 = Math.max(0, Math.floor(y0)), ay1 = Math.min(artH - 1, Math.ceil(y1));
+  for (let ay = ay0; ay <= ay1; ay++){
+    const dy = ay - offsetY;
+    const row = ay * artW;
+    for (let ax = ax0; ax <= ax1; ax++){
+      const u = (ax - ox) * invA;
+      const sx = Math.round(u + cx), sy = Math.round((dy - u * b) * invSq + cy);
+      if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+      const si = (sy * w + sx) * 4;
+      const sa2 = img.data[si + 3];
+      if (sa2 < 30) continue;
+      const k = base * (sa2 / 255);
+      const o = (row + ax) * 4;
+      px[o] = px[o] * (1 - k) + img.data[si] * k;
+      px[o + 1] = px[o + 1] * (1 - k) + img.data[si + 1] * k;
+      px[o + 2] = px[o + 2] * (1 - k) + img.data[si + 2] * k;
+    }
+  }
+}
+
+function scanIndex(n){
+  return Math.floor((((state.angle % 360) + 360) % 360) * n / 360) % n;
+}
+
+function visibleSlices(){
+  const n = vol.n, out = [];
+  if (state.mode === 'scan'){
+    const half = Math.min(5, Math.max(1, Math.floor(n / 4)));
+    const idx = scanIndex(n);
+    for (let z = idx - half; z <= idx + half; z++) if (z >= 0 && z < n) out.push({ z: z, d: z });
+    const c = Math.cos(state.angle * DEG);
+    out.sort((p, q) => c >= 0 ? p.z - q.z : q.z - p.z);
+  } else {
+    for (let z = 0; z < n; z++) out.push({ z: z, d: z });
+    const c = Math.cos(state.angle * DEG);
+    out.sort((p, q) => c >= 0 ? p.z - q.z : q.z - p.z);
+  }
+  return out;
+}
+
+function drawSlice(px, z, ca, sa, env, L, S){
+  const w = vol.w, h = vol.h, cx = w / 2, cy = h / 2;
+  const mid = (vol.n - 1) * 0.5;
+  const off = Math.round(z * S) - Math.round(mid * S);
+  const a = ca >= 0 ? Math.max(ca, 0.13) : Math.min(ca, -0.13);
+  const invA = 1 / a;
+  const ox = artW / 2 + off * sa;
+  const oy = artH / 2 - off * ca * sinPitch();
+  const sq = state.squash, invSq = 1 / sq;
+  const b = sa * sinPitch();
+  const minX = vol.minX[z], maxX = vol.maxX[z], minY = vol.minY[z], maxY = vol.maxY[z];
+  if (maxX < 0) return;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (let c = 0; c < 4; c++){
+    const u = (c & 1 ? maxX + 1 : minX) - cx;
+    const vv = (c & 2 ? maxY + 1 : minY) - cy;
+    const ax = ox + u * a;
+    const ay = oy + vv * sq + u * b;
+    if (ax < x0) x0 = ax;
+    if (ax > x1) x1 = ax;
+    if (ay < y0) y0 = ay;
+    if (ay > y1) y1 = ay;
+  }
+  const ax0 = Math.max(0, Math.floor(x0)), ax1 = Math.min(artW - 1, Math.ceil(x1));
+  const ay0 = Math.max(0, Math.floor(y0)), ay1 = Math.min(artH - 1, Math.ceil(y1));
+  const amb = env.amb, sunC = env.sun, sunI = env.sunI, lit = state.light;
+  for (let ay = ay0; ay <= ay1; ay++){
+    const dy = ay - oy;
+    const row = ay * artW;
+    for (let ax = ax0; ax <= ax1; ax++){
+      const u = (ax - ox) * invA;
+      const vv = (dy - u * b) * invSq;
+      const sx = Math.round(u + cx), sy = Math.round(vv + cy);
+      if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue;
+      const i = (z * h + sy) * w + sx;
+      if (!vol.occ[i]) continue;
+      const aof = vol.ao[i] / 255;
+      const ambF = 0.45 + 0.55 * aof;
+      let r, g, bl;
+      if (lit){
+        let d = vol.nx[i] * L.x + vol.ny[i] * L.y + vol.nz[i] * L.z;
+        d = d > 0 ? Math.min(1.05, d * 0.55) * sunI : 0;
+        r = vol.r[i] * (amb[0] * ambF + sunC[0] * d);
+        g = vol.g[i] * (amb[1] * ambF + sunC[1] * d);
+        bl = vol.b[i] * (amb[2] * ambF + sunC[2] * d);
+      } else {
+        const f = 0.55 + 0.45 * aof;
+        r = vol.r[i] * f;
+        g = vol.g[i] * f;
+        bl = vol.b[i] * f;
+      }
+      const e = vol.emis[i];
+      if (e){
+        const k = e / 255;
+        const ek = 1 + k * 1.6;
+        r *= ek; g *= ek; bl *= ek;
+        if (k > 0.3){
+          glow.r[row + ax] += vol.r[i] * k * 0.85;
+          glow.g[row + ax] += vol.g[i] * k * 0.85;
+          glow.b[row + ax] += vol.b[i] * k * 0.85;
+        }
+      }
+      const o = (row + ax) * 4;
+      px[o] = r > 255 ? 255 : r;
+      px[o + 1] = g > 255 ? 255 : g;
+      px[o + 2] = bl > 255 ? 255 : bl;
+      px[o + 3] = 255;
+      solid[row + ax] = 1;
+    }
+  }
+}
+
+function bloom(px){
+  const R = 2;
+  for (let y = 0; y < artH; y++){
+    const y0 = Math.max(0, y - R), y1 = Math.min(artH - 1, y + R);
+    for (let x = 0; x < artW; x++){
+      const x0 = Math.max(0, x - R), x1 = Math.min(artW - 1, x + R);
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let yy = y0; yy <= y1; yy++){
+        let idx = yy * artW + x0;
+        for (let xx = x0; xx <= x1; xx++, idx++){
+          sr += glow.r[idx]; sg += glow.g[idx]; sb += glow.b[idx]; cnt++;
+        }
+      }
+      if (sr + sg + sb < 3) continue;
+      const inv = 0.55 / cnt;
+      const o = (y * artW + x) * 4;
+      px[o] = Math.min(255, px[o] + sr * inv);
+      px[o + 1] = Math.min(255, px[o + 1] + sg * inv);
+      px[o + 2] = Math.min(255, px[o + 2] + sb * inv);
+    }
+  }
+}
+
+function outlinePass(px, env){
+  const c = env.outline;
+  for (let y = 1; y < artH - 1; y++){
+    for (let x = 1; x < artW - 1; x++){
+      const i = y * artW + x;
+      if (!solid[i]) continue;
+      if (solid[i - 1] && solid[i + 1] && solid[i - artW] && solid[i + artW]) continue;
+      const o = i * 4;
+      px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+    }
+  }
+}
+
+function updateReadout(env){
+  const a = ((Math.round(state.angle) % 360) + 360) % 360;
+  let s = a + '°';
+  if (state.mode === 'scan'){
+    s += ' · slice ' + scanIndex(vol.n) + '/' + (vol.n - 1) +
+      ' · front ' + sil.front + '% · back ' + sil.back + '%';
+  } else if (state.mode === 'explode'){
+    s += ' · gap ' + spread().toFixed(2) + ' · ' + vol.n + ' slices';
+  } else {
+    s += ' · squash ' + state.squash.toFixed(2) + ' · spacing ' + state.spacing.toFixed(2) +
+      ' · sun ' + (Math.round(state.sun) % 360) + '°';
+  }
+  s += ' · ' + env.name + ' · ' + state.lastMs.toFixed(1) + ' ms';
+  els.readout.textContent = s;
+}
+
+function walsyDrawFrame(){
+  if (!vol || !artData) return;
+  const t0 = performance.now();
+  const px = artData.data;
+  const env = envAt(state.time);
+  const ang = state.angle * DEG;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const S = spread();
+  const sr = state.sun * DEG;
+  const L = { x: Math.cos(sr) * 0.82, y: -0.55, z: Math.sin(sr) * 0.82 };
+  const m = Math.hypot(L.x, L.y, L.z) || 1;
+  L.x /= m; L.y /= m; L.z /= m;
+  background(px, env);
+  solid.fill(0);
+  glow.r.fill(0); glow.g.fill(0); glow.b.fill(0);
+  groundPass(px, env, ca, sa, S);
+  groundLine(px, env);
+  if (state.mode === 'scan'){
+    const midY = artH / 2;
+    paintGhost(px, frontPx, ca, sa, 46, midY);
+    paintGhost(px, backPx, ca, sa, 30, midY + 2);
+  }
+  const order = visibleSlices();
+  for (let k = 0; k < order.length; k++) drawSlice(px, order[k].z, ca, sa, env, L, S);
+  bloom(px);
+  if (state.outline) outlinePass(px, env);
+  artCtx.putImageData(artData, 0, 0);
+  ctx.clearRect(0, 0, view.width, view.height);
+  ctx.drawImage(art, 0, 0, artW, artH, 0, 0, view.width, view.height);
+  els.stage.style.background = 'rgb(' + (env.bg[0] | 0) + ',' + (env.bg[1] | 0) + ',' + (env.bg[2] | 0) + ')';
+  state.lastMs = performance.now() - t0;
+  updateReadout(env);
+}
+
+let lastT = 0;
+const keys = { up: false, down: false, left: false, right: false };
+const KEYMAP = {
+  w: 'up', W: 'up', ArrowUp: 'up',
+  s: 'down', S: 'down', ArrowDown: 'down',
+  a: 'left', A: 'left', ArrowLeft: 'left',
+  d: 'right', D: 'right', ArrowRight: 'right'
+};
+
+function walsyTick(now){
+  const dt = lastT ? Math.min(0.05, (now - lastT) / 1000) : 0;
+  lastT = now;
+  let moved = false;
+  if (state.playing){
+    state.angle = (state.angle + 46 * dt) % 360;
+    moved = true;
+  }
+  if (keys.up || keys.down || keys.left || keys.right){
+    if (keys.up) state.squash = clampN(state.squash + 0.9 * dt, 0.45, 1);
+    if (keys.down) state.squash = clampN(state.squash - 0.9 * dt, 0.45, 1);
+    if (keys.left) state.angle = (state.angle - 90 * dt + 360) % 360;
+    if (keys.right) state.angle = (state.angle + 90 * dt) % 360;
+    moved = true;
+  }
+  if (moved) state.dirty = true;
+  if (state.dirty){
+    walsyDrawFrame();
+    state.dirty = false;
+  }
+  requestAnimationFrame(walsyTick);
+}
+
+function sync(){
+  const deg = ((Math.round(state.angle) % 360) + 360) % 360;
+  els.angle.value = String(deg);
+  els.angleOut.textContent = deg + '°';
+  els.squash.value = state.squash.toFixed(2);
+  els.squashOut.textContent = state.squash.toFixed(2);
+  els.spacing.value = state.spacing.toFixed(2);
+  els.spacingOut.textContent = state.spacing.toFixed(2);
+  els.scale.value = String(state.scale);
+  els.scaleOut.textContent = state.scale + 'x';
+  els.slices.value = String(state.slices);
+  els.mode.value = state.mode;
+  els.chkLight.checked = state.light;
+  els.chkShadow.checked = state.shadow;
+  els.chkOutline.checked = state.outline;
+  els.time.value = String(state.time);
+  els.timeOut.textContent = phaseName(state.time);
+  els.sun.value = String(((Math.round(state.sun) % 360) + 360) % 360);
+  els.sunOut.textContent = (((Math.round(state.sun) % 360) + 360) % 360) + '°';
+  els.play.textContent = state.playing ? 'Pause' : 'Play';
+  els.play.classList.toggle('playing', state.playing);
+}
+
+function togglePlay(){
+  state.playing = !state.playing;
+  state.dirty = true;
+  sync();
+}
+
+function restart(){
+  if (defaultSheet){
+    sheetData = defaultSheet.data;
+    sheetW = defaultSheet.width;
+    sliceH = defaultSheet.height;
+    payloadSlices = defaultSheet.slices;
+    frontPx = defaultSheet.front;
+    backPx = defaultSheet.back;
+    els.file.value = '';
+  }
+  Object.assign(state, DEFAULTS, { slices: payloadSlices });
+  panX = panY = 0;
+  view.style.transform = '';
+  keys.up = keys.down = keys.left = keys.right = false;
+  lastT = 0;
+  stopDrag();
+  buildVolume();
+  layout();
+  sync();
+  walsyDrawFrame();
+}
+
+els.play.addEventListener('click', togglePlay);
+els.restart.addEventListener('click', restart);
+els.angle.addEventListener('input', () => { state.angle = Number(els.angle.value); els.angleOut.textContent = Math.round(state.angle) + '°'; state.dirty = true; });
+els.squash.addEventListener('input', () => { state.squash = Number(els.squash.value); els.squashOut.textContent = Number(els.squash.value).toFixed(2); state.dirty = true; });
+els.spacing.addEventListener('input', () => {
+  state.spacing = Number(els.spacing.value);
+  els.spacingOut.textContent = Number(els.spacing.value).toFixed(2);
+  layout();
+});
+els.scale.addEventListener('input', () => {
+  state.scale = Number(els.scale.value);
+  els.scaleOut.textContent = state.scale + 'x';
+  resize();
+});
+els.stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const before = state.scale;
+  const after = clampN(before + (e.deltaY < 0 ? 1 : -1), 2, 14);
+  if (after === before) return;
+  const r = view.getBoundingClientRect();
+  const ax = (e.clientX - r.left) / before, ay = (e.clientY - r.top) / before;
+  state.scale = after;
+  resize();
+  const r2 = view.getBoundingClientRect();
+  panX += e.clientX - (r2.left + ax * after);
+  panY += e.clientY - (r2.top + ay * after);
+  view.style.transform = 'translate(' + panX + 'px,' + panY + 'px)';
+  els.scale.value = String(after);
+  els.scaleOut.textContent = after + 'x';
+}, { passive: false });
+els.slices.addEventListener('change', () => {
+  state.slices = clampN(parseInt(els.slices.value, 10) || payloadSlices, 1, 256);
+  els.slices.value = String(state.slices);
+  buildVolume();
+  layout();
+});
+els.time.addEventListener('input', () => {
+  state.time = Number(els.time.value);
+  els.timeOut.textContent = phaseName(state.time);
+  state.dirty = true;
+});
+els.sun.addEventListener('input', () => {
+  state.sun = Number(els.sun.value);
+  els.sunOut.textContent = Math.round(state.sun) + '°';
+  state.dirty = true;
+});
+els.mode.addEventListener('change', () => {
+  state.mode = els.mode.value;
+  layout();
+});
+els.chkLight.addEventListener('change', () => { state.light = els.chkLight.checked; state.dirty = true; });
+els.chkShadow.addEventListener('change', () => { state.shadow = els.chkShadow.checked; state.dirty = true; });
+els.chkOutline.addEventListener('change', () => { state.outline = els.chkOutline.checked; state.dirty = true; });
+
+els.file.addEventListener('change', async () => {
+  const f = els.file.files && els.file.files[0];
+  if (!f) return;
+  try {
+    const img = await loadImage(URL.createObjectURL(f));
+    const raw = pixels(img);
+    if (sliceW < 1 || raw.width % sliceW !== 0) throw new Error('width must be a multiple of ' + sliceW + 'px');
+    sheetData = raw.data;
+    sheetW = raw.width;
+    sliceH = raw.height;
+    payloadSlices = Math.max(1, Math.round(raw.width / sliceW));
+    state.slices = payloadSlices;
+    els.slices.value = String(payloadSlices);
+    buildVolume();
+    layout();
+  } catch (err){
+    els.readout.textContent = 'Load failed: ' + err.message;
+  }
+});
+
+function exportStrip(){
+  if (!vol) return;
+  const keepAngle = state.angle, keepPlaying = state.playing;
+  state.playing = false;
+  const strip = document.createElement('canvas');
+  strip.width = artW * 16;
+  strip.height = artH;
+  const sc = strip.getContext('2d');
+  for (let i = 0; i < 16; i++){
+    state.angle = i * 22.5;
+    walsyDrawFrame();
+    sc.putImageData(artCtx.getImageData(0, 0, artW, artH), i * artW, 0);
+  }
+  const name = (EMBEDDED && EMBEDDED.title) || 'walsy-3d-turntable';
+  const a = document.createElement('a');
+  a.download = name + '-16dir.png';
+  a.href = strip.toDataURL('image/png');
+  a.click();
+  state.angle = keepAngle;
+  state.playing = keepPlaying;
+  state.dirty = true;
+  sync();
+  walsyDrawFrame();
+}
+els.export.addEventListener('click', exportStrip);
+
+let drag = null;
+function stopDrag(){
+  if (!drag) return;
+  drag = null;
+  view.classList.remove('dragging');
+}
+view.addEventListener('pointerdown', (e) => {
+  state.playing = false;
+  sync();
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: state.angle, sun: state.sun, squash: state.squash, shift: e.shiftKey };
+  view.setPointerCapture(e.pointerId);
+  view.classList.add('dragging');
+  e.preventDefault();
+});
+view.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  const dy = e.clientY - drag.y;
+  if (drag.shift || e.shiftKey){
+    state.sun = ((drag.sun + dx * 0.7) % 360 + 360) % 360;
+  } else {
+    state.angle = ((drag.angle + dx * 0.7) % 360 + 360) % 360;
+  }
+  state.squash = clampN(drag.squash - dy * 0.004, 0.45, 1);
+  sync();
+  state.dirty = true;
+});
+view.addEventListener('pointerup', stopDrag);
+view.addEventListener('pointercancel', stopDrag);
+view.addEventListener('lostpointercapture', stopDrag);
+
+function typing(e){
+  const t = e.target;
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (typing(e)) return;
+  if (e.code === 'Space' || e.key === ' '){
+    e.preventDefault();
+    togglePlay();
+    return;
+  }
+  const k = KEYMAP[e.key];
+  if (!k) return;
+  e.preventDefault();
+  if (!keys[k]){
+    keys[k] = true;
+    if (k === 'left' || k === 'right') state.playing = false;
+    sync();
+    state.dirty = true;
+  }
+});
+window.addEventListener('keyup', (e) => {
+  const k = KEYMAP[e.key];
+  if (k) keys[k] = false;
+});
+window.addEventListener('blur', () => {
+  keys.up = keys.down = keys.left = keys.right = false;
+});
+
+async function boot(){
+  const data = EMBEDDED || {};
+  sliceW = data.sliceWidth | 0;
+  sliceH = data.sliceHeight | 0;
+  payloadSlices = data.slices | 0;
+  if (!(sliceW > 0 && sliceH > 0 && payloadSlices > 0)) throw new Error('payload missing');
+  const imgs = await Promise.all([loadImage(data.sheet), loadImage(data.front), loadImage(data.back)]);
+  if (!imgs[0]) throw new Error('sheet missing');
+  const raw = pixels(imgs[0]);
+  if (raw.width !== sliceW * payloadSlices || raw.height !== sliceH) throw new Error('sheet size mismatch');
+  sheetData = raw.data;
+  sheetW = raw.width;
+  frontPx = imgs[1] ? pixels(imgs[1]) : null;
+  backPx = imgs[2] ? pixels(imgs[2]) : null;
+  defaultSheet = { data: raw.data, width: raw.width, height: raw.height, slices: payloadSlices, front: frontPx, back: backPx };
+  const title = data.title || 'walsy-3d Turntable';
+  els.title.textContent = title;
+  document.title = title;
+  state.slices = payloadSlices;
+  els.slices.value = String(payloadSlices);
+  buildVolume();
+  layout();
+  sync();
+  walsyDrawFrame();
+}
+
+boot().catch(err => { els.readout.textContent = 'Load failed: ' + err.message; });
+requestAnimationFrame(walsyTick);
+</script>
+</body>
+</html>
