@@ -40,6 +40,31 @@ fn mismatches(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
     a.iter().zip(b).filter(|(x, y)| x != y).count()
 }
 
+fn chrome_path() -> String {
+    if let Ok(path) = std::env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return path;
+        }
+    }
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "google-chrome",
+        "chromium",
+    ]
+    .iter()
+    .find(|candidate| {
+        if candidate.contains('/') {
+            Path::new(candidate).exists()
+        } else {
+            Command::new(candidate).arg("--version").output().is_ok()
+        }
+    })
+    .map(|candidate| candidate.to_string())
+    .expect("no Chrome binary found (set WALSY_CHROME)")
+}
+
 fn run_html(root: &Path, control: bool) -> (Value, String) {
     let source = root.join("tests/global/pear.html");
     let temp = source.with_file_name(format!(".pear-sheet-control-{}.html", std::process::id()));
@@ -55,9 +80,9 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
     } else {
         source
     };
-    let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    let chrome = chrome_path();
     let url = format!("file://{}", path.display());
-    let output = Command::new(chrome)
+    let output = Command::new(&chrome)
         .args([
             "--headless",
             "--disable-gpu",
