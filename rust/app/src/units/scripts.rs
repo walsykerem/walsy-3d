@@ -3,9 +3,9 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clap::ArgMatches;
 use png::{ColorType, Decoder, Transformations};
@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,orange}]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,orange}]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,orange}\n                        generate the named four-view sheet before carving\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye}\n                        generate the named four-view sheet before carving\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, render, negative control and timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
 
 const MAX_DIM: usize = 10_000;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
@@ -29,7 +29,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-side-nose", "{left,right}"),
     ("--walsy-order", "{auto,reading}"),
     ("--walsy-colours", "WALSY_COLOURS"),
-    ("--walsy-compose", "{apple,banana,orange}"),
+    ("--walsy-compose", "{apple,banana,grape,koltuk,orange,pear,sandalye}"),
+    ("--walsy-autorun", "WALSY_AUTORUN"),
+    ("--walsy-autopipeline", "PRESET"),
     ("--walsy-shade", "WALSY_SHADE"),
     ("--walsy-round", ""),
     ("--walsy-dark-thresh", "WALSY_DARK_THRESH"),
@@ -45,6 +47,8 @@ struct Options {
     sheet: String,
     out: String,
     compose: Option<String>,
+    autorun: Option<String>,
+    autopipeline: Option<String>,
     explicit: Vec<&'static str>,
     slices: Option<i64>,
     top_nose: String,
@@ -184,6 +188,12 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 one_of(flag, &value, scripts_rs::compose::PRESETS)?;
                 o.compose = Some(value);
             }
+            "--walsy-autorun" => o.autorun = Some(value),
+            "--walsy-autopipeline" => {
+                one_of(flag, &value, scripts_rs::compose::PRESETS)?;
+                o.autopipeline = Some(value.clone());
+                o.compose = Some(value);
+            }
             "--walsy-slices" => {
                 let n: i64 = value
                     .parse()
@@ -237,7 +247,34 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
         }
         i += 1;
     }
+    if o.autopipeline.is_some() && o.autorun.is_none() {
+        return Err("the following arguments are required: --walsy-autorun <dir>".into());
+    }
+    let autorun_path = |name: &str| {
+        o.autorun
+            .as_ref()
+            .map(|dir| Path::new(dir).join(name).to_string_lossy().into_owned())
+    };
+    let auto_out = autorun_path("slices.png");
+    if let Some(path) = autorun_path("check.png")
+        && !o.explicit.contains(&"--walsy-preview")
+    {
+        o.preview = Some(path);
+    }
+    if let Some(path) = autorun_path("viewer.html")
+        && !o.explicit.contains(&"--walsy-html")
+    {
+        o.html = Some(path);
+    }
     if positional.is_empty() {
+        if let Some(out) = auto_out {
+            if o.compose.is_some() {
+                o.sheet = "-".into();
+                o.out = out;
+                return Ok(Some(o));
+            }
+            return Err("the following arguments are required: sheet".into());
+        }
         return Err(if o.compose.is_some() {
             "the following arguments are required: out".into()
         } else {
@@ -246,8 +283,16 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
     }
     if positional.len() == 1 {
         if o.compose.is_some() {
+            if auto_out.is_some() {
+                return Err("unrecognized arguments: positional out with --walsy-autorun".into());
+            }
             o.sheet = "-".into();
             o.out = positional.remove(0);
+            return Ok(Some(o));
+        }
+        if let Some(out) = auto_out {
+            o.sheet = positional.remove(0);
+            o.out = out;
             return Ok(Some(o));
         }
         return Err("the following arguments are required: out".into());
@@ -550,7 +595,7 @@ fn ensure_parent(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn execute(mut o: Options) -> Result<(), String> {
+fn execute(o: &mut Options) -> Result<(), String> {
     let sheet = if let Some(kind) = o.compose.clone() {
         let d = scripts_rs::compose::defaults(&kind)
             .ok_or_else(|| format!("unknown compose preset: {kind}"))?;
@@ -589,9 +634,9 @@ fn execute(mut o: Options) -> Result<(), String> {
     let pair = scripts_rs::engine::views_to_slices(
         sheet,
         o.slices,
-        o.top_nose,
-        o.side_nose,
-        o.order,
+        o.top_nose.clone(),
+        o.side_nose.clone(),
+        o.order.clone(),
         o.colours,
         o.shade,
         o.dark_thresh,
@@ -658,11 +703,316 @@ fn execute(mut o: Options) -> Result<(), String> {
     Ok(())
 }
 
+struct PipelineRow {
+    step: &'static str,
+    command: String,
+    elapsed_us: u128,
+    unit: String,
+    evidence: String,
+    status: &'static str,
+}
+
+const PIPELINE_TESTS: [&str; 12] = [
+    "global_t01_payload_contract",
+    "global_t02_slice_contract",
+    "global_t04_turntable",
+    "global_t05_zoom_anchor",
+    "global_t07_projection",
+    "global_t08_html_links",
+    "global_t_apple_sheet",
+    "global_t_grape",
+    "global_t_pear",
+    "global_f01_slide_scan_regression",
+    "global_f03_projection_regression",
+    "global_f04_html_links_regression",
+];
+
+fn chrome_path() -> Option<String> {
+    if let Ok(path) = std::env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return Some(path);
+        }
+    }
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "google-chrome",
+        "chromium",
+    ]
+    .iter()
+    .find(|candidate| candidate.contains('/') && Path::new(candidate).exists())
+    .or_else(|| {
+        ["google-chrome", "chromium"]
+            .iter()
+            .find(|candidate| Command::new(candidate).arg("--version").output().is_ok())
+    })
+    .map(|candidate| candidate.to_string())
+}
+
+fn render_angle(dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
+    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let html = fs::canonicalize(dir.join("viewer.html"))
+        .map_err(|e| format!("cannot resolve viewer.html: {e}"))?;
+    let shot = dir.join(format!("{preset}-angle-{angle}.png"));
+    let url = format!("file://{}?angle={angle}&playing=0", html.display()).replace(' ', "%20");
+    let screenshot = format!("--screenshot={}", shot.display());
+    let command = format!(
+        "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} {url}"
+    );
+    let start = Instant::now();
+    let output = Command::new(&chrome)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=720,540",
+            "--virtual-time-budget=1500",
+            &screenshot,
+            &url,
+        ])
+        .output()
+        .map_err(|e| format!("chrome spawn failed: {e}"))?;
+    let elapsed_us = start.elapsed().as_micros();
+    let size = fs::metadata(&shot).map(|m| m.len()).unwrap_or(0);
+    if !output.status.success() || size == 0 {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let tail = err.lines().rev().take(3).collect::<Vec<_>>().join(" | ");
+        return Err(format!(
+            "chrome angle {angle}: status={} bytes={size} stderr={tail}",
+            output.status
+        ));
+    }
+    Ok((command, shot.display().to_string(), elapsed_us))
+}
+
+fn payload_keys(html: &str) -> Result<Vec<String>, String> {
+    let rest = html
+        .split_once("const EMBEDDED = ")
+        .map(|(_, rest)| rest)
+        .ok_or("viewer payload missing")?;
+    let end = rest
+        .find(";\nconst DEG")
+        .or_else(|| rest.find(';'))
+        .ok_or("viewer payload unterminated")?;
+    let value: Value = serde_json::from_str(&rest[..end])
+        .map_err(|e| format!("viewer payload invalid JSON: {e}"))?;
+    let object = value.as_object().ok_or("viewer payload not an object")?;
+    let mut keys: Vec<String> = object.keys().cloned().collect();
+    keys.sort();
+    Ok(keys)
+}
+
+fn negative_control(dir: &Path) -> Result<String, String> {
+    let html = fs::read_to_string(dir.join("viewer.html"))
+        .map_err(|e| format!("cannot read viewer.html: {e}"))?;
+    let expected: Vec<String> = [
+        "back", "front", "sheet", "side", "sliceHeight", "sliceWidth", "slices", "title", "top",
+    ]
+    .iter()
+    .map(|key| key.to_string())
+    .collect();
+    let clean = payload_keys(&html)?;
+    if clean != expected {
+        return Err(format!("payload keys {clean:?} != 9-key contract {expected:?}"));
+    }
+    let renamed = html.replacen("\"back\":", "\"rear\":", 1);
+    if renamed == html {
+        return Err("negative control could not rename \"back\": in viewer payload".into());
+    }
+    let broken = payload_keys(&renamed)?;
+    if broken == clean {
+        return Err("negative control still passes after renaming back -> rear".into());
+    }
+    let message = format!(
+        "PASS: viewer has 9 keys; renaming back -> rear changes key set to {broken:?}"
+    );
+    fs::write(dir.join("negative-control.txt"), format!("{message}\n"))
+        .map_err(|e| format!("cannot write negative-control.txt: {e}"))?;
+    Ok(message)
+}
+
+fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = root.join("rust/app/Cargo.toml");
+    let mut command = Command::new("cargo");
+    command
+        .arg("test")
+        .arg("--offline")
+        .arg("-q")
+        .arg("--manifest-path")
+        .arg(&manifest);
+    for test in PIPELINE_TESTS {
+        command.arg("--test").arg(test);
+    }
+    let start = Instant::now();
+    let output = command
+        .output()
+        .map_err(|e| format!("cargo test spawn failed: {e}"))?;
+    let elapsed_us = start.elapsed().as_micros();
+    let log_path = dir.join("tests.log");
+    let log = format!(
+        "status: {}\n\nstdout:\n{}\nstderr:\n{}\n",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("cargo test failed; see {}", log_path.display()));
+    }
+    Ok((log_path.display().to_string(), elapsed_us, PIPELINE_TESTS.len()))
+}
+
+fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_us: u128) -> Result<String, String> {
+    let mut md = format!("# walsy autopipeline: {preset}\n\n");
+    md.push_str("| işlem | komut | süre | normalize birim | kanıt yolu | durum |\n");
+    md.push_str("|---|---|---:|---|---|---|\n");
+    for row in rows {
+        let command = row.command.replace('|', "\\|");
+        let evidence = row.evidence.replace('|', "\\|");
+        md.push_str(&format!(
+            "| {} | `{}` | {} µs | {} | `{}` | {} |\n",
+            row.step, command, row.elapsed_us, row.unit, evidence, row.status
+        ));
+    }
+    md.push_str(&format!(
+        "\nToplam: {total_us} µs/run ({:.3} runs/s). ← bare wall-clock değil; normalize birim µs/run, µs/view, µs/check, µs/test-binary.\n",
+        1_000_000.0 / total_us.max(1) as f64
+    ));
+    let path = dir.join("autopipeline-report.md");
+    fs::write(&path, md).map_err(|e| format!("cannot write report: {e}"))?;
+    Ok(path.display().to_string())
+}
+
+fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
+    let preset = o.autopipeline.as_deref().ok_or("autopipeline preset missing")?;
+    let dir = PathBuf::from(o.autorun.as_deref().ok_or("--walsy-autorun <dir> required")?);
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create out dir: {e}"))?;
+    let total = Instant::now();
+    let command = format!(
+        "views_to_slices --walsy-autopipeline {preset} --walsy-autorun {}",
+        dir.display()
+    );
+    let mut rows = vec![PipelineRow {
+        step: "sheet+carve+preview+viewer",
+        command: command.clone(),
+        elapsed_us: execute_us,
+        unit: "µs/run".into(),
+        evidence: format!(
+            "{} | {} | {}",
+            o.out,
+            o.preview.as_deref().unwrap_or("-"),
+            o.html.as_deref().unwrap_or("-")
+        ),
+        status: "PASS",
+    }];
+    let mut errors: Vec<String> = Vec::new();
+
+    for angle in [20, 115] {
+        match render_angle(&dir, preset, angle) {
+            Ok((cmd, evidence, us)) => rows.push(PipelineRow {
+                step: if angle == 20 { "render angle 20" } else { "render angle 115" },
+                command: cmd,
+                elapsed_us: us,
+                unit: "µs/view".into(),
+                evidence,
+                status: "PASS",
+            }),
+            Err(e) => {
+                rows.push(PipelineRow {
+                    step: if angle == 20 { "render angle 20" } else { "render angle 115" },
+                    command: command.clone(),
+                    elapsed_us: 0,
+                    unit: "µs/view".into(),
+                    evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
+                    status: "FAIL",
+                });
+                errors.push(e);
+            }
+        }
+    }
+
+    let started = Instant::now();
+    match negative_control(&dir) {
+        Ok(message) => rows.push(PipelineRow {
+            step: "negative control",
+            command: "rename back -> rear in viewer payload".into(),
+            elapsed_us: started.elapsed().as_micros(),
+            unit: "µs/check".into(),
+            evidence: format!(
+                "{}: {}",
+                dir.join("negative-control.txt").display(),
+                message
+            ),
+            status: "PASS",
+        }),
+        Err(e) => {
+            rows.push(PipelineRow {
+                step: "negative control",
+                command: "rename back -> rear in viewer payload".into(),
+                elapsed_us: started.elapsed().as_micros(),
+                unit: "µs/check".into(),
+                evidence: e.clone(),
+                status: "FAIL",
+            });
+            errors.push(e);
+        }
+    }
+
+    match pipeline_tests(&dir) {
+        Ok((evidence, us, count)) => rows.push(PipelineRow {
+            step: "tests",
+            command: format!("cargo test --offline -q --test × {count}"),
+            elapsed_us: us,
+            unit: "µs/test-binary".into(),
+            evidence,
+            status: "PASS",
+        }),
+        Err(e) => {
+            rows.push(PipelineRow {
+                step: "tests",
+                command: "cargo test --offline -q --test × 12".into(),
+                elapsed_us: 0,
+                unit: "µs/test-binary".into(),
+                evidence: dir.join("tests.log").display().to_string(),
+                status: "FAIL",
+            });
+            errors.push(e);
+        }
+    }
+
+    let total_us = total.elapsed().as_micros() + execute_us;
+    rows.push(PipelineRow {
+        step: "total",
+        command: command.clone(),
+        elapsed_us: total_us,
+        unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
+        evidence: dir.join("autopipeline-report.md").display().to_string(),
+        status: if errors.is_empty() { "PASS" } else { "FAIL" },
+    });
+    let report = write_pipeline_report(&dir, preset, &rows, total_us)?;
+    println!("autopipeline report -> {report}");
+    for row in &rows {
+        println!(
+            "{}: {} µs ({}) -> {}",
+            row.step, row.elapsed_us, row.unit, row.evidence
+        );
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}; report: {report}", errors.join("; ")))
+    }
+}
+
 pub fn run(_matches: &ArgMatches) -> ExitCode {
     // Read argv directly so a literal `--` separator survives clap's pass-through.
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let refs: Vec<&OsString> = raw.iter().collect();
-    let opts = match parse(&refs) {
+    let mut opts = match parse(&refs) {
         Ok(Some(opts)) => opts,
         Ok(None) => {
             print!("{HELP}");
@@ -670,13 +1020,19 @@ pub fn run(_matches: &ArgMatches) -> ExitCode {
         }
         Err(message) => return fail(&message),
     };
-    match execute(opts) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{NAME}: {e}");
-            ExitCode::FAILURE
-        }
+    let started = Instant::now();
+    if let Err(e) = execute(&mut opts) {
+        eprintln!("{NAME}: {e}");
+        return ExitCode::FAILURE;
     }
+    let execute_us = started.elapsed().as_micros();
+    if opts.autopipeline.is_some()
+        && let Err(e) = autopipeline(&opts, execute_us)
+    {
+        eprintln!("{NAME}: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -762,6 +1118,77 @@ mod tests {
         assert_eq!(
             parse(&refs).err(),
             Some("the following arguments are required: out".into())
+        );
+    }
+
+    #[test]
+    fn parse_autorun_derives_outputs_and_keeps_explicit() {
+        let args = raw(&["--walsy-compose", "grape", "--walsy-autorun", "out"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.sheet, "-");
+        assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
+        assert_eq!(
+            o.preview.as_deref(),
+            Some(Path::new("out").join("check.png").to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            o.html.as_deref(),
+            Some(Path::new("out").join("viewer.html").to_string_lossy().as_ref())
+        );
+
+        let args = raw(&[
+            "sheet.png",
+            "--walsy-autorun",
+            "out",
+            "--walsy-html",
+            "custom.html",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.sheet, "sheet.png");
+        assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
+        assert_eq!(o.html.as_deref(), Some("custom.html"));
+    }
+
+    #[test]
+    fn parse_autopipeline_requires_preset_and_autorun() {
+        let args = raw(&[
+            "--walsy-autopipeline",
+            "koltuk",
+            "--walsy-autorun",
+            "out",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.autopipeline.as_deref(), Some("koltuk"));
+        assert_eq!(o.compose.as_deref(), Some("koltuk"));
+        assert_eq!(o.sheet, "-");
+        assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
+
+        let args = raw(&["--walsy-autopipeline", "koltuk"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("the following arguments are required: --walsy-autorun <dir>".into())
+        );
+
+        let args = raw(&["--walsy-autopipeline", "nope", "--walsy-autorun", "out"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert!(parse(&refs).is_err());
+    }
+
+    #[test]
+    fn negative_control_detects_renamed_key() {
+        let html = "const EMBEDDED = {\"title\":\"x\",\"back\":\"a\"};\nconst DEG = 1;";
+        assert_eq!(
+            payload_keys(html).unwrap(),
+            vec!["back".to_string(), "title".to_string()]
+        );
+        let broken = html.replacen("\"back\":", "\"rear\":", 1);
+        assert_eq!(
+            payload_keys(&broken).unwrap(),
+            vec!["rear".to_string(), "title".to_string()]
         );
     }
 

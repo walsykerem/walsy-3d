@@ -164,7 +164,7 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `orange`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `orange`, `pear`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
