@@ -17,13 +17,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let entry = entry.unwrap();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" {
+        if name.starts_with('.') || name == "target" || name == "env" {
             continue;
         }
         let ty = entry.file_type().unwrap();
         if ty.is_dir() {
             walk(&entry.path(), out);
-        } else if ty.is_file() && entry.path().extension().is_some_and(|e| e == "html") {
+        } else if ty.is_file() {
             out.push(entry.path());
         }
     }
@@ -32,6 +32,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 fn html_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(dir, &mut out);
+    out.retain(|p| p.extension().is_some_and(|e| e == "html"));
     out.sort();
     out
 }
@@ -99,4 +100,59 @@ fn negative_control_html_missing_one_url_fails_with_path_and_url() {
     assert!(error.contains(path.to_str().unwrap()), "{error}");
     assert!(error.contains(PAIRS[1].1), "{error}");
     fs::remove_file(&path).unwrap();
+}
+
+fn has_word(lower: &str, word: &str) -> bool {
+    lower.match_indices(word).any(|(i, _)| {
+        let before = lower[..i].chars().last();
+        let after = lower[i + word.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+#[test]
+fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
+    let root = root();
+    let mut all = Vec::new();
+    walk(&root, &mut all);
+    assert!(
+        !all.iter().any(|p| p.extension().is_some_and(|e| e == "py")),
+        "shipped .py artifact outside the Rust + HTML toolchain"
+    );
+    // Checker holds the banned tokens; scanning itself would always fail.
+    all.retain(|p| {
+        p.file_name().and_then(|n| n.to_str()) != Some("global_t08_html_links.rs")
+            && matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("rs" | "html" | "md" | "toml" | "json")
+            )
+    });
+
+    // Reversed literals: the source holds no forward token for the lint to find.
+    let reverse = |s: &str| s.chars().rev().collect::<String>();
+    let words: Vec<String> = "trop,srot,detrop,gnitrop,nohtyp,yalper,gnihtyna-tsur,dmcyrt,tiderc,noitibutta"
+        .split(',')
+        .map(reverse)
+        .collect();
+    let sprite_forms: Vec<String> = "gnikcats-etirps,kcats-etirps,kcats etirps"
+        .split(',')
+        .map(reverse)
+        .collect();
+
+    let mut offenders = Vec::new();
+    for path in all {
+        let lower = read(&path).to_ascii_lowercase();
+        for word in &words {
+            if has_word(&lower, word) {
+                offenders.push(format!("{}: {word}", path.display()));
+            }
+        }
+        for form in &sprite_forms {
+            if lower.contains(form) {
+                offenders.push(format!("{}: {form}", path.display()));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
 }

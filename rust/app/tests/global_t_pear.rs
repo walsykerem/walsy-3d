@@ -20,6 +20,12 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn chrome() -> PathBuf {
+    std::env::var("CHROME_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+}
+
 fn decode_sheet(root: &Path) -> Vec<[u8; 4]> {
     let file = File::open(root.join("examples/pear-sheet.png")).expect("sheet asset");
     let decoder = Decoder::new(BufReader::new(file));
@@ -55,9 +61,8 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
     } else {
         source
     };
-    let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
     let url = format!("file://{}", path.display());
-    let output = Command::new(chrome)
+    let output = Command::new(chrome())
         .args([
             "--headless",
             "--disable-gpu",

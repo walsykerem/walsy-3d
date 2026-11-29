@@ -337,15 +337,31 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mode = args.get(1).map(String::as_str).unwrap_or("check");
     let code = match mode {
-        "check" => check(args.get(2).map(String::as_str)),
+        "check" => check(check_path(&args[2..])),
         "verify" => verify(&args[2..]),
         other => {
-            eprintln!("usage: lint-skill [check [SKILL.md]] | verify [--changed-only]");
+            eprintln!("usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]");
             eprintln!("unknown mode: {other}");
             1
         }
     };
     std::process::exit(code);
+}
+
+fn check_path(args: &[String]) -> Option<&str> {
+    args.iter()
+        .position(|a| a == "--skill-md")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+        .or_else(|| args.iter().find(|a| !a.starts_with('-')).map(String::as_str))
+}
+
+fn skill_root(skill_md: &Path) -> PathBuf {
+    let root = skill_md
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 fn crate_dir() -> PathBuf {
@@ -361,11 +377,7 @@ fn check(override_md: Option<&str>) -> i32 {
         Some(p) => PathBuf::from(p),
         None => crate_dir().join(DEFAULT_SKILL_MD),
     };
-    let root = skill_md
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .to_path_buf();
+    let root = skill_root(&skill_md);
     let mut missing = Vec::new();
 
     let text = match fs::read_to_string(&skill_md) {
@@ -446,15 +458,14 @@ fn check(override_md: Option<&str>) -> i32 {
     }
 
     let mut files = Vec::new();
-    if override_md.is_some() {
-        walk(&root, &mut files, &mut missing);
-    } else {
-        for dir in SKILL_TREE_DIRS {
-            walk(&root.join(dir), &mut files, &mut missing);
-        }
+    for dir in SKILL_TREE_DIRS {
+        walk(&root.join(dir), &mut files, &mut missing);
     }
     if files.iter().any(|p| p.extension() == Some(OsStr::new("py"))) {
         missing.push("forbidden .py file in skill tree".to_string());
+    }
+    if files.iter().any(|p| p.to_string_lossy().contains("slice-bridge")) {
+        missing.push("forbidden slice-bridge in skill tree".to_string());
     }
     missing.extend(html_link_errors(&root, &files));
     for path in &files {
@@ -470,6 +481,9 @@ fn check(override_md: Option<&str>) -> i32 {
             continue;
         }
         let Ok(content) = fs::read_to_string(path) else { continue };
+        if content.to_ascii_lowercase().contains("pyo3") {
+            missing.push(format!("forbidden pyo3 in {}", rel.display()));
+        }
         for (pat, desc) in banned_patterns() {
             if pat.len() < 4 {
                 continue;
@@ -835,5 +849,20 @@ early exit; discount gate; cost visibility; trust results\n";
         assert!(global_test_rule_errors(&text).is_empty());
         let text = text.replace(GLOBAL_TEST_RULE, "");
         assert!(!global_test_rule_errors(&text).is_empty());
+    }
+
+    #[test]
+    fn skill_root_normalizes_dotdot_paths() {
+        let root = skill_root(&crate_dir().join("../../SKILL.md"));
+        assert!(!root.starts_with(crate_dir()), "{}", root.display());
+    }
+
+    #[test]
+    fn skill_md_flag_and_positional_path_parse() {
+        let flag = ["--skill-md".to_string(), "/x/SKILL.md".to_string()];
+        let positional = ["/y/SKILL.md".to_string()];
+        assert_eq!(check_path(&flag), Some("/x/SKILL.md"));
+        assert_eq!(check_path(&positional), Some("/y/SKILL.md"));
+        assert_eq!(check_path(&[]), None);
     }
 }

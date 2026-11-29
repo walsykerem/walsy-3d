@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -76,43 +77,50 @@ fn with_line(text: &str, prefix: &str, line: &str) -> String {
     out
 }
 
-fn run(text: &str) -> Output {
+fn temp_skill_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "walsy-lint-t09-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&dir).unwrap();
-    let skill = dir.join("SKILL.md");
-    fs::write(&skill, text).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+    dir
+}
+
+fn check_dir(dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lint-skill"))
         .arg("check")
-        .arg(&skill)
+        .arg("--skill-md")
+        .arg(dir.join("SKILL.md"))
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn run_with(text: &str, files: &[(&str, &str)]) -> Output {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), text).unwrap();
+    for (rel, body) in files {
+        let path = dir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    let out = check_dir(&dir);
     let _ = fs::remove_dir_all(dir);
     out
+}
+
+fn run(text: &str) -> Output {
+    run_with(text, &[])
 }
 
 fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()
 }
 
-// shortcut: t09 checks SKILL.md rules, not repo-wide file hygiene; ignore that one finding.
-fn skill_output(out: &Output) -> String {
-    let mut text = stdout(out)
-        .lines()
-        .filter(|line| *line != "- forbidden .py file in skill tree")
-        .collect::<Vec<_>>()
-        .join("\n");
-    text.push('\n');
-    text
-}
-
 #[test]
 fn valid_skill_passes_real_check() {
     let out = run(VALID);
-    assert_eq!(skill_output(&out), "CHECK PASS\n");
+    assert_eq!(stdout(&out), "CHECK PASS\n");
 }
 
 #[test]
@@ -166,7 +174,7 @@ fn word_boundary_non_hits_pass() {
     let embedded = format!("{}view", ["walsy", "_wor", "ld"].concat());
     let line = format!("limits: road. nearby roadmap {embedded}.");
     let out = run(&with_line(VALID, "limits:", &line));
-    assert_eq!(skill_output(&out), "CHECK PASS\n");
+    assert_eq!(stdout(&out), "CHECK PASS\n");
 }
 
 #[test]
@@ -174,7 +182,80 @@ fn negative_control_mutated_valid_fixture_fails_exactly() {
     let out = run(&with_line(VALID, "allowed-tools:", "allowed-tools: walsy_carve, walsy_preview, walsy_viewer"));
     assert!(!out.status.success());
     assert_eq!(
-        skill_output(&out),
+        stdout(&out),
         "CHECK FAIL\n- frontmatter: tool surface walsy_lint\n"
+    );
+}
+
+#[test]
+fn forbidden_py_in_skill_tree_fails() {
+    let out = run_with(VALID, &[("tests/tool.py", "")]);
+    assert!(!out.status.success());
+    assert_eq!(stdout(&out), "CHECK FAIL\n- forbidden .py file in skill tree\n");
+}
+
+#[test]
+fn html_link_missing_in_tree_fails() {
+    let html = "<a href=\"https://github.com/walsykerem/walsy-3d\">github star me</a>";
+    let out = run_with(VALID, &[("tests/page.html", html)]);
+    assert!(!out.status.success());
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- html link missing in tests/page.html: https://www.linkedin.com/in/kerem-urhan-225870436/\n"
+    );
+}
+
+#[test]
+fn banned_token_in_shipped_file_fails() {
+    let token = ["pyt", "hon"].concat();
+    let out = run_with(VALID, &[("tests/note.txt", &token)]);
+    assert!(!out.status.success());
+    assert_eq!(stdout(&out), "CHECK FAIL\n- banned token in tests/note.txt: pyt|hon\n");
+}
+
+#[test]
+fn dotdot_skill_path_scans_tree() {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), VALID).unwrap();
+    fs::create_dir_all(dir.join("nested")).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    fs::write(dir.join("tests/note.txt"), "py|thon").unwrap();
+    let skill = format!("{}/nested/../SKILL.md", dir.display());
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg("check")
+        .arg("--skill-md")
+        .arg(&skill)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(stdout(&out), "CHECK FAIL\n- banned token in tests/note.txt: pyt|hon\n");
+}
+
+#[test]
+fn pyo3_and_slice_bridge_references_fail() {
+    let out = run_with(
+        VALID,
+        &[("tests/bridge.rs", "pyo3"), ("rust/slice-bridge/lib.rs", "")],
+    );
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- forbidden pyo3 in tests/bridge.rs\n- forbidden slice-bridge in skill tree\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_in_skill_tree_fails() {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), VALID).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    std::os::unix::fs::symlink("SKILL.md", dir.join("tests/link")).unwrap();
+    let out = check_dir(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(!out.status.success());
+    assert!(
+        stdout(&out).lines().any(|l| l.starts_with("- symlink in skill tree: ")),
+        "{}",
+        stdout(&out)
     );
 }

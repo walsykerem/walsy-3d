@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ -->
+<!-- github star me → https://github.com/walsykerem/walsy-3d -->
+<meta charset="utf-8">
+<title>global a6 shipped-viewer gesture contract</title>
+<style>
+body{font:12px/1.4 ui-monospace,Menlo,monospace;background:#eceef1;color:#1c2026;margin:12px}
+iframe{width:420px;height:420px;border:1px solid #d7dbe0;background:#f7f8f9}
+pre{white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body>
+<a href="https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin</a>
+<a href="https://github.com/walsykerem/walsy-3d">github star me</a>
+<iframe id="ship" src="../../examples/dancing-dog/dancing-dog.html" title="shipped dancing-dog viewer"></iframe>
+<pre id="result">pending</pre>
+<script>
+(function () {
+  'use strict';
+  // Mutation target for the negative control: false → true.
+  const NEGATIVE = false;
+  const r = {
+    ok: false, negative: NEGATIVE, error: null, loaded: false, linked: false,
+    drag_ok: false, sun_ok: false, key_ok: false, events: 0,
+    max_drift_px: null, zoom_changed: false, clamp_high: null, clamp_low: null, clamp_ok: false
+  };
+  const emit = () => {
+    document.getElementById('result').textContent = JSON.stringify(r);
+  };
+  const finish = (err) => {
+    if (err) r.error = String(err && err.message || err);
+    r.ok = !r.error && !NEGATIVE && r.loaded && r.linked && r.drag_ok && r.sun_ok &&
+      r.key_ok && r.max_drift_px !== null && r.max_drift_px <= 1 &&
+      r.zoom_changed && r.clamp_ok;
+    emit();
+  };
+  const frame = document.getElementById('ship');
+  frame.addEventListener('load', () => setTimeout(run, 150));
+
+  function run() {
+    try {
+      const w = frame.contentWindow;
+      const state = w.eval('state');
+      const view = w.document.getElementById('view');
+      const stage = w.document.getElementById('stage');
+      if (!state || !view || !stage) throw new Error('shipped viewer state/view/stage missing');
+      r.loaded = true;
+      w.eval('state.playing = false; dancing = false;');
+      // Synthetic pointers have no active capture target; keep the shipped drag math under test.
+      view.setPointerCapture = function () {};
+      view.releasePointerCapture = function () {};
+      const artW = () => Number(w.eval('artW'));
+      const rect = () => view.getBoundingClientRect();
+      const ptr = (type, x, y, shift) => view.dispatchEvent(new w.PointerEvent(type, {
+        pointerId: 1, clientX: x, clientY: y, button: 0, shiftKey: shift,
+        bubbles: true, cancelable: true
+      }));
+      const artPoint = (cx, cy) => {
+        const b = rect();
+        const px = (cx - b.left) * view.width / b.width;
+        const py = (cy - b.top) * view.height / b.height;
+        const k = (view.width / artW()) * state.zoom;
+        return { x: (px - view.width / 2) / k + state.cx,
+                 y: (py - view.height / 2) / k + state.cy };
+      };
+
+      const b = rect();
+      const x = b.left + b.width * 0.5, y = b.top + b.height * 0.5;
+      const a0 = state.angle;
+      ptr('pointerdown', x, y, false);
+      ptr('pointermove', x + 20, y, false);
+      ptr('pointerup', x + 20, y, false);
+      r.drag_ok = Math.abs((state.angle - a0 + 360) % 360 - 14) <= 0.6;
+
+      const s0 = state.sun;
+      ptr('pointerdown', x, y, true);
+      ptr('pointermove', x + 20, y, true);
+      ptr('pointerup', x + 20, y, true);
+      r.sun_ok = Math.abs((state.sun - s0 + 360) % 360 - 14) <= 0.6;
+
+      const play0 = state.playing;
+      w.dispatchEvent(new w.KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+      r.key_ok = state.playing !== play0;
+      w.dispatchEvent(new w.KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
+      w.eval('state.playing = false; dancing = false;');
+
+      const ux = b.left + b.width * 0.77, uy = b.top + b.height * 0.29;
+      const origin = artPoint(ux, uy);
+      let maxDrift = 0;
+      const wheel = (deltaY) => stage.dispatchEvent(new w.WheelEvent('wheel', {
+        deltaY, clientX: ux, clientY: uy, bubbles: true, cancelable: true
+      }));
+      for (const deltaY of [-120, -120, -240, 90, -60, -120, 180, -120]) {
+        wheel(deltaY);
+        const p = artPoint(ux, uy);
+        maxDrift = Math.max(maxDrift, Math.hypot(p.x - origin.x, p.y - origin.y));
+        r.events++;
+      }
+      if (NEGATIVE) state.cx += 20;
+      const end = artPoint(ux, uy);
+      maxDrift = Math.max(maxDrift, Math.hypot(end.x - origin.x, end.y - origin.y));
+      r.max_drift_px = +maxDrift.toFixed(6);
+      r.zoom_changed = Math.abs(state.zoom - 1) > 0.01;
+
+      for (let i = 0; i < 40; i++) wheel(-1000);
+      r.clamp_high = state.zoom;
+      for (let i = 0; i < 80; i++) wheel(1000);
+      r.clamp_low = state.zoom;
+      r.clamp_ok = r.clamp_high === 8 && r.clamp_low === 0.5;
+
+      const src = document.documentElement.outerHTML;
+      r.linked = src.includes('my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/') &&
+        src.includes('github star me → https://github.com/walsykerem/walsy-3d');
+      finish();
+    } catch (e) {
+      finish(e);
+    }
+  }
+})();
+</script>
+</body>
+</html>

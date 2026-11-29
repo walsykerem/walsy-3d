@@ -109,6 +109,16 @@ fn sheet_reproduces_all_outputs() {
     assert!(w > 0 && h > 0);
     assert_eq!(colour, 2);
     assert_rgb_png(&dir.join("check.png")).unwrap();
+    assert_eq!(
+        ihdr(&fs::read(dir.join("normals.png")).unwrap()).unwrap().2,
+        6,
+        "normals keep alpha"
+    );
+    assert_eq!(
+        ihdr(&fs::read(dir.join("emissive.png")).unwrap()).unwrap().2,
+        6,
+        "emissive keeps alpha"
+    );
 
     let html = fs::read_to_string(dir.join("viewer.html")).unwrap();
     let line = html
@@ -130,6 +140,21 @@ fn sheet_reproduces_all_outputs() {
         assert!(obj.contains_key(key), "missing payload key {key}");
     }
 
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn byte_comparison_rejects_a_single_changed_byte() {
+    let dir = fresh_dir("byte-negative");
+    let expected = root().join("examples/dancing-dog/slices.png");
+    let actual = dir.join("slices.png");
+    let mut bytes = fs::read(&expected).unwrap();
+    bytes[24] ^= 0x01;
+    fs::write(&actual, &bytes).unwrap();
+    assert!(
+        std::panic::catch_unwind(|| same_bytes(&actual, &expected)).is_err(),
+        "single-byte drift must fail the snapshot comparison"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
 

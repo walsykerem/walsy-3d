@@ -29,3 +29,26 @@ pub fn glyph(index: usize) -> Option<Glyph> {
         bits: RAW.get(at + 7..at + 7 + n)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_table_starts_with_space_and_bang() {
+        let space = glyph(0).expect("space glyph");
+        assert_eq!((space.dx, space.dy, space.w, space.h, space.advance), (0, 10, 2, 0, 2));
+        assert!(space.bits.is_empty());
+
+        let bang = glyph(1).expect("bang glyph");
+        assert_eq!((bang.w, bang.h, bang.advance), (3, 8, 3));
+        assert_eq!(bang.bits.len(), 24);
+    }
+
+    #[test]
+    fn glyph_table_ends_at_printable_ascii() {
+        assert!(glyph(94).is_some());
+        assert!(glyph(95).is_none());
+        assert!(glyph(usize::MAX).is_none());
+    }
+}

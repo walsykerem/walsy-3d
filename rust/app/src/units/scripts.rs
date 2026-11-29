@@ -85,6 +85,16 @@ fn one_of(flag: &str, value: &str, allowed: &[&str]) -> Result<(), String> {
     ))
 }
 
+fn int_range(flag: &str, value: &str, min: i64, max: i64) -> Result<i64, String> {
+    let n: i64 = value
+        .parse()
+        .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
+    if !(min..=max).contains(&n) {
+        return Err(format!("argument {flag}: out of range: '{value}' ({min}..{max})"));
+    }
+    Ok(n)
+}
+
 fn resolve_flag(word: &str) -> Result<&'static str, String> {
     // A bare `--sli` is shorthand for `--walsy-slices`; `--he` means `--help`.
     if let Some(&(name, _)) = OPTIONS.iter().find(|(name, _)| *name == word) {
@@ -219,26 +229,18 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 one_of(flag, &value, &["auto", "reading"])?;
                 o.order = value;
             }
-            "--walsy-colours" => {
-                o.colours = value
-                    .parse()
-                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
-            }
+            "--walsy-colours" => o.colours = int_range(flag, &value, 0, 256)?,
             "--walsy-shade" => {
-                o.shade = value
+                let n: f64 = value
                     .parse()
                     .map_err(|_| format!("argument {flag}: invalid float value: '{value}'"))?;
+                if !n.is_finite() || !(0.0..=1.0).contains(&n) {
+                    return Err(format!("argument {flag}: out of range: '{value}' (0.0..1.0)"));
+                }
+                o.shade = n;
             }
-            "--walsy-dark-thresh" => {
-                o.dark_thresh = value
-                    .parse()
-                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
-            }
-            "--walsy-bg-tol" => {
-                o.bg_tol = value
-                    .parse()
-                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
-            }
+            "--walsy-dark-thresh" => o.dark_thresh = int_range(flag, &value, 0, 255)?,
+            "--walsy-bg-tol" => o.bg_tol = int_range(flag, &value, 0, 255)?,
             "--walsy-preview" => o.preview = Some(value),
             "--walsy-html" => o.html = Some(value),
             "--walsy-normals" => o.normals = Some(value),
@@ -249,6 +251,12 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
     }
     if o.autopipeline.is_some() && o.autorun.is_none() {
         return Err("the following arguments are required: --walsy-autorun <dir>".into());
+    }
+    if let Some(preset) = o.autopipeline.as_deref()
+        && o.explicit.contains(&"--walsy-compose")
+        && o.compose.as_deref() != Some(preset)
+    {
+        return Err("argument --walsy-compose: conflicts with --walsy-autopipeline preset".into());
     }
     let autorun_path = |name: &str| {
         o.autorun
@@ -297,7 +305,7 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
         }
         return Err("the following arguments are required: out".into());
     }
-    if positional.len() > 2 && !literal {
+    if positional.len() > 2 {
         return Err(format!(
             "unrecognized arguments: {}",
             positional[2..].join(" ")
@@ -712,7 +720,17 @@ struct PipelineRow {
     status: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 16] = [
+const PIPELINE_TESTS: [&str; 26] = [
+    "global_a1_cli_contract",
+    "global_a1_pipeline_index",
+    "global_a1_global_html",
+    "global_a1_skill_gate",
+    "global_a1_autopipeline_gates",
+    "global_a2_front_back_mirror",
+    "global_a2_side_nose",
+    "global_a2_slices_max",
+    "global_a2_slices_one",
+    "global_a2_slices_zero",
     "global_t01_payload_contract",
     "global_t02_slice_contract",
     "global_t03_dog_parity",
@@ -730,6 +748,13 @@ const PIPELINE_TESTS: [&str; 16] = [
     "global_f03_projection_regression",
     "global_f04_html_links_regression",
 ];
+
+const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];
+const LINT_PIPELINE_TESTS: [&str; 1] = ["global_t09_lint_negative"];
+
+fn pipeline_test_count() -> usize {
+    PIPELINE_TESTS.len() + MCP_PIPELINE_TESTS.len() + LINT_PIPELINE_TESTS.len()
+}
 
 fn chrome_path() -> Option<String> {
     if let Ok(path) = std::env::var("WALSY_CHROME") {
@@ -852,34 +877,75 @@ fn negative_control(viewer: &Path, dir: &Path) -> Result<String, String> {
 
 fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = root.join("rust/app/Cargo.toml");
-    let mut command = Command::new("cargo");
-    command
-        .arg("test")
-        .arg("--offline")
-        .arg("-q")
-        .arg("--manifest-path")
-        .arg(&manifest);
-    for test in PIPELINE_TESTS {
-        command.arg("--test").arg(test);
-    }
+    let suites: [(&str, &[&str]); 3] = [
+        ("rust/app/Cargo.toml", &PIPELINE_TESTS),
+        ("rust/mcp/Cargo.toml", &MCP_PIPELINE_TESTS),
+        ("rust/lint-skill/Cargo.toml", &LINT_PIPELINE_TESTS),
+    ];
     let start = Instant::now();
-    let output = command
-        .output()
-        .map_err(|e| format!("cargo test spawn failed: {e}"))?;
-    let elapsed_us = start.elapsed().as_micros();
     let log_path = dir.join("tests.log");
+    let mut log = String::new();
+    for (manifest_rel, tests) in suites {
+        let mut command = Command::new("cargo");
+        command
+            .arg("test")
+            .arg("--offline")
+            .arg("-q")
+            .arg("--manifest-path")
+            .arg(root.join(manifest_rel));
+        for test in tests {
+            command.arg("--test").arg(test);
+        }
+        let output = command
+            .output()
+            .map_err(|e| format!("cargo test spawn failed: {e}"))?;
+        log.push_str(&format!(
+            "=== {manifest_rel} ===\nstatus: {}\n\nstdout:\n{}\nstderr:\n{}\n",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+        if !output.status.success() {
+            fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+            return Err(format!("cargo test failed; see {}", log_path.display()));
+        }
+    }
+    let elapsed_us = start.elapsed().as_micros();
+    fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+    Ok((
+        log_path.display().to_string(),
+        elapsed_us,
+        pipeline_test_count(),
+    ))
+}
+
+fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = root.join("rust/lint-skill/Cargo.toml");
+    let start = Instant::now();
+    let output = Command::new("cargo")
+        .arg("run")
+        .arg("--offline")
+        .arg("--quiet")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--")
+        .arg(mode)
+        .output()
+        .map_err(|e| format!("cargo lint {mode} spawn failed: {e}"))?;
+    let elapsed_us = start.elapsed().as_micros();
+    let log_path = dir.join(format!("lint-{mode}.log"));
     let log = format!(
         "status: {}\n\nstdout:\n{}\nstderr:\n{}\n",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+    fs::write(&log_path, log).map_err(|e| format!("cannot write lint-{mode}.log: {e}"))?;
     if !output.status.success() {
-        return Err(format!("cargo test failed; see {}", log_path.display()));
+        return Err(format!("lint {mode} failed; see {}", log_path.display()));
     }
-    Ok((log_path.display().to_string(), elapsed_us, PIPELINE_TESTS.len()))
+    Ok((log_path.display().to_string(), elapsed_us))
 }
 
 fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_us: u128) -> Result<String, String> {
@@ -983,6 +1049,34 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
+    for mode in ["check", "verify"] {
+        let started = Instant::now();
+        let step = if mode == "check" { "lint check" } else { "lint verify" };
+        let command =
+            format!("cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- {mode}");
+        match lint_gate(&dir, mode) {
+            Ok((evidence, us)) => rows.push(PipelineRow {
+                step,
+                command,
+                elapsed_us: us,
+                unit: "µs/check".into(),
+                evidence,
+                status: "PASS",
+            }),
+            Err(e) => {
+                rows.push(PipelineRow {
+                    step,
+                    command,
+                    elapsed_us: started.elapsed().as_micros(),
+                    unit: "µs/check".into(),
+                    evidence: e.clone(),
+                    status: "FAIL",
+                });
+                errors.push(e);
+            }
+        }
+    }
+
     let started = Instant::now();
     match pipeline_tests(&dir) {
         Ok((evidence, us, count)) => rows.push(PipelineRow {
@@ -996,7 +1090,10 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Err(e) => {
             rows.push(PipelineRow {
                 step: "tests",
-                command: "cargo test --offline -q --test × 12".into(),
+                command: format!(
+                    "cargo test --offline -q --test × {}",
+                    pipeline_test_count()
+                ),
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
                 evidence: dir.join("tests.log").display().to_string(),
@@ -1110,7 +1207,7 @@ mod tests {
 
     #[test]
     fn parse_accepts_abbreviations_and_rejects_ambiguous() {
-        let args = raw(&["a", "b", "--sli=0", "--side=right", "--rou", "--", "-x"]);
+        let args = raw(&["a", "b", "--sli=0", "--side=right", "--rou"]);
         let refs: Vec<&OsString> = args.iter().collect();
         let o = parse(&refs).unwrap().unwrap();
         assert_eq!(o.slices, Some(0));
@@ -1118,6 +1215,12 @@ mod tests {
         assert!(o.rounded);
         assert_eq!(o.sheet, "a");
         assert_eq!(o.out, "b");
+        let args = raw(&["a", "b", "--", "-x"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err().as_deref(),
+            Some("unrecognized arguments: -x")
+        );
         let args = raw(&["a", "b", "--walsy-s"]);
         let refs: Vec<&OsString> = args.iter().collect();
         assert!(parse(&refs).is_err());

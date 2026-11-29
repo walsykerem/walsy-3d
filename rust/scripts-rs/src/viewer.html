@@ -771,7 +771,7 @@ function stopDrag(){
   drag = null;
   view.classList.remove('dragging');
 }
-view.addEventListener('pointerdown', (e) => {
+els.stage.addEventListener('pointerdown', (e) => {
   state.playing = false;
   sync();
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: state.angle, sun: state.sun, squash: state.squash, shift: e.shiftKey };

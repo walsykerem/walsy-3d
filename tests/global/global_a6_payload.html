@@ -1,0 +1,100 @@
+<!-- global_a6 payload contract harness — self-running inline JS, executed by Node as CommonJS -->
+<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ -->
+<!-- github star me → https://github.com/walsykerem/walsy-3d -->
+<!-- <a href="https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin</a> <a href="https://github.com/walsykerem/walsy-3d">github star me</a> -->
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.resolve(__dirname, "../..");
+const MARKER = "/*__EMBEDDED_STACK__*/null";
+const VIEWERS = [
+  "examples/dancing-dog/dancing-dog.html",
+  "examples/dancing-dog/viewer.html",
+  "examples/pear-viewer.html",
+  "examples/grape-viewer.html"
+];
+const KEYS = ["back", "front", "sheet", "side", "sliceHeight", "sliceWidth", "slices", "title", "top"];
+const PREFIX = "data:image/png;base64,";
+
+function fail(reason) {
+  process.stdout.write(JSON.stringify({ test: "global_a6_payload", ok: false, reason }) + "\n");
+  process.exit(1);
+}
+
+function embedded(html) {
+  const tag = "const EMBEDDED = ";
+  const start = html.indexOf(tag);
+  if (start < 0) return null;
+  const from = start + tag.length;
+  const end = html.indexOf(";\n", from);
+  if (end < 0) return null;
+  const raw = html.slice(from, end).trim();
+  if (raw.startsWith("/*")) return null;
+  return JSON.parse(raw);
+}
+
+function pngSize(uri) {
+  if (typeof uri !== "string" || !uri.startsWith(PREFIX)) return null;
+  const buf = Buffer.from(uri.slice(PREFIX.length), "base64");
+  if (buf.length < 24 || buf.toString("hex", 0, 8) !== "89504e470d0a1a0a" ||
+      buf.toString("ascii", 12, 16) !== "IHDR") return null;
+  return [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+}
+
+function check(html) {
+  const p = embedded(html);
+  if (!p) return "embedded_payload_missing";
+  const keys = Object.keys(p).sort();
+  if (keys.length !== KEYS.length || keys.some((k, i) => k !== KEYS[i])) {
+    return "payload_keys: " + keys.join(",");
+  }
+  if (!p.title) return "empty_title";
+  for (const n of ["slices", "sliceWidth", "sliceHeight"]) {
+    if (!Number.isInteger(p[n]) || p[n] <= 0) return "bad_" + n;
+  }
+  const sheet = pngSize(p.sheet);
+  if (!sheet) return "sheet_not_png";
+  if (sheet[0] !== p.slices * p.sliceWidth || sheet[1] !== p.sliceHeight) {
+    return "sheet_width_mismatch";
+  }
+  const top = pngSize(p.top);
+  if (!top || top[0] !== p.sliceWidth || top[1] !== p.sliceHeight) return "top_mismatch";
+  const side = pngSize(p.side);
+  if (!side || side[0] !== p.sliceHeight || side[1] !== p.slices) return "side_mismatch";
+  for (const k of ["front", "back"]) {
+    const v = pngSize(p[k]);
+    if (!v || v[0] !== p.sliceWidth || v[1] !== p.slices) return k + "_mismatch";
+  }
+  return null;
+}
+
+for (const rel of VIEWERS) {
+  const file = path.join(ROOT, rel);
+  const html = fs.readFileSync(file, "utf8");
+  if (html.includes(MARKER)) fail(file + ": generated viewer keeps template marker");
+  const error = check(html);
+  if (error) fail(file + ": " + error);
+}
+
+const template = fs.readFileSync(path.join(ROOT, "rust/scripts-rs/src/viewer.html"), "utf8");
+if (template.split(MARKER).length - 1 !== 1) fail("template marker count");
+if (embedded(template)) fail("template must stay marker-only");
+
+const first = fs.readFileSync(path.join(ROOT, VIEWERS[0]), "utf8");
+const tag = "const EMBEDDED = ";
+const start = first.indexOf(tag) + tag.length;
+const end = first.indexOf(";\n", start);
+const broken = first.slice(0, start) +
+  JSON.stringify({ ...embedded(first), slices: embedded(first).slices + 1 }) +
+  first.slice(end);
+if (check(broken) !== "sheet_width_mismatch") fail("negative_control_did_not_detect_sheet_width");
+
+process.stdout.write(JSON.stringify({
+  test: "global_a6_payload",
+  ok: true,
+  files: VIEWERS.length,
+  keys: KEYS.length,
+  marker: true,
+  negativeControl: true
+}) + "\n");
