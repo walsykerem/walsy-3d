@@ -694,6 +694,7 @@ els.stage.addEventListener('wheel', (e) => {
   els.scale.value = String(after);
   els.scaleOut.textContent = after + 'x';
 }, { passive: false });
+for (const type of ['gesturestart', 'gesturechange']) els.stage.addEventListener(type, e => e.preventDefault(), { passive: false });
 els.slices.addEventListener('change', () => {
   state.slices = clampN(parseInt(els.slices.value, 10) || payloadSlices, 1, 256);
   els.slices.value = String(state.slices);

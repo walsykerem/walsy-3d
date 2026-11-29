@@ -259,9 +259,6 @@ function layout(){
   artData = artCtx.createImageData(artW, artH);
   solid = new Uint8Array(artW * artH);
   glow = { r: new Float32Array(artW * artH), g: new Float32Array(artW * artH), b: new Float32Array(artW * artH) };
-  // cx/cy are art-space: keep them across relayout so zoom stays anchored.
-  state.cx = artW / 2;
-  state.cy = artH / 2;
   resize();
   state.dirty = true;
 }
@@ -740,7 +737,7 @@ function exportStrip(){
 }
 els.export.addEventListener('click', exportStrip);
 
-let drag = null;
+let drag = null, dancing = true;
 function stopDrag(){
   if (!drag) return;
   drag = null;
@@ -748,6 +745,7 @@ function stopDrag(){
 }
 view.addEventListener('pointerdown', (e) => {
   state.playing = false;
+  dancing = false; // interaction owns the pose; the demo spin must not drift the zoom target
   sync();
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: state.angle, sun: state.sun, elev: state.elev, shift: e.shiftKey };
   view.setPointerCapture(e.pointerId);
@@ -773,9 +771,10 @@ view.addEventListener('pointercancel', stopDrag);
 view.addEventListener('lostpointercapture', stopDrag);
 
 // Zoom keeps the art point under the pointer fixed (so zooming at the sword stays at the sword).
-view.addEventListener('wheel', (e) => {
+els.stage.addEventListener('wheel', (e) => {
   if (!artData) return;
   e.preventDefault();
+  dancing = false;
   const r = view.getBoundingClientRect();
   const px = (e.clientX - r.left) * view.width / r.width;
   const py = (e.clientY - r.top) * view.height / r.height;
@@ -788,6 +787,7 @@ view.addEventListener('wheel', (e) => {
   state.cy = ay + (view.height / 2 - py) / k1;
   state.dirty = true;
 }, { passive: false });
+for (const type of ['gesturestart', 'gesturechange']) els.stage.addEventListener(type, e => e.preventDefault(), { passive: false });
 
 function typing(e){
   const t = e.target;
@@ -857,7 +857,6 @@ requestAnimationFrame(walsyTick);
   state.playing = false;
   sync();
   const start = performance.now();
-  let dancing = true;
   els.restart.addEventListener('click', () => { dancing = false; });
   function dance(now){
     if (!dancing) return;

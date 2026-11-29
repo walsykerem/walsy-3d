@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const EXPECTED_CONTROL_SEQUENCE: &str = "32.55,29.1,25.65,22.2,18.75,15.3,11.85,8.4,4.95,1.5,34.05,30.6,27.15,23.7,20.25,16.8,13.35,9.9,6.45,3,35.55,32.1,28.65,25.2,21.75,18.3,14.85,11.4,7.95,4.5,1.05,33.6,30.15,26.7,23.25,19.8,16.35,12.9,9.45,6,2.55,35.1,31.65,28.2,24.75,21.3,17.85,14.4,10.95,7.5,4.05,0.6,33.15,29.7,26.25,22.8,19.35,15.9,12.45,9,5.55,2.1,34.65,31.2,27.75,24.3,20.85,17.4,13.95,10.5,7.05,3.6";
+const EXPECTED_SCAN_SEQUENCE: &str = "0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,14,14,15,15,16,16,17,17,18,18,19,19,20,20,21,21,22,22,23,23,24,24,25,25,26,26,27,27,28,28,29,29,30,30,31,31,32,32,33,33,34,34,35,35";
+const EXPECTED_CONTROL_SEQUENCE: &str = "34,0,1,1,0,2,3,3,2,4,5,5,4,6,7,7,6,8,9,9,8,10,11,11,10,12,13,13,12,14,15,15,14,16,17,17,16,18,19,19,18,20,21,21,20,22,23,23,22,24,25,25,24,26,27,27,26,28,29,29,28,30,31,31,30,32,33,33,32,34,35,35";
 
 fn repo_root() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -30,10 +31,10 @@ fn run_harness(root: &Path, control: bool) -> Value {
         let copy = source.with_file_name(format!(".t06-control-{}.html", std::process::id()));
         let original = fs::read_to_string(&source).expect("harness source");
         let rival = concat!(
-            "<script>window.__t06Rival = function () { const app = window.__t06.app;",
-            " const v = app && app.getVol(); if (!v || app.state.mode !== 'scan') return;",
+            "<script>window.__t06Rival = function (i) { const app = window.__t06.app;",
+            " if (!app || !app.getVol() || app.state.mode !== 'scan') return;",
             " window.__t06RivalTicks = (window.__t06RivalTicks || 0) + 1;",
-            " app.state.scan = (app.state.scan - 4 + v.n) % v.n; };</script>"
+            " if (i % 4 === 0) app.state.angle = (app.state.angle - 11 + 360) % 360; };</script>"
         );
         let injected = original.replacen("<head>", &format!("<head>\n{rival}"), 1);
         fs::write(&copy, injected).expect("write control copy");
@@ -116,13 +117,14 @@ fn global_t06_slide_scan() {
     assert_eq!(pass["zoomJumps"], 0);
     assert_eq!(pass["modeJumps"], 0);
     assert_eq!(pass["repeatSequence"], pass["scanSequence"]);
-    assert_eq!(sequence(&pass).split(',').count(), 72);
+    assert_eq!(sequence(&pass), EXPECTED_SCAN_SEQUENCE);
 
     let fail = run_harness(&root, true);
     println!("CONTROL JSON: {fail}");
     assert_eq!(fail["control"], true);
     assert_eq!(fail["exit"], 1, "negative control did not fail: {}", fail["violations"]);
     assert!(fail["backwardSteps"].as_u64().unwrap_or(0) > 0);
+    assert!(fail["rivalTicks"].as_u64().unwrap_or(0) > 0, "negative control never ran");
     let violations = fail["violations"].as_array().expect("violations array");
     assert!(
         violations.iter().any(|v| v.as_str().unwrap_or("").contains("non-monotonic")),

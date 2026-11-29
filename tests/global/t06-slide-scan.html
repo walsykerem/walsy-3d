@@ -63,7 +63,7 @@ performance.now = function () { return window.__t06.now; };
     if (scriptOpen < 0 || scriptClose < 0 || bodyOpen < 0) throw new Error('viewer structure missing');
     const markup = template.slice(bodyOpen + 6, scriptOpen);
     const viewerScript = template.slice(scriptOpen + 8, scriptClose).replace(marker, JSON.stringify(payload)) +
-      '\nwindow.__t06.app = { state: state, els: els, visibleSlices: visibleSlices, tick: walsyTick,' +
+      '\nwindow.__t06.app = { state: state, els: els, visibleSlices: visibleSlices, scanIndex: scanIndex, tick: walsyTick,' +
       ' getVol: function () { return vol; }, setLastT: function (v) { lastT = v; } };';
     document.body.insertAdjacentHTML('afterbegin', markup);
     const script = document.createElement('script');
@@ -75,9 +75,6 @@ performance.now = function () { return window.__t06.now; };
     const n = app.getVol().n;
     result.slices = n;
 
-    let rivalTimer = null;
-    if (result.control) rivalTimer = setInterval(window.__t06Rival, 1);
-
     async function runPass(events) {
       app.state.mode = 'scan';
       app.state.playing = false;
@@ -86,36 +83,39 @@ performance.now = function () { return window.__t06.now; };
       const seq = [];
       for (let i = 0; i < result.frames; i++) {
         app.state.angle = i * result.stepDeg;
+        if (result.control && window.__t06Rival) window.__t06Rival(i);
         const now = 100 + i * result.dtMs;
         app.setLastT(now - result.dtMs);
         t.now = now;
         t.raf(now);
         await sleep(1);
         if (events && i === 17) {
-          const before = app.state.scan;
+          const before = app.scanIndex(n);
           app.els.scale.value = '9';
           app.els.scale.dispatchEvent(new Event('input', { bubbles: true }));
-          if (app.state.scan !== before) result.zoomJumps++;
+          if (app.scanIndex(n) !== before) result.zoomJumps++;
         }
         if (events && i === 41) {
-          const before = app.state.scan;
+          const before = app.scanIndex(n);
           app.els.mode.value = 'explode';
           app.els.mode.dispatchEvent(new Event('change', { bubbles: true }));
           app.els.mode.value = 'scan';
           app.els.mode.dispatchEvent(new Event('change', { bubbles: true }));
-          if (app.state.scan !== before) result.modeJumps++;
+          if (app.scanIndex(n) !== before) result.modeJumps++;
         }
-        seq.push(round3(app.state.scan));
+        const idx = app.scanIndex(n);
+        if (!app.visibleSlices().some(function (s) { return s.z === idx; })) fail('frame ' + i + ' scan slice not visible: ' + idx);
+        seq.push(round3(idx));
       }
       return seq;
     }
 
     result.scanSequence = await runPass(true);
     result.repeatSequence = await runPass(true);
-    if (rivalTimer !== null) clearInterval(rivalTimer);
 
     for (let i = 0; i < result.scanSequence.length; i++) {
-      const expected = round3(((i + 1) * result.dtMs / 1000 * 11) % n);
+      const deg = ((i * result.stepDeg) % 360 + 360) % 360;
+      const expected = round3(Math.floor(deg * n / 360) % n);
       if (result.scanSequence[i] !== expected) {
         fail('frame ' + i + ' scan ' + result.scanSequence[i] + ' expected ' + expected);
         break;
