@@ -259,3 +259,39 @@ fn symlink_in_skill_tree_fails() {
         stdout(&out)
     );
 }
+
+#[test]
+fn banned_tokens_with_dotdot_separators_fail() {
+    for (token, desc) in [
+        (["pyt", "..", "hon"].concat(), "pyt|hon"),
+        (["sprite", "..", "stacking"].concat(), "sprite|-stacking"),
+    ] {
+        let line = format!("limits: road. nearby road. banned: {token}.");
+        let out = run(&with_line(VALID, "limits:", &line));
+        assert!(!out.status.success(), "{token} passed");
+        assert!(
+            stdout(&out).lines().any(|l| l.ends_with(&format!(": {desc}"))),
+            "missing {desc}: {}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn banned_port_family_fails() {
+    for (token, desc) in [
+        ("\x70ort", "p|ort"),
+        ("\x70orts", "p|orts"),
+        ("\x70orted", "p|orted"),
+        ("\x70orting", "p|orting"),
+    ] {
+        let line = format!("limits: road. nearby road. banned: {token}.");
+        let out = run(&with_line(VALID, "limits:", &line));
+        assert!(!out.status.success(), "{token} passed");
+        assert!(
+            stdout(&out).lines().any(|l| l.ends_with(&format!(": {desc}"))),
+            "missing {desc}: {}",
+            stdout(&out)
+        );
+    }
+}

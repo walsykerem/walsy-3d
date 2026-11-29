@@ -17,24 +17,27 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome_path() -> PathBuf {
-    if let Ok(p) = std::env::var("CHROME_PATH") {
-        let p = PathBuf::from(p);
-        if p.exists() {
-            return p;
+    if let Ok(path) = std::env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
         }
     }
-    let candidates = [
+    for candidate in [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/usr/bin/google-chrome",
         "/usr/bin/chromium",
-    ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if p.exists() {
-            return p;
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            return path;
         }
     }
-    panic!("no Chrome binary found; set CHROME_PATH");
+    for candidate in ["google-chrome", "chromium"] {
+        if Command::new(candidate).arg("--version").output().is_ok() {
+            return PathBuf::from(candidate);
+        }
+    }
+    panic!("no Chrome binary found; set WALSY_CHROME");
 }
 
 fn as_bool(v: &Value, key: &str) -> bool {

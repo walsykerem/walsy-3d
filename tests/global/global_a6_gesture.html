@@ -31,7 +31,7 @@ pre{white-space:pre-wrap;word-break:break-all}
   };
   const finish = (err) => {
     if (err) r.error = String(err && err.message || err);
-    r.ok = !r.error && !NEGATIVE && r.loaded && r.linked && r.drag_ok && r.sun_ok &&
+    r.ok = !r.error && r.loaded && r.linked && r.drag_ok && r.sun_ok &&
       r.key_ok && r.max_drift_px !== null && r.max_drift_px <= 1 &&
       r.zoom_changed && r.clamp_ok;
     emit();

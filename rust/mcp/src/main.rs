@@ -37,10 +37,16 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn handle(request: Value) -> Option<Value> {
-    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(error(request.get("id").cloned().unwrap_or(Value::Null), -32600, "Invalid Request"));
-    }
     let id = request.get("id").cloned().unwrap_or(Value::Null);
+    if !matches!(id, Value::Null | Value::String(_) | Value::Number(_)) {
+        return Some(error(Value::Null, -32600, "Invalid Request"));
+    }
+    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Some(error(id, -32600, "Invalid Request"));
+    }
+    if !request.get("method").is_some_and(Value::is_string) {
+        return Some(error(id, -32600, "Invalid Request"));
+    }
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     if method.starts_with("notifications/") || request.get("id").is_none() {
         return None;
@@ -186,10 +192,16 @@ fn summary(stdout: &str) -> String {
 }
 
 fn carve(args: &Value) -> Result<String, String> {
-    let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
     let compose = args.get("compose").and_then(Value::as_str).map(str::to_owned);
     let sheet = text_arg(args, "sheet")?;
     let out = text_arg(args, "out")?;
+    if let Some(slices) = args.get("slices") {
+        let n = slices.as_i64().ok_or_else(|| format!("invalid slices: {slices}"))?;
+        if !(0..=128).contains(&n) {
+            return Err(format!("out of range slices: {n}"));
+        }
+    }
+    let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
     let mut argv = if compose.is_some() {
         vec![out.clone()]
     } else {
@@ -346,5 +358,27 @@ mod tests {
         assert_eq!(text_arg(&json!({}), "sheet").unwrap_err(), "missing string argument: sheet");
         assert_eq!(text_arg(&json!({"sheet":""}), "sheet").unwrap_err(), "missing string argument: sheet");
         assert_eq!(lint(&json!({"mode":"bogus"})).unwrap_err(), "invalid mode: bogus");
+    }
+
+    #[test]
+    fn invalid_ids_and_methods_are_invalid_requests() {
+        for id in [json!(true), json!([1]), json!({"x":1})] {
+            let reply = handle(json!({"jsonrpc":"2.0","id":id,"method":"tools/list"})).unwrap();
+            assert_eq!(reply["error"]["code"], -32600);
+            assert_eq!(reply["id"], Value::Null);
+        }
+        let reply = handle(json!({"jsonrpc":"2.0","id":7})).unwrap();
+        assert_eq!(reply["error"]["code"], -32600);
+        assert_eq!(reply["id"], json!(7));
+    }
+
+    #[test]
+    fn carve_rejects_bad_slice_counts_before_helpers() {
+        let args = json!({"sheet":"in.png","out":"out.png","slices":-1});
+        assert_eq!(carve(&args).unwrap_err(), "out of range slices: -1");
+        let args = json!({"sheet":"in.png","out":"out.png","slices":129});
+        assert_eq!(carve(&args).unwrap_err(), "out of range slices: 129");
+        let args = json!({"sheet":"in.png","out":"out.png","slices":1.5});
+        assert_eq!(carve(&args).unwrap_err(), "invalid slices: 1.5");
     }
 }

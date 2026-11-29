@@ -212,3 +212,32 @@ fn global_t02_bad_sheet_and_dimensions_are_rejected() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn global_t02_single_pixel_bbox_shift_changes_carve() {
+    let carve = |sheet| {
+        scripts_rs::engine::views_to_slices(
+            sheet,
+            Some(36),
+            "auto".into(),
+            "left".into(),
+            "auto".into(),
+            24,
+            0.2,
+            70,
+            28,
+            false,
+        )
+        .unwrap()
+    };
+    let original = sheet_value(Path::new(SHEET));
+    let mut shifted = original.clone();
+    // One background byte at the SIDE view edge becomes foreground.
+    assert_eq!(original[100][744][0], json!(255));
+    shifted[100][744][0] = json!(0);
+    assert_ne!(
+        carve(original),
+        carve(shifted),
+        "bbox shift must change the carved stack"
+    );
+}

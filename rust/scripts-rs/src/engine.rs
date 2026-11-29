@@ -1250,14 +1250,19 @@ fn paint_stack(
         let rise = z as f64 * spacing;
         if squash == 0.0 {
             let py = round_even(base_y as f64 - rise).clamp(0, canvas_h as i64 - 1) as usize;
-            for px in 0..canvas_w {
-                let dx = px as i64 - centre_x;
-                let sx = (dx as f64 * cosine + w as f64 / 2.0).floor() as i64;
-                let sy = (-dx as f64 * sine + h as f64 / 2.0).floor() as i64;
-                if sx >= 0 && sx < w as i64 && sy >= 0 && sy < h as i64 {
-                    let p = vol.at(z, sy as usize, sx as usize);
-                    if p[3] > 0 {
-                        body.paint(py, px, p);
+            // Collapse every source pixel onto the horizontal screen axis.
+            for sy in 0..h {
+                for sx in 0..w {
+                    let p = vol.at(z, sy, sx);
+                    if p[3] == 0 {
+                        continue;
+                    }
+                    let u = sx as f64 + 0.5 - w as f64 / 2.0;
+                    let v = sy as f64 + 0.5 - h as f64 / 2.0;
+                    let dx = u * cosine - v * sine;
+                    let px = centre_x + dx.floor() as i64;
+                    if px >= 0 && px < canvas_w as i64 {
+                        body.paint(py, px as usize, p);
                     }
                 }
             }
@@ -1947,6 +1952,8 @@ pub fn build_html_viewer(
         .as_str()
         .ok_or_else(|| format!("expected str, got {}", type_name(&out_path)))?;
     let embedded = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    // The payload is injected inside an inline <script>; keep user text from closing it.
+    let embedded = embedded.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
     std::fs::write(path, html.replacen(marker, &embedded, 1))
         .map_err(|e| format!("{e}"))
 }
@@ -1974,5 +1981,39 @@ mod tests {
         ] {
             assert!(TEMPLATE.contains(needle), "missing viewer wiring: {needle}");
         }
+    }
+
+    #[test]
+    fn edge_on_keeps_off_center_source_pixels() {
+        let colour = |z: usize| serde_json::json!([40 + 40 * z, 90, 160, 255]);
+        let clear = serde_json::json!([0, 0, 0, 0]);
+        let vol = serde_json::json!((0..4).map(|z| {
+            (0..4).map(|y| {
+                serde_json::json!((0..8).map(|_| if y == 0 { colour(z) } else { clear.clone() })
+                    .collect::<Vec<_>>())
+            }).collect::<Vec<_>>()
+        }).collect::<Vec<_>>());
+        let rendered = super::render_stack_at_elevation(vol, 0.0, 0.0, false, false)
+            .expect("edge-on render");
+        let text = rendered.to_string();
+        for z in 0..4 {
+            assert!(text.contains(&colour(z).to_string()), "slice {z} disappeared");
+        }
+    }
+
+    #[test]
+    fn viewer_payload_cannot_close_the_inline_script() {
+        let pixel = serde_json::json!([255, 0, 0, 255]);
+        let vol = serde_json::json!([[[pixel.clone()]]]);
+        let view = serde_json::json!([[pixel]]);
+        let views = serde_json::json!([view.clone(), view.clone(), view.clone(), view]);
+        let path = std::env::temp_dir().join(format!("walsy-payload-escape-{}.html", std::process::id()));
+        let out = serde_json::Value::String(path.to_string_lossy().into_owned());
+        super::build_html_viewer(vol, views, out, "</script><script>alert(1)</script>".into())
+            .expect("viewer builds");
+        let html = std::fs::read_to_string(&path).expect("viewer written");
+        std::fs::remove_file(&path).expect("cleanup");
+        assert!(!html.contains("</script><script>"));
+        assert!(html.contains("\\u003c/script\\u003e"));
     }
 }

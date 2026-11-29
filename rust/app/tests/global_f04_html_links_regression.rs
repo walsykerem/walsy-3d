@@ -23,7 +23,9 @@ fn read(rel: &str) -> String {
 }
 
 fn has_pair(html: &str, url: &str, label: &str) -> bool {
-    html.contains(&format!("href=\"{url}\"")) && html.contains(&format!(">{label}</a>"))
+    html.contains(&format!(
+        "href=\"{url}\" target=\"_blank\" rel=\"noopener\">{label}</a>"
+    ))
 }
 
 #[test]

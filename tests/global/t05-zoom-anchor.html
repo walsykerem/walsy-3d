@@ -40,8 +40,7 @@ pre{white-space:pre-wrap;word-break:break-all}
     if (err) result.error = String(err && err.message || err);
     result.ok = !result.error && result.shipped_loaded && result.off_center &&
       result.zoom_changed && result.max_drift_px !== null &&
-      result.max_drift_px <= 1 && result.clamp_ok && result.link_pairs &&
-      !result.negative;
+      result.max_drift_px <= 1 && result.clamp_ok && result.link_pairs;
     emit();
   };
   const frame = document.getElementById('ship');

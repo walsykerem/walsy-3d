@@ -49,12 +49,19 @@ fn wheel_zoom_keeps_cursor_art_point_fixed() {
 
 #[test]
 fn relayout_keeps_anchor_after_moving_stack() {
-    // layout() rebuilds art (artH 124 -> 118) but must preserve art-space cx/cy.
-    let (w, art_w, px, py) = (588.0, 98.0, 423.0, 282.0);
-    let (_, cx, cy) = zoom_step(px, py, w, 744.0, art_w, 1.0, 49.0, 62.0, -180.0);
-    let before = anchor(w / 2.0, 744.0 / 2.0, w, 744.0, art_w, 1.31, cx, cy);
-    let after = anchor(w / 2.0, 708.0 / 2.0, w, 708.0, art_w, 1.31, cx, cy);
-    assert_eq!(before, after, "relayout recentred the zoom anchor");
+    // layout() rebuilds art but must preserve art-space cx/cy.
+    let s = html();
+    let layout = s
+        .split("function layout(){")
+        .nth(1)
+        .expect("layout()")
+        .split("\nfunction ")
+        .next()
+        .unwrap();
+    assert!(
+        !layout.contains("state.cx =") && !layout.contains("state.cy ="),
+        "layout recentred the zoom anchor"
+    );
 }
 
 #[test]

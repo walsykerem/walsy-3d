@@ -27,6 +27,10 @@ fn tree_files() -> Vec<PathBuf> {
     for dir in SKILL_TREE_DIRS {
         collect(&root().join(dir), &mut out);
     }
+    // lint-skill lists banned fragments as data, so it self-excludes from its gate.
+    let own = fs::canonicalize(root().join("rust/lint-skill"))
+        .unwrap_or_else(|_| root().join("rust/lint-skill"));
+    out.retain(|p| fs::canonicalize(p).map(|c| !c.starts_with(&own)).unwrap_or(true));
     out
 }
 
@@ -65,10 +69,21 @@ const FORBIDDEN: &[&[u8]] = &[
     b"\x61ttribution",
 ];
 
+fn plausible_line_count(text: &str) -> bool {
+    (200..=260).contains(&text.lines().count())
+}
+
 #[test]
 fn skill_md_under_260_lines() {
     let text = fs::read_to_string(root().join("SKILL.md")).expect("read SKILL.md");
-    assert!(text.lines().count() <= 260, "SKILL.md exceeds 260 lines");
+    assert!(plausible_line_count(&text), "SKILL.md outside 200..=260 lines");
+}
+
+#[test]
+fn skill_md_line_check_has_negative_control() {
+    assert!(plausible_line_count(&"x\n".repeat(259)));
+    assert!(!plausible_line_count(&"x\n".repeat(261)));
+    assert!(!plausible_line_count(""));
 }
 
 #[test]
@@ -78,22 +93,50 @@ fn no_script_files_in_skill_tree() {
     }
 }
 
-#[test]
-fn forbidden_tokens_absent_from_skill_tree() {
+fn forbidden_hits(paths: &[PathBuf]) -> Vec<String> {
     let needles: Vec<String> = FORBIDDEN
         .iter()
         .map(|n| String::from_utf8(n.to_vec()).expect("utf8 needle"))
         .collect();
-    for path in tree_files() {
+    let mut found = Vec::new();
+    for path in paths {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if SKIP_EXT.contains(&ext) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Ok(text) = fs::read_to_string(path) else { continue };
         for needle in &needles {
-            assert_eq!(hits(&text, needle), 0, "{} in {}", needle, path.display());
+            if hits(&text, needle) != 0 {
+                found.push(format!("{needle} in {}", path.display()));
+            }
         }
     }
+    found
+}
+
+#[test]
+fn forbidden_tokens_absent_from_skill_tree() {
+    let found = forbidden_hits(&tree_files());
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn forbidden_token_scan_has_negative_control() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("walsy-a1-skill-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let clean = dir.join("clean.txt");
+    let bad = dir.join("bad.txt");
+    let needle = String::from_utf8(FORBIDDEN[5].to_vec()).expect("utf8 needle");
+    fs::write(&clean, "no banned words here").unwrap();
+    fs::write(&bad, format!("use {needle} here")).unwrap();
+    let found = forbidden_hits(&[clean, bad]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains(&needle) && found[0].contains("bad.txt"), "{found:?}");
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

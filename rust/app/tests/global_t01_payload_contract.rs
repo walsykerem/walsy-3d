@@ -132,3 +132,24 @@ fn global_t01_negative_control_renamed_key() {
     );
     fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+#[test]
+fn global_t01_negative_control_zero_slices() {
+    let dir = temp_dir("negative-zero");
+    let html = generate_viewer(&dir);
+    assert!(contract(&html).is_ok(), "fixture must start valid");
+
+    let tag = "\"slices\":";
+    let start = html.find(tag).expect("slices field missing") + tag.len();
+    let end = start + html[start..].find(',').expect("slices terminator missing");
+    let patched = format!("{}0{}", &html[..start], &html[end..]);
+    assert_ne!(patched, html, "mutation did not apply");
+    let copy = dir.join("viewer-zero.html");
+    fs::write(&copy, &patched).expect("write patched copy");
+    let patched_html = fs::read_to_string(&copy).expect("read patched copy");
+    assert_eq!(
+        contract(&patched_html).unwrap_err(),
+        "viewer slices not positive"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}

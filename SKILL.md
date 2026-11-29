@@ -94,7 +94,7 @@ Fixed order, exact names, no ad-hoc renames: `BRIEF.md → specs.json → PLAN.m
 - `PLAN.md`: ordered steps, each with its gate; names only files in this chain.
 - `src/outputs/`: strip PNG, `check.png`, `viewer.html`, engine integration files.
 - Cleanup before exit: remove format/resolution/file residue — stray scales, wrong-size exports, temporary sheets, duplicate viewers, misnamed files.
-- User edits inside a chain file are bracketed by `walsy:user-begin` / `walsy:user-end`; keep them intact. Viewer payload marker `/*__EMBEDDED_STACK__*/null` at `rust/scripts-rs/src/viewer.html:74` stays intact when editing the viewer.
+- User edits inside a chain file are bracketed by `walsy:user-begin` / `walsy:user-end`; keep them intact. Viewer payload marker `/*__EMBEDDED_STACK__*/null` at `rust/scripts-rs/src/viewer.html:80` stays intact when editing the viewer.
 
 Programmatic output contracts are tied to the `check` / `verify` test scripts below: gate fails on missing key, wrong dimension or missing file; no exceptions.
 

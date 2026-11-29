@@ -21,9 +21,42 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome() -> PathBuf {
-    std::env::var("CHROME_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    for key in ["WALSY_CHROME", "CHROME_PATH"] {
+        if let Ok(path) = std::env::var(key) {
+            if !path.is_empty() {
+                return PathBuf::from(path);
+            }
+        }
+    }
+    for candidate in [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            return path;
+        }
+    }
+    for candidate in [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "chrome",
+    ] {
+        if Command::new(candidate)
+            .arg("--version")
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
+        {
+            return PathBuf::from(candidate);
+        }
+    }
+    panic!("no Chrome binary found; set WALSY_CHROME");
 }
 
 fn decode_sheet(root: &Path) -> Vec<[u8; 4]> {

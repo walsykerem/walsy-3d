@@ -106,6 +106,12 @@ const FRAGMENTS: &[&[&str]] = &[
     &["old", " stack"],
     &["walsy", "_wor",
       "ld"],
+    &["p", "ort"],
+    &["p", "orts"],
+    &["p", "orted"],
+    &["p", "orting"],
+    &["sprite", "-stacks"],
+    &["sprite", "-stacking"],
 ];
 
 fn assembled(parts: &[&str]) -> String {
@@ -357,6 +363,8 @@ fn check_path(args: &[String]) -> Option<&str> {
 }
 
 fn skill_root(skill_md: &Path) -> PathBuf {
+    // Resolve the file itself: a symlinked SKILL.md must scan the target tree, not the link's parent.
+    let skill_md = fs::canonicalize(skill_md).unwrap_or_else(|_| skill_md.to_path_buf());
     let root = skill_md
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -365,7 +373,8 @@ fn skill_root(skill_md: &Path) -> PathBuf {
 }
 
 fn crate_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 fn skill_dir() -> PathBuf {
@@ -670,12 +679,12 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     }
     println!("VERIFY viewer payload OK (9 keys)");
 
-    let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-    if !Path::new(chrome).exists() {
+    let env_chrome = env::var("WALSY_CHROME").ok();
+    let Some(chrome) = chrome_binary(env_chrome.as_deref()) else {
         println!("SKIP visual");
         let _ = fs::remove_dir_all(&tmp);
         return 0;
-    }
+    };
     // Pin two different angles instead of relying on virtual-time rAF cadence;
     // headless Chrome can stop advancing rAF before the screenshot deadline.
     let frames = ["a.png", "b.png"].map(|n| tmp.join(n));
@@ -689,7 +698,7 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         let url = format!("file://{}", animated.display());
         let outarg = format!("--screenshot={}", frame.display());
         let virt = "--virtual-time-budget=2500";
-        let res = Command::new(chrome)
+        let res = Command::new(chrome.as_os_str())
             .args([
                 "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
                 "--window-size=900,700", &virt, &outarg, &url,
@@ -722,6 +731,49 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     println!("VERIFY visual OK: frames differ");
     let _ = fs::remove_dir_all(&tmp);
     0
+}
+
+fn chrome_works(name: &str) -> bool {
+    Command::new(name)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn chrome_binary(env_chrome: Option<&str>) -> Option<PathBuf> {
+    if let Some(name) = env_chrome {
+        let path = PathBuf::from(name);
+        if path.is_file() || chrome_works(name) {
+            return Some(path);
+        }
+    }
+    const CANDIDATES: &[&str] = &[
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/snap/bin/chromium",
+        "/opt/google/chrome/chrome",
+        "/usr/local/bin/google-chrome",
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files/Google/Chromium/Application/chrome.exe",
+    ];
+    CANDIDATES
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .or_else(|| {
+            ["google-chrome", "chromium", "chromium-browser"]
+                .iter()
+                .find(|name| chrome_works(name))
+                .map(PathBuf::from)
+        })
 }
 
 fn nonempty(p: &Path) -> bool {
@@ -849,6 +901,19 @@ early exit; discount gate; cost visibility; trust results\n";
         assert!(global_test_rule_errors(&text).is_empty());
         let text = text.replace(GLOBAL_TEST_RULE, "");
         assert!(!global_test_rule_errors(&text).is_empty());
+    }
+
+    #[test]
+    fn chrome_resolver_prefers_env_override() {
+        let tmp = std::env::temp_dir().join(format!("walsy-chrome-override-{}", std::process::id()));
+        fs::write(&tmp, b"").unwrap();
+        let found = chrome_binary(Some(tmp.to_str().unwrap()));
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(found.as_deref(), Some(tmp.as_path()));
+        assert_ne!(
+            chrome_binary(Some("/no/such/chrome")).as_deref(),
+            Some(Path::new("/no/such/chrome"))
+        );
     }
 
     #[test]

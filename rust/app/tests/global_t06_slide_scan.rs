@@ -13,9 +13,27 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome() -> PathBuf {
-    env::var("CHROME_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    if let Ok(path) = env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    for candidate in [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            return path;
+        }
+    }
+    for candidate in ["google-chrome", "chromium"] {
+        if Command::new(candidate).arg("--version").output().is_ok() {
+            return PathBuf::from(candidate);
+        }
+    }
+    panic!("no Chrome binary found; set WALSY_CHROME");
 }
 
 struct TempCopy(PathBuf);

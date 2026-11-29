@@ -826,6 +826,27 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
             output.status
         ));
     }
+    let expected_ready = format!("data-walsy-ready=\"{}\"", ((angle % 360) + 360) % 360);
+    let expected_render = "data-walsy-render=\"ok\"";
+    let dom = Command::new(&chrome)
+        .args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=720,540",
+            "--virtual-time-budget=1500",
+            "--dump-dom",
+            &url,
+        ])
+        .output()
+        .map_err(|e| format!("chrome dom check spawn failed: {e}"))?;
+    let dom_text = String::from_utf8_lossy(&dom.stdout);
+    if !dom_text.contains(&expected_ready) || !dom_text.contains(expected_render) {
+        return Err(format!(
+            "chrome angle {angle}: viewer not ready/rendered ({expected_ready}, {expected_render})"
+        ));
+    }
     Ok((command, shot.display().to_string(), elapsed_us))
 }
 
@@ -875,7 +896,162 @@ fn negative_control(viewer: &Path, dir: &Path) -> Result<String, String> {
     Ok(message)
 }
 
-fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize), String> {
+const A6_LINKEDIN: &str = "my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/";
+const A6_GITHUB: &str = "github star me → https://github.com/walsykerem/walsy-3d";
+const A6_MARKER: &str = "/*__EMBEDDED_STACK__*/null";
+
+fn a6_contract(root: &Path) -> Result<(), String> {
+    for name in ["global_a6_links", "global_a6_payload", "global_a6_gesture"] {
+        let path = root.join("tests/global").join(format!("{name}.html"));
+        let source = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        for pair in [A6_LINKEDIN, A6_GITHUB] {
+            if !source.contains(pair) {
+                return Err(format!("{name} missing exact pair: {pair}"));
+            }
+        }
+    }
+    let template = root.join("rust/scripts-rs/src/viewer.html");
+    let source = fs::read_to_string(&template)
+        .map_err(|e| format!("cannot read {}: {e}", template.display()))?;
+    if source.matches(A6_MARKER).count() != 1 {
+        return Err("viewer template payload marker count != 1".into());
+    }
+    Ok(())
+}
+
+fn a6_node(root: &Path, name: &str, log: &mut String) -> Result<Value, String> {
+    let harness = root.join("tests/global").join(format!("{name}.html"));
+    let output = Command::new("node")
+        .arg(&harness)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("cannot run {name}: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    log.push_str(&format!(
+        "=== {name} ===\nstatus: {}\nstdout: {stdout}\nstderr: {}\n",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    ));
+    let value: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("{name}: bad harness result: {e}"))?;
+    let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let control = value
+        .get("negativeControl")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !output.status.success() || !ok || !control {
+        return Err(format!(
+            "{name}: status={} ok={ok} negativeControl={control}",
+            output.status
+        ));
+    }
+    Ok(value)
+}
+
+fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
+    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let (harness, profile) = if negative {
+        let original = root.join("tests/global/global_a6_gesture.html");
+        let source = fs::read_to_string(&original)
+            .map_err(|e| format!("cannot read {}: {e}", original.display()))?;
+        let shipped = file_url(&root.join("examples/dancing-dog/dancing-dog.html"));
+        let mutated = source
+            .replace("const NEGATIVE = false;", "const NEGATIVE = true;")
+            .replace(
+                "src=\"../../examples/dancing-dog/dancing-dog.html\"",
+                &format!("src=\"{shipped}\""),
+            );
+        let path = dir.join("global_a6_gesture_negative.html");
+        fs::write(&path, mutated).map_err(|e| format!("cannot write negative harness: {e}"))?;
+        (path, dir.join("negative"))
+    } else {
+        (
+            root.join("tests/global/global_a6_gesture.html"),
+            dir.join("positive"),
+        )
+    };
+    fs::create_dir_all(&profile).map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
+    let output = Command::new(&chrome)
+        .args([
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--allow-file-access-from-files",
+            "--virtual-time-budget=4000",
+            "--window-size=900,700",
+            "--dump-dom",
+        ])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(file_url(&harness))
+        .output()
+        .map_err(|e| format!("chrome spawn failed: {e}"))?;
+    let dom = String::from_utf8_lossy(&output.stdout);
+    let json = dom
+        .split_once("<pre id=\"result\">")
+        .and_then(|(_, rest)| rest.split_once("</pre>"))
+        .map(|(json, _)| json)
+        .ok_or("gesture harness did not emit <pre id=\"result\">")?;
+    serde_json::from_str(json).map_err(|e| format!("gesture harness bad result: {e}"))
+}
+
+fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
+    a6_contract(root)?;
+    let links = a6_node(root, "global_a6_links", log)?;
+    let payload = a6_node(root, "global_a6_payload", log)?;
+    let dir = std::env::temp_dir().join(format!(
+        "walsy-a6-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let positive = a6_chrome(root, false, &dir)?;
+    let negative = a6_chrome(root, true, &dir)?;
+    log.push_str(&format!(
+        "=== global_a6_gesture ===\npositive: {positive}\nnegative: {negative}\n"
+    ));
+    for key in [
+        "loaded", "linked", "drag_ok", "sun_ok", "key_ok", "zoom_changed", "clamp_ok",
+    ] {
+        if !positive.get(key).and_then(Value::as_bool).unwrap_or(false) {
+            return Err(format!("gesture positive {key} false: {positive}"));
+        }
+    }
+    let drift = positive
+        .get("max_drift_px")
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::INFINITY);
+    if drift > 1.0 {
+        return Err(format!("gesture positive drift {drift}px > 1px"));
+    }
+    if positive.get("negative").and_then(Value::as_bool).unwrap_or(true)
+        || !negative.get("negative").and_then(Value::as_bool).unwrap_or(false)
+        || negative.get("ok").and_then(Value::as_bool).unwrap_or(true)
+    {
+        return Err(format!("gesture negative control failed: {negative}"));
+    }
+    let negative_drift = negative
+        .get("max_drift_px")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if negative_drift <= 1.0 {
+        return Err(format!(
+            "gesture negative control did not drift: {negative_drift}px"
+        ));
+    }
+    let _ = fs::remove_dir_all(&dir);
+    Ok(format!(
+        "links/payload negativeControl=PASS (pairs={}, keys={}); gesture NEGATIVE=true -> ok=false, drift {negative_drift}px (positive {drift}px)",
+        links.get("pairs").and_then(Value::as_u64).unwrap_or(0),
+        payload.get("keys").and_then(Value::as_u64).unwrap_or(0)
+    ))
+}
+
+fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let suites: [(&str, &[&str]); 3] = [
         ("rust/app/Cargo.toml", &PIPELINE_TESTS),
@@ -910,12 +1086,20 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize), String> {
             return Err(format!("cargo test failed; see {}", log_path.display()));
         }
     }
+    let controls = match html_harnesses(&root, &mut log) {
+        Ok(controls) => controls,
+        Err(e) => {
+            fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+            return Err(e);
+        }
+    };
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
     Ok((
         log_path.display().to_string(),
         elapsed_us,
         pipeline_test_count(),
+        controls,
     ))
 }
 
@@ -1049,11 +1233,48 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
+    let started = Instant::now();
+    match pipeline_tests(&dir) {
+        Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
+            step: "tests",
+            command: format!("cargo test --offline -q --test × {count}"),
+            elapsed_us: us,
+            unit: "µs/test-binary".into(),
+            evidence: format!("{evidence}; A6 negative control: {controls}"),
+            status: "PASS",
+        }),
+        Err(e) => {
+            rows.push(PipelineRow {
+                step: "tests",
+                command: format!(
+                    "cargo test --offline -q --test × {}",
+                    pipeline_test_count()
+                ),
+                elapsed_us: started.elapsed().as_micros(),
+                unit: "µs/test-binary".into(),
+                evidence: dir.join("tests.log").display().to_string(),
+                status: "FAIL",
+            });
+            errors.push(e);
+        }
+    }
+
     for mode in ["check", "verify"] {
         let started = Instant::now();
         let step = if mode == "check" { "lint check" } else { "lint verify" };
         let command =
             format!("cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- {mode}");
+        if !errors.is_empty() {
+            rows.push(PipelineRow {
+                step,
+                command,
+                elapsed_us: 0,
+                unit: "µs/check".into(),
+                evidence: "skipped: an earlier step failed".into(),
+                status: "SKIPPED",
+            });
+            continue;
+        }
         match lint_gate(&dir, mode) {
             Ok((evidence, us)) => rows.push(PipelineRow {
                 step,
@@ -1074,32 +1295,6 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 });
                 errors.push(e);
             }
-        }
-    }
-
-    let started = Instant::now();
-    match pipeline_tests(&dir) {
-        Ok((evidence, us, count)) => rows.push(PipelineRow {
-            step: "tests",
-            command: format!("cargo test --offline -q --test × {count}"),
-            elapsed_us: us,
-            unit: "µs/test-binary".into(),
-            evidence,
-            status: "PASS",
-        }),
-        Err(e) => {
-            rows.push(PipelineRow {
-                step: "tests",
-                command: format!(
-                    "cargo test --offline -q --test × {}",
-                    pipeline_test_count()
-                ),
-                elapsed_us: started.elapsed().as_micros(),
-                unit: "µs/test-binary".into(),
-                evidence: dir.join("tests.log").display().to_string(),
-                status: "FAIL",
-            });
-            errors.push(e);
         }
     }
 
@@ -1329,5 +1524,19 @@ mod tests {
             file_url(Path::new("/tmp/walsy auto #1/viewer.html")),
             "file:///tmp/walsy%20auto%20%231/viewer.html"
         );
+    }
+
+    #[test]
+    fn a6_harness_contract_and_negative_result_parsing() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        a6_contract(&root).expect("a6 contract");
+        let good: Value =
+            serde_json::from_str(r#"{"ok":true,"negativeControl":true,"keys":9}"#).unwrap();
+        assert!(good.get("ok").and_then(Value::as_bool).unwrap());
+        assert!(good.get("negativeControl").and_then(Value::as_bool).unwrap());
+        assert_eq!(good.get("keys").and_then(Value::as_u64), Some(9));
+        let bad: Value = serde_json::from_str(r#"{"ok":false,"negative":true}"#).unwrap();
+        assert!(!bad.get("ok").and_then(Value::as_bool).unwrap());
+        assert!(bad.get("negative").and_then(Value::as_bool).unwrap());
     }
 }

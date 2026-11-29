@@ -34,6 +34,32 @@ fn missing_entries(src: &str, names: &[String]) -> Vec<String> {
         .collect()
 }
 
+const A6_HARNESSES: &[&str] = &[
+    "global_a6_gesture.html",
+    "global_a6_links.html",
+    "global_a6_payload.html",
+];
+
+fn before(src: &str, a: &str, b: &str) -> bool {
+    match (src.find(a), src.find(b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => false,
+    }
+}
+
+fn missing_a6(src: &str) -> Vec<&'static str> {
+    let glob = src.contains("global_a6_*");
+    A6_HARNESSES
+        .iter()
+        .copied()
+        .filter(|name| {
+            !glob
+                && !src.contains(name)
+                && !src.contains(name.trim_end_matches(".html"))
+        })
+        .collect()
+}
+
 #[test]
 fn autopipeline_runs_check_and_verify_gates() {
     let src = source();
@@ -78,4 +104,43 @@ fn chain_check_has_negative_control() {
     let names = vec!["present".to_string(), "absent".to_string()];
     assert_eq!(missing_entries("\"present\"", &names), vec!["absent"]);
     assert_eq!(missing_entries("\"\"", &names), names);
+}
+
+#[test]
+fn cli_gate_runs_global_tests_before_check() {
+    let cli = fs::read_to_string(root().join("rust/cli/src/main.rs")).expect("CLI source");
+    let check = "run(\"lint check\", command)?;";
+    assert!(cli.contains(check), "lint check missing from CLI gate");
+    for suite in ["run(\"global app tests\", command)?;", "run(\"global test\", command)?;"] {
+        assert!(cli.contains(suite), "missing {suite:?}");
+        assert!(before(&cli, suite, check), "{suite:?} runs after lint check");
+    }
+}
+
+#[test]
+fn test_order_check_has_negative_control() {
+    assert!(before("run tests; run check", "run tests", "run check"));
+    assert!(!before("run check; run tests", "run tests", "run check"));
+    assert!(!before("run tests", "run tests", "run check"));
+}
+
+#[test]
+fn a6_harnesses_are_wired_into_gate_paths() {
+    let mut gates = source();
+    for path in ["rust/cli/src/main.rs", "rust/lint-skill/src/main.rs"] {
+        gates.push_str(&fs::read_to_string(root().join(path)).expect("gate source"));
+    }
+    let missing = missing_a6(&gates);
+    assert!(missing.is_empty(), "A6 harnesses absent from gate paths: {missing:?}");
+}
+
+#[test]
+fn a6_wiring_check_has_negative_control() {
+    assert_eq!(missing_a6(""), A6_HARNESSES);
+    assert_eq!(missing_a6("gesture.html"), A6_HARNESSES);
+    assert_eq!(
+        missing_a6("tests/global/global_a6_gesture.html"),
+        &["global_a6_links.html", "global_a6_payload.html"]
+    );
+    assert!(missing_a6("glob tests/global/global_a6_*.html").is_empty());
 }
