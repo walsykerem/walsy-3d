@@ -13,7 +13,9 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome() -> PathBuf {
-    PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    env::var("CHROME_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
 }
 
 struct TempCopy(PathBuf);

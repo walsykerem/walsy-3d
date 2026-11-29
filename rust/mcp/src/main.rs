@@ -305,4 +305,46 @@ mod tests {
         assert_eq!(summary("36 slices of 30 x 65 px -> /tmp/s.png\npreview -> /tmp/c.png"), "36 slices");
         assert_eq!(summary(""), "slice count unavailable");
     }
+
+    #[test]
+    fn invalid_requests_get_protocol_errors() {
+        let bad = json!({"jsonrpc":"1.0","id":1,"method":"tools/list"});
+        assert_eq!(handle(bad).unwrap()["error"]["code"], -32600);
+        let unknown = json!({"jsonrpc":"2.0","id":2,"method":"nope"});
+        assert_eq!(handle(unknown).unwrap()["error"]["code"], -32601);
+        let no_id = json!({"jsonrpc":"2.0","method":"tools/list"});
+        assert!(handle(no_id).is_none());
+    }
+
+    #[test]
+    fn tool_schemas_define_required_arguments() {
+        for tool in tools() {
+            let schema = &tool["inputSchema"];
+            let required = schema["required"].as_array().unwrap();
+            assert!(!required.is_empty());
+            for key in required {
+                assert!(schema["properties"].get(key.as_str().unwrap()).is_some());
+            }
+        }
+        let carve = tools().into_iter().find(|t| t["name"] == "walsy_carve").unwrap();
+        assert_eq!(carve["inputSchema"]["required"], json!(["sheet", "out"]));
+        assert_eq!(carve["inputSchema"]["properties"]["slices"]["minimum"], 0);
+        assert_eq!(carve["inputSchema"]["properties"]["order"]["enum"], json!(["auto", "reading"]));
+        assert_eq!(carve["inputSchema"]["properties"]["top_nose"]["enum"], json!(["auto", "up", "down"]));
+        let lint_tool = tools().into_iter().find(|t| t["name"] == "walsy_lint").unwrap();
+        assert_eq!(lint_tool["inputSchema"]["properties"]["mode"]["enum"], json!(["check", "verify"]));
+    }
+
+    #[test]
+    fn invalid_calls_return_errors_without_helpers() {
+        let unknown = call(&json!({"params":{"name":"nope","arguments":{}}}));
+        assert_eq!(unknown["isError"], true);
+        assert_eq!(unknown["content"][0]["text"], "unknown tool: nope");
+        let missing = call(&json!({"params":{"name":"walsy_carve"}}));
+        assert_eq!(missing["isError"], true);
+        assert_eq!(missing["content"][0]["text"], "missing tool name or arguments");
+        assert_eq!(text_arg(&json!({}), "sheet").unwrap_err(), "missing string argument: sheet");
+        assert_eq!(text_arg(&json!({"sheet":""}), "sheet").unwrap_err(), "missing string argument: sheet");
+        assert_eq!(lint(&json!({"mode":"bogus"})).unwrap_err(), "invalid mode: bogus");
+    }
 }

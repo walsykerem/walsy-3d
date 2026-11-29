@@ -1950,3 +1950,29 @@ pub fn build_html_viewer(
     std::fs::write(path, html.replacen(marker, &embedded, 1))
         .map_err(|e| format!("{e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    const TEMPLATE: &str = include_str!("viewer.html");
+
+    #[test]
+    fn viewer_template_keeps_contract_strings() {
+        assert_eq!(TEMPLATE.matches("/*__EMBEDDED_STACK__*/null").count(), 1);
+        assert!(TEMPLATE.contains("https://www.linkedin.com/in/kerem-urhan-225870436/"));
+        assert!(TEMPLATE.contains("https://github.com/walsykerem/walsy-3d"));
+    }
+
+    #[test]
+    fn viewer_input_wiring_present() {
+        for needle in [
+            "const DEFAULTS = {",
+            "Object.assign(state, DEFAULTS",
+            "els.stage.addEventListener('wheel'",
+            "els.stage.addEventListener('pointerdown'",
+            "els.restart.addEventListener('click', restart)",
+            "state.angle = ((drag.angle + dx * 0.7) % 360 + 360) % 360",
+        ] {
+            assert!(TEMPLATE.contains(needle), "missing viewer wiring: {needle}");
+        }
+    }
+}

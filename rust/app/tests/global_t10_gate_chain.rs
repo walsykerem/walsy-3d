@@ -369,3 +369,17 @@ fn negative_control_missing_goal_gate_section_fails_by_name() {
         errors.join("\n")
     );
 }
+
+#[test]
+fn negative_control_overlong_skill_body_fails_by_name() {
+    let text = read_skill();
+    let overlong = format!("{text}{}", "\n// padding\n".repeat(10));
+    assert!(overlong.lines().count() > 260);
+    let expected = format!("lean_body: body lines {}", overlong.lines().count());
+    let errors = validate(&overlong);
+    assert!(
+        errors.contains(&expected),
+        "expected exact failure {expected:?}, got:\n{}",
+        errors.join("\n")
+    );
+}

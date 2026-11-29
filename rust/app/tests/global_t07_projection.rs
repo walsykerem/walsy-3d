@@ -260,6 +260,30 @@ fn reversing_angle_holds_heading() {
 }
 
 #[test]
+fn max_layer_depth_renders_with_bounded_bbox() {
+    let layers = 128usize;
+    let vol = Value::Array(
+        (0..layers)
+            .map(|z| {
+                Value::Array(
+                    (0..H)
+                        .map(|_| Value::Array((0..W).map(|_| pixel(body(z % 4))).collect()))
+                        .collect(),
+                )
+            })
+            .collect(),
+    );
+    let view = render(&vol, 0.0, 1.0, 1.0);
+    let (min_x, min_y, max_x, max_y) = bbox(&view);
+    assert_eq!(max_x - min_x + 1, W, "stack width must stay constant");
+    assert_eq!(
+        max_y - min_y + 1,
+        H + layers - 1,
+        "128 layers must lift one pixel per step"
+    );
+}
+
+#[test]
 fn negative_control_zero_spacing_flat_wall_is_rejected_with_exact_values() {
     let path = temp_path();
     let fixture = json!({

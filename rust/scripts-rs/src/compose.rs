@@ -1047,4 +1047,41 @@ mod tests {
         assert!(defaults("nope").is_none());
         assert!(sheet("nope").is_err());
     }
+
+    #[test]
+    fn presets_keep_full_carve_defaults() {
+        assert_eq!(PRESETS.len(), 7);
+        for name in PRESETS {
+            let d = defaults(name).unwrap_or_else(|| panic!("missing defaults: {name}"));
+            assert!(sheet(name).is_ok(), "missing sheet: {name}");
+            assert!((1..=128).contains(&d.slices), "bad slices: {name}");
+            assert_eq!(d.top_nose, "down");
+            assert_eq!(d.side_nose, "left");
+            assert_eq!(d.order, "reading");
+            assert_eq!(d.colours, 24);
+            assert_eq!(d.dark_thresh, 70);
+            assert_eq!(d.bg_tol, 28);
+            assert!((0.0..=1.0).contains(&d.shade), "bad shade: {name}");
+        }
+    }
+
+    #[test]
+    fn raster_primitives_clip_and_skip_degenerate_radii() {
+        let mut px = vec![A_BG; 16];
+        put(&mut px, 4, 4, -1, 0, A_STEM);
+        put(&mut px, 4, 4, 4, 0, A_STEM);
+        put(&mut px, 4, 4, 0, 4, A_STEM);
+        ellipse(&mut px, 4, 4, 2.0, 2.0, 0.0, 2.0, A_STEM);
+        capsule(&mut px, 4, 4, 0.0, 0.0, 1.0, 1.0, 0.0, A_STEM);
+        assert!(px.iter().all(|p| *p == A_BG));
+    }
+
+    #[test]
+    fn grape_berry_at_nudges_alternating_berries_in_side_views() {
+        let (top_index, top_cx, _, _) = grape_berry_at(13, 21, true).unwrap();
+        let (side_index, side_cx, _, _) = grape_berry_at(13, 21, false).unwrap();
+        assert_eq!(top_index, 1);
+        assert_eq!(side_index, top_index);
+        assert_eq!(side_cx, top_cx + 1);
+    }
 }
