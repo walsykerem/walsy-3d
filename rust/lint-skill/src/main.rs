@@ -7,6 +7,9 @@ use std::time::SystemTime;
 
 const DEFAULT_SKILL_MD: &str = "../../SKILL.md";
 
+// Only these directories ship with the skill; scratch dirs in the workspace are not skill files.
+const SKILL_TREE_DIRS: &[&str] = &["examples", "mcp", "references", "rust", "tests"];
+
 const TOOL_SURFACE: &[&[&str]] = &[
     &["walsy", "_carve"],
     &["walsy", "_preview"],
@@ -354,11 +357,15 @@ fn skill_dir() -> PathBuf {
 }
 
 fn check(override_md: Option<&str>) -> i32 {
-    let root = skill_dir();
     let skill_md = match override_md {
         Some(p) => PathBuf::from(p),
         None => crate_dir().join(DEFAULT_SKILL_MD),
     };
+    let root = skill_md
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     let mut missing = Vec::new();
 
     let text = match fs::read_to_string(&skill_md) {
@@ -439,7 +446,13 @@ fn check(override_md: Option<&str>) -> i32 {
     }
 
     let mut files = Vec::new();
-    walk(&root, &mut files, &mut missing);
+    if override_md.is_some() {
+        walk(&root, &mut files, &mut missing);
+    } else {
+        for dir in SKILL_TREE_DIRS {
+            walk(&root.join(dir), &mut files, &mut missing);
+        }
+    }
     if files.iter().any(|p| p.extension() == Some(OsStr::new("py"))) {
         missing.push("forbidden .py file in skill tree".to_string());
     }
@@ -546,6 +559,9 @@ fn newest_in(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for ent in rd.flatten() {
         let p = ent.path();
+        if p.file_name() == Some(OsStr::new("target")) {
+            continue;
+        }
         if p.is_dir() {
             newest_in(&p, out);
         } else {

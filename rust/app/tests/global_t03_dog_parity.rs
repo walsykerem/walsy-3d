@@ -40,6 +40,8 @@ fn simulate(dir: &Path) {
     let status = Command::new(BIN)
         .arg(root().join("examples/dancing-dog/sheet.png"))
         .arg(dir.join("slices.png"))
+        .arg("--walsy-side-nose")
+        .arg("right")
         .arg("--walsy-normals")
         .arg(dir.join("normals.png"))
         .arg("--walsy-emissive")

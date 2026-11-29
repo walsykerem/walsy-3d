@@ -712,17 +712,21 @@ struct PipelineRow {
     status: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 12] = [
+const PIPELINE_TESTS: [&str; 16] = [
     "global_t01_payload_contract",
     "global_t02_slice_contract",
+    "global_t03_dog_parity",
     "global_t04_turntable",
     "global_t05_zoom_anchor",
+    "global_t06_slide_scan",
     "global_t07_projection",
     "global_t08_html_links",
+    "global_t10_gate_chain",
     "global_t_apple_sheet",
     "global_t_grape",
     "global_t_pear",
     "global_f01_slide_scan_regression",
+    "global_f02_zoom_anchor_regression",
     "global_f03_projection_regression",
     "global_f04_html_links_regression",
 ];
@@ -750,12 +754,24 @@ fn chrome_path() -> Option<String> {
     .map(|candidate| candidate.to_string())
 }
 
-fn render_angle(dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
+fn file_url(path: &Path) -> String {
+    let mut url = String::from("file://");
+    for &b in path.to_string_lossy().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
+fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
     let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
-    let html = fs::canonicalize(dir.join("viewer.html"))
-        .map_err(|e| format!("cannot resolve viewer.html: {e}"))?;
+    let html = fs::canonicalize(viewer)
+        .map_err(|e| format!("cannot resolve {}: {e}", viewer.display()))?;
     let shot = dir.join(format!("{preset}-angle-{angle}.png"));
-    let url = format!("file://{}?angle={angle}&playing=0", html.display()).replace(' ', "%20");
+    let url = format!("{}?angle={angle}&playing=0", file_url(&html));
     let screenshot = format!("--screenshot={}", shot.display());
     let command = format!(
         "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} {url}"
@@ -805,9 +821,9 @@ fn payload_keys(html: &str) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
-fn negative_control(dir: &Path) -> Result<String, String> {
-    let html = fs::read_to_string(dir.join("viewer.html"))
-        .map_err(|e| format!("cannot read viewer.html: {e}"))?;
+fn negative_control(viewer: &Path, dir: &Path) -> Result<String, String> {
+    let html = fs::read_to_string(viewer)
+        .map_err(|e| format!("cannot read {}: {e}", viewer.display()))?;
     let expected: Vec<String> = [
         "back", "front", "sheet", "side", "sliceHeight", "sliceWidth", "slices", "title", "top",
     ]
@@ -890,12 +906,16 @@ fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_u
 fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let preset = o.autopipeline.as_deref().ok_or("autopipeline preset missing")?;
     let dir = PathBuf::from(o.autorun.as_deref().ok_or("--walsy-autorun <dir> required")?);
+    let viewer = Path::new(o.html.as_deref().ok_or("--walsy-html <path> required")?);
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create out dir: {e}"))?;
     let total = Instant::now();
-    let command = format!(
+    let mut command = format!(
         "views_to_slices --walsy-autopipeline {preset} --walsy-autorun {}",
         dir.display()
     );
+    if viewer != dir.join("viewer.html") {
+        command.push_str(&format!(" --walsy-html {}", viewer.display()));
+    }
     let mut rows = vec![PipelineRow {
         step: "sheet+carve+preview+viewer",
         command: command.clone(),
@@ -912,7 +932,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let mut errors: Vec<String> = Vec::new();
 
     for angle in [20, 115] {
-        match render_angle(&dir, preset, angle) {
+        let started = Instant::now();
+        match render_angle(viewer, &dir, preset, angle) {
             Ok((cmd, evidence, us)) => rows.push(PipelineRow {
                 step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                 command: cmd,
@@ -925,7 +946,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 rows.push(PipelineRow {
                     step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                     command: command.clone(),
-                    elapsed_us: 0,
+                    elapsed_us: started.elapsed().as_micros(),
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
                     status: "FAIL",
@@ -936,7 +957,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 
     let started = Instant::now();
-    match negative_control(&dir) {
+    match negative_control(viewer, &dir) {
         Ok(message) => rows.push(PipelineRow {
             step: "negative control",
             command: "rename back -> rear in viewer payload".into(),
@@ -962,6 +983,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
+    let started = Instant::now();
     match pipeline_tests(&dir) {
         Ok((evidence, us, count)) => rows.push(PipelineRow {
             step: "tests",
@@ -975,7 +997,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             rows.push(PipelineRow {
                 step: "tests",
                 command: "cargo test --offline -q --test × 12".into(),
-                elapsed_us: 0,
+                elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
                 evidence: dir.join("tests.log").display().to_string(),
                 status: "FAIL",
@@ -1196,5 +1218,13 @@ mod tests {
     fn flatten_rejects_ragged_volume() {
         let vol = json!([[[[0, 0, 0, 255]]], [[]]]);
         assert!(flatten(&vol).is_err());
+    }
+
+    #[test]
+    fn file_url_escapes_path_separators_and_reserved_bytes() {
+        assert_eq!(
+            file_url(Path::new("/tmp/walsy auto #1/viewer.html")),
+            "file:///tmp/walsy%20auto%20%231/viewer.html"
+        );
     }
 }

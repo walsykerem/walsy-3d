@@ -79,8 +79,8 @@ fn tools() -> Vec<Value> {
                     "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
-                    "side_nose": {"type": "string", "enum": ["auto", "left", "right"]},
-                    "slices": {"type": "integer", "minimum": 0},
+                    "side_nose": {"type": "string", "enum": ["left", "right"]},
+                    "slices": {"type": "integer", "minimum": 0, "maximum": 128},
                     "shade": {"type": "number"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
                     "html": {"type": "string", "description": "Path for the HTML viewer"}
@@ -288,8 +288,10 @@ mod tests {
             .into_iter()
             .find(|t| t["name"] == "walsy_carve")
             .unwrap();
-        let compose = &carve["inputSchema"]["properties"]["compose"];
-        assert_eq!(compose["enum"], json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye"]));
+        let props = &carve["inputSchema"]["properties"];
+        assert_eq!(props["compose"]["enum"], json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye"]));
+        assert_eq!(props["side_nose"]["enum"], json!(["left", "right"]));
+        assert_eq!(props["slices"]["maximum"], 128);
     }
 
     #[test]

@@ -833,16 +833,34 @@ fn furniture_leg(s: FurnitureSpec, x: i32, y: i32) -> bool {
         && (s.seat + 5..=s.foot).contains(&y)
 }
 
-fn furniture_body(s: FurnitureSpec, x: i32, y: i32, top: bool) -> bool {
-    if top {
-        return (s.left..=s.right).contains(&x) && (s.back..=s.foot).contains(&y);
+fn furniture_body(s: FurnitureSpec, x: i32, y: i32, view: usize) -> bool {
+    let legs = (s.left + 1..=s.left + 3).contains(&x)
+        || (s.right - 3..=s.right - 1).contains(&x);
+    let legs = legs && (s.seat + 5..=s.foot).contains(&y);
+    match view {
+        0 => (s.left..=s.right).contains(&x) && (s.back..=s.foot).contains(&y),
+        1 => {
+            let back = (s.left..=s.left + 3).contains(&x) && (s.back..=s.seat).contains(&y);
+            let seat = (s.left..=s.right).contains(&x) && (s.seat..=s.seat + 5).contains(&y);
+            let arm = s.arms
+                && (s.left..=s.right).contains(&x)
+                && (s.seat - 4..=s.seat).contains(&y);
+            back || seat || arm || legs
+        }
+        2 => {
+            let back = (s.left..=s.right).contains(&x) && (s.back..=s.seat).contains(&y);
+            let seat = (s.left..=s.right).contains(&x) && (s.seat..=s.seat + 5).contains(&y);
+            let arms = s.arms
+                && ((s.left..=s.left + 3).contains(&x) || (s.right - 3..=s.right).contains(&x))
+                && (s.seat - 8..=s.seat + 5).contains(&y);
+            back || seat || arms || legs
+        }
+        _ => {
+            let back = (s.left + 2..=s.right - 2).contains(&x)
+                && (s.back..=s.seat + 5).contains(&y);
+            back || legs
+        }
     }
-    let back = (s.left..=s.right).contains(&x) && (s.back..=s.seat).contains(&y);
-    let cushion = (s.left..=s.right).contains(&x) && (s.seat..=s.seat + 5).contains(&y);
-    let arms = s.arms
-        && ((s.left..=s.left + 3).contains(&x) || (s.right - 3..=s.right).contains(&x))
-        && (s.seat - 8..=s.seat + 5).contains(&y);
-    back || cushion || arms || furniture_leg(s, x, y)
 }
 
 fn furniture_tone(s: FurnitureSpec, x: i32, y: i32, top: bool) -> [u8; 4] {
@@ -864,7 +882,7 @@ pub fn furniture_draw_view(kind: &str, view: &str) -> Result<Vec<[u8; 4]>, Strin
     let mut body = [[false; G_W]; G_H];
     for y in 0..G_H as i32 {
         for x in 0..G_W as i32 {
-            if furniture_body(s, x, y, top) {
+            if furniture_body(s, x, y, index) {
                 body[y as usize][x as usize] = true;
                 px[y as usize * G_W + x as usize] = furniture_tone(s, x, y, top);
             }
@@ -1002,10 +1020,13 @@ mod tests {
             for view in G_VIEWS {
                 assert_eq!(furniture_draw_view(kind, view).unwrap().len(), G_W * G_H);
             }
-            assert_ne!(
-                furniture_draw_view(kind, "TOP").unwrap(),
-                furniture_draw_view(kind, "SIDE").unwrap()
-            );
+            let side = furniture_draw_view(kind, "SIDE").unwrap();
+            let front = furniture_draw_view(kind, "FRONT").unwrap();
+            let back = furniture_draw_view(kind, "BACK").unwrap();
+            assert_ne!(furniture_draw_view(kind, "TOP").unwrap(), side);
+            assert_ne!(side, front);
+            assert_ne!(front, back);
+            assert_ne!(side, back);
         }
         assert!(furniture_draw_view("koltuk", "NOPE").is_err());
         assert!(furniture_draw_view("nope", "TOP").is_err());

@@ -134,7 +134,7 @@ Slicer keeps a voxel only where all views cover it:
 - Shade with a 3–4 tone hue-shifted ramp: cool deep shadow, saturated mid, warm highlight. No gradients or anti-aliasing.
 - Centre the object: the strip spins about its bounding-box middle.
 
-**Entry gate: look at the sheet before slicing.** (1) TOP front down; SIDE front left, else `--walsy-side-nose right`. (2) TOP length = SIDE length, TOP width = FRONT/BACK width, SIDE height = FRONT/BACK height. (3) Flat fills and crisp outlines; airbrushed edges or thin 1 px internal lines smear — redraw. (4) Every gap must reach the view's outside; cavities hidden from all four silhouettes fill in and need hand patching after carving. (5) Run the Lessons table.
+**Entry gate: look at the sheet before slicing.** (1) TOP front down; SIDE front left, else `--walsy-side-nose right`. (2) TOP length = SIDE length, TOP width = FRONT/BACK width, SIDE height = FRONT/BACK height. (3) Flat fills and crisp outlines; airbrushed edges or thin 1 px internal lines smear — redraw. (4) Every gap must reach the view's outside; cavities hidden from all four silhouettes fill in and need hand patching after carving. (5) Run the checks above.
 
 ## Done when
 
@@ -164,7 +164,7 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `grape`, `orange`, `pear`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
@@ -246,38 +246,13 @@ cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
 
-## Lessons
-
-Fix the mistake, then fix its cause so it cannot recur: change the tool or make it warn with the fix. Only judgment calls code cannot see stay as rules. Delete a row once the tool makes the mistake impossible.
-
-| Date | Mistake | Rule | Enforced by |
-| --- | --- | --- | --- |
-| 2026-11-20 | Thin posts, ropes, antennas blink as the strip turns | Draw thin parts ≥2 px wide | Slicer warning (`thin_runs`), verify |
-| 2026-11-20 | Narrow round part carves square | `--walsy-round`; gapped rows stay square | `--walsy-round`, verify |
-| 2026-11-20 | Auto `--walsy-top-nose` flips non-vehicles | Pass `--walsy-top-nose down` | Rule |
-| 2026-11-20 | Wall protrusion carves a ledge along the whole wall | Paint small protrusions flat; give a chimney a flat ridge | Rule |
-| 2026-11-20 | Enclosed background between ropes, fins, legs carves solid | Every gap must reach the view's outside | Rule |
-| 2026-11-20 | Off-centre base orbits off-axis | Centre the object in its views | Rule |
-| 2026-11-20 | Mixed half-pixel and centred coordinates wobble at 90°/180°/270° | Use `(w - 1) * 0.5, (h - 1) * 0.5` for pixel indices; `Math.round(...)` on centred `(x, y)` looks up the same pixel | Rule, verify |
-| 2026-11-20 | Quantized bobbing/orbit/child projection jitters | Keep motion continuous; snap at the final 1-screen-pixel blit | Rule |
-| 2026-11-20 | Tiny 12–24 px art blown 7–9x on HD looks chunky | Denser strips (36–56, 30–148 px), 4–6x integer scale | Rule |
-| 2026-11-20 | Slice-count change without loader change slices mid-frame | Validate `sheet.width % count === 0` at load | Rule, verify |
-| 2026-11-20 | Fading mid-air or defocus cuts flatten pixel art | Slice-bloom + ground ring; glide orbiters; continuous camera moves | Rule |
-| 2026-11-20 | `lifts` frontier stopping at `count` snaps top slices | Extend frontier to `count + width` before returning `null` | Rule |
-| 2026-11-21 | Assuming strips face `+y` sends custom ships and fish sideways | Verify native nose axis before `turn` | Rule |
-| 2026-11-21 | Full saturation and hard ink underwater break depth | Beer-Lambert red loss, soften outlines, couple to wave field | Rule |
-| 2026-11-21 | Single rigid pose or clipped flukes and wings look stiff | Multi-frame strips, identical `(w,h,count)`, shared pivots, phase-synced frames | Rule |
-| 2026-11-21 | Equal-radius spheres stretch into eggs | `R_z = R_xy * sqrt(1 - squash²) / spacing` | Rule |
-| 2026-11-21 | Baked sun shading spins with planet surface | Pure albedo strip, world-space terminator at blit | Rule |
-| 2026-11-21 | Ring particles float wholly in front of or behind a planet | Back before strip, front after, eclipse in shadow cone | Rule |
-
 ## MCP server
 
 Rust stdio server at `rust/mcp/src/main.rs`; copy `mcp/opencode.json.example` into the OpenCode MCP config, restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`orange`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |
