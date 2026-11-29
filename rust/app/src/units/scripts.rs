@@ -910,6 +910,10 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize), String> {
             return Err(format!("cargo test failed; see {}", log_path.display()));
         }
     }
+    if let Err(e) = html_harnesses(&root, &mut log) {
+        fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        return Err(e);
+    }
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
     Ok((
@@ -1049,34 +1053,6 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
-    for mode in ["check", "verify"] {
-        let started = Instant::now();
-        let step = if mode == "check" { "lint check" } else { "lint verify" };
-        let command =
-            format!("cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- {mode}");
-        match lint_gate(&dir, mode) {
-            Ok((evidence, us)) => rows.push(PipelineRow {
-                step,
-                command,
-                elapsed_us: us,
-                unit: "µs/check".into(),
-                evidence,
-                status: "PASS",
-            }),
-            Err(e) => {
-                rows.push(PipelineRow {
-                    step,
-                    command,
-                    elapsed_us: started.elapsed().as_micros(),
-                    unit: "µs/check".into(),
-                    evidence: e.clone(),
-                    status: "FAIL",
-                });
-                errors.push(e);
-            }
-        }
-    }
-
     let started = Instant::now();
     match pipeline_tests(&dir) {
         Ok((evidence, us, count)) => rows.push(PipelineRow {
@@ -1100,6 +1076,45 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 status: "FAIL",
             });
             errors.push(e);
+        }
+    }
+
+    for mode in ["check", "verify"] {
+        let started = Instant::now();
+        let step = if mode == "check" { "lint check" } else { "lint verify" };
+        let command =
+            format!("cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- {mode}");
+        if !errors.is_empty() {
+            rows.push(PipelineRow {
+                step,
+                command,
+                elapsed_us: 0,
+                unit: "µs/check".into(),
+                evidence: "skipped: an earlier step failed".into(),
+                status: "SKIPPED",
+            });
+            continue;
+        }
+        match lint_gate(&dir, mode) {
+            Ok((evidence, us)) => rows.push(PipelineRow {
+                step,
+                command,
+                elapsed_us: us,
+                unit: "µs/check".into(),
+                evidence,
+                status: "PASS",
+            }),
+            Err(e) => {
+                rows.push(PipelineRow {
+                    step,
+                    command,
+                    elapsed_us: started.elapsed().as_micros(),
+                    unit: "µs/check".into(),
+                    evidence: e.clone(),
+                    status: "FAIL",
+                });
+                errors.push(e);
+            }
         }
     }
 
@@ -1271,6 +1286,67 @@ mod tests {
         ]);
         let refs: Vec<&OsString> = args.iter().collect();
         let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.sheet, "sheet.png");
+        assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
+        assert_eq!(o.html.as_deref(), Some("custom.html"));
+    }
+
+    #[test]
+    fn parse_autopipeline_requires_preset_and_autorun() {
+        let args = raw(&[
+            "--walsy-autopipeline",
+            "koltuk",
+            "--walsy-autorun",
+            "out",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.autopipeline.as_deref(), Some("koltuk"));
+        assert_eq!(o.compose.as_deref(), Some("koltuk"));
+        assert_eq!(o.sheet, "-");
+        assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
+
+        let args = raw(&["--walsy-autopipeline", "koltuk"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("the following arguments are required: --walsy-autorun <dir>".into())
+        );
+
+        let args = raw(&["--walsy-autopipeline", "nope", "--walsy-autorun", "out"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert!(parse(&refs).is_err());
+    }
+
+    #[test]
+    fn negative_control_detects_renamed_key() {
+        let html = "const EMBEDDED = {\"title\":\"x\",\"back\":\"a\"};\nconst DEG = 1;";
+        assert_eq!(
+            payload_keys(html).unwrap(),
+            vec!["back".to_string(), "title".to_string()]
+        );
+        let broken = html.replacen("\"back\":", "\"rear\":", 1);
+        assert_eq!(
+            payload_keys(&broken).unwrap(),
+            vec!["rear".to_string(), "title".to_string()]
+        );
+    }
+
+    #[test]
+    fn flatten_rejects_ragged_volume() {
+        let vol = json!([[[[0, 0, 0, 255]]], [[]]]);
+        assert!(flatten(&vol).is_err());
+    }
+
+    #[test]
+    fn file_url_escapes_path_separators_and_reserved_bytes() {
+        assert_eq!(
+            file_url(Path::new("/tmp/walsy auto #1/viewer.html")),
+            "file:///tmp/walsy%20auto%20%231/viewer.html"
+        );
+    }
+}
+;
         assert_eq!(o.sheet, "sheet.png");
         assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
         assert_eq!(o.html.as_deref(), Some("custom.html"));

@@ -130,6 +130,8 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         run("global test", command)?;
     }
 
+    html_harnesses(workspace)?;
+
     let lint = helper(
         workspace,
         "WALSY_LINT",
@@ -210,6 +212,79 @@ fn main() -> ExitCode {
             Ok(())
         }
         "--walsy-gates" => gates(&workspace, &target),
+        "--walsy-verify" => verify(&workspace, &target),
+        "--walsy-pipeline" => pipeline(&workspace, &target, &argv[1..]),
+        other => Err(format!("unknown mode: {other}; try --walsy-flags")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("walsy-cli: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_lists_every_mode() {
+        for mode in [
+            "--walsy-flags",
+            "--walsy-gates",
+            "--walsy-verify",
+            "--walsy-pipeline",
+            "--walsy-autorun",
+        ] {
+            assert!(HELP.contains(mode), "missing {mode}");
+        }
+        assert!(HELP.contains("--walsy-"));
+    }
+
+    #[test]
+    fn global_test_list_is_unique_sixteen() {
+        assert_eq!(TESTS.len(), 26);
+        let mut seen = std::collections::BTreeSet::new();
+        for test in TESTS {
+            assert!(test.starts_with("global_"), "bad name {test}");
+            assert!(seen.insert(test), "duplicate {test}");
+        }
+    }
+
+    #[test]
+    fn pipeline_args_require_autorun() {
+        let args = vec!["grape".to_owned()];
+        assert_eq!(
+            pipeline_args(&args).unwrap_err(),
+            "--walsy-autorun <dir> required"
+        );
+        let args = vec!["--walsy-gates".to_owned()];
+        assert!(pipeline_args(&args).is_err());
+    }
+
+    #[test]
+    fn pipeline_args_accept_split_and_inline_forms() {
+        let split = vec![
+            "koltuk".to_owned(),
+            "--walsy-autorun".to_owned(),
+            "out/a".to_owned(),
+        ];
+        assert_eq!(
+            pipeline_args(&split).unwrap(),
+            ("koltuk".to_owned(), "out/a".to_owned())
+        );
+        let inline = vec!["pear".to_owned(), "--walsy-autorun=out/b".to_owned()];
+        assert_eq!(
+            pipeline_args(&inline).unwrap(),
+            ("pear".to_owned(), "out/b".to_owned())
+        );
+        let bad = vec!["pear".to_owned(), "--other".to_owned()];
+        assert_eq!(pipeline_args(&bad).unwrap_err(), "unknown flag: --other");
+    }
+}
+orkspace, &target),
         "--walsy-verify" => verify(&workspace, &target),
         "--walsy-pipeline" => pipeline(&workspace, &target, &argv[1..]),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
