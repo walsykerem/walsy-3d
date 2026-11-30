@@ -1139,7 +1139,10 @@ pub fn views_to_slices(
         Some(n) => n.max(1) as usize,
     };
     let (length, width, depth);
-    if wanted != raw_height {
+    // An explicit N must always carve N slices; the native branch below rescales
+    // depth to the top view's rows, which differs from N whenever the trimmed
+    // faces disagree by a pixel.
+    if wanted != raw_height || slices.is_some_and(|n| n > 0) {
         length = ratio_round(wanted * side.cols, side.rows).max(4);
         width = ratio_round(length * views[0].cols, views[0].rows).max(4);
         depth = wanted;
@@ -2015,5 +2018,44 @@ mod tests {
         std::fs::remove_file(&path).expect("cleanup");
         assert!(!html.contains("</script><script>"));
         assert!(html.contains("\\u003c/script\\u003e"));
+    }
+
+    #[test]
+    fn explicit_slice_count_is_honoured_at_native_height() {
+        let bg = serde_json::json!([255, 255, 255, 255]);
+        let ink = serde_json::json!([128, 128, 128, 255]);
+        // Reading order: top 30x28, side 26x30 (native height 30), front/back 30x30.
+        let rects = [
+            (10usize, 10usize, 30usize, 28usize),
+            (70, 10, 26, 30),
+            (10, 80, 30, 30),
+            (70, 80, 30, 30),
+        ];
+        let mut rows = Vec::new();
+        for y in 0..128usize {
+            let mut row = Vec::new();
+            for x in 0..128usize {
+                let filled = rects
+                    .iter()
+                    .any(|r| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3);
+                row.push(if filled { ink.clone() } else { bg.clone() });
+            }
+            rows.push(serde_json::Value::Array(row));
+        }
+        let out = super::views_to_slices(
+            serde_json::Value::Array(rows),
+            Some(30),
+            "down".into(),
+            "left".into(),
+            "reading".into(),
+            24,
+            0.2,
+            70,
+            28,
+            false,
+        )
+        .expect("carve four views");
+        let carved = out[0].as_array().expect("volume").len();
+        assert_eq!(carved, 30, "requested 30 slices, carved {carved}");
     }
 }

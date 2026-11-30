@@ -164,17 +164,20 @@ fn section_bounds(text: &str, heading: &str) -> Option<(usize, usize)> {
     let level = heading.chars().take_while(|c| *c == '#').count();
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.iter().position(|l| l.trim() == heading)?;
-    let prefix: usize = lines[..start].iter().map(|l| l.len() + 1).sum();
+    let prefix = line_offset(text, start);
     let end = lines[start + 1..]
         .iter()
         .position(|l| {
             let n = l.chars().take_while(|c| *c == '#').count();
             n > 0 && n <= level && l[n..].starts_with(' ')
         })
-        .map_or(text.len(), |i| {
-            lines[..start + 1 + i].iter().map(|l| l.len() + 1).sum()
-        });
+        .map_or(text.len(), |i| line_offset(text, start + 1 + i));
     Some((prefix, end))
+}
+
+fn line_offset(text: &str, line: usize) -> usize {
+    // split_inclusive keeps the real terminator, so CRLF files do not shift offsets.
+    text.split_inclusive('\n').take(line).map(str::len).sum()
 }
 
 fn artifact_chain_errors(text: &str) -> Vec<String> {
@@ -235,20 +238,21 @@ fn delivery_checklist_errors(text: &str) -> Vec<String> {
 }
 
 fn has_html_link(html: &str, label: &str, url: &str) -> bool {
-    let needle = format!("href=\"{url}\"");
-    let mut from = 0;
-    while let Some(i) = html.get(from..).and_then(|s| s.find(&needle)) {
-        let start = from + i;
-        let end = html[start..]
-            .find("</a>")
-            .map(|j| start + j + 4)
-            .unwrap_or(html.len());
-        if html[start..end].contains(&format!(">{label}<")) {
-            return true;
-        }
-        from = start + needle.len();
-        if from >= html.len() {
-            break;
+    for needle in [format!("href=\"{url}\""), format!("href='{url}'")] {
+        let mut from = 0;
+        while let Some(i) = html.get(from..).and_then(|s| s.find(&needle)) {
+            let start = from + i;
+            let end = html[start..]
+                .find("</a>")
+                .map(|j| start + j + 4)
+                .unwrap_or(html.len());
+            if html[start..end].contains(label) {
+                return true;
+            }
+            from = start + needle.len();
+            if from >= html.len() {
+                break;
+            }
         }
     }
     false
@@ -266,7 +270,7 @@ fn html_link_errors(root: &Path, files: &[PathBuf]) -> Vec<String> {
     let mut out = Vec::new();
     for path in files
         .iter()
-        .filter(|p| p.extension() == Some(OsStr::new("html")))
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")))
     {
         let Ok(html) = fs::read_to_string(path) else {
             out.push(format!("html unreadable: {}", path.display()));
@@ -470,7 +474,10 @@ fn check(override_md: Option<&str>) -> i32 {
     for dir in SKILL_TREE_DIRS {
         walk(&root.join(dir), &mut files, &mut missing);
     }
-    if files.iter().any(|p| p.extension() == Some(OsStr::new("py"))) {
+    if files
+        .iter()
+        .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("py")))
+    {
         missing.push("forbidden .py file in skill tree".to_string());
     }
     if files.iter().any(|p| p.to_string_lossy().contains("slice-bridge")) {
@@ -518,7 +525,10 @@ fn check(override_md: Option<&str>) -> i32 {
 }
 
 fn frontmatter(text: &str) -> Option<&str> {
-    let trimmed = text.strip_prefix("---\n")?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let trimmed = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))?;
     let end = trimmed.find("\n---")?;
     Some(&trimmed[..end])
 }
@@ -528,11 +538,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
     for ent in rd.flatten() {
         let p = ent.path();
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        if name == "target" || name == ".git" {
-            continue;
-        }
         if ent.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
             bad.push(format!("symlink in skill tree: {}", p.display()));
+            continue;
+        }
+        if name == "target" || name == ".git" {
             continue;
         }
         if p.is_dir() {

@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 const LINKEDIN: &str = "my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/";
 const GITHUB: &str = "github star me: https://github.com/walsykerem/walsy-3d";
 const ANCHOR: &str = "        state.cx = ax + (view.width / 2 - px) / k1;\n        state.cy = ay + (view.height / 2 - py) / k1;\n";
+const SHIPPED_ANCHOR: &str = "  state.cx = ax + (view.width / 2 - px) / k1;\n  state.cy = ay + (view.height / 2 - py) / k1;\n";
+const SHIPPED_ZOOM: &str = "state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);";
 const FRAME_SRC: &str = "src=\"../../examples/dancing-dog/dancing-dog.html\"";
 
 fn repo_root() -> PathBuf {
@@ -98,6 +100,17 @@ fn global_t05_zoom_anchor() {
     assert!(source.contains(LINKEDIN), "missing exact linkedin pair");
     assert!(source.contains(GITHUB), "missing exact github pair");
     assert!(source.contains(ANCHOR), "missing pointer-anchor block");
+
+    // The harness installs its own wheel handler, so the behavioural drift test alone
+    // passes even if the shipped viewer has no zoom handler. Pin the shipped source.
+    let viewer = fs::read_to_string(root.join("examples/dancing-dog/dancing-dog.html"))
+        .expect("read shipped viewer");
+    assert!(
+        viewer.contains("els.stage.addEventListener('wheel'"),
+        "shipped viewer lost its wheel zoom handler"
+    );
+    assert!(viewer.contains(SHIPPED_ANCHOR), "shipped viewer lost pointer-local anchor");
+    assert!(viewer.contains(SHIPPED_ZOOM), "shipped viewer zoom clamp/curve regressed");
 
     let tmp = std::env::temp_dir().join(format!("walsy-global-t05-{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);

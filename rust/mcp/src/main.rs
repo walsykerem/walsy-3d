@@ -12,15 +12,13 @@ fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(_) => break,
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => handle(request),
+        // Non-UTF-8 input must not kill the server: report it and keep reading.
+        let reply = match line {
+            Ok(line) if line.trim().is_empty() => continue,
+            Ok(line) => match serde_json::from_str::<Value>(&line) {
+                Ok(request) => handle(request),
+                Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+            },
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),
         };
         if let Some(reply) = reply {
@@ -48,7 +46,7 @@ fn handle(request: Value) -> Option<Value> {
         return Some(error(id, -32600, "Invalid Request"));
     }
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-    if method.starts_with("notifications/") || request.get("id").is_none() {
+    if request.get("id").is_none() {
         return None;
     }
     let result = match method {
@@ -310,6 +308,12 @@ mod tests {
     fn notifications_get_no_reply() {
         let n = json!({"jsonrpc":"2.0","method":"notifications/cancelled"});
         assert!(handle(n).is_none());
+    }
+
+    #[test]
+    fn id_requests_always_get_a_reply() {
+        let n = json!({"jsonrpc":"2.0","id":7,"method":"notifications/cancelled"});
+        assert_eq!(handle(n).unwrap()["error"]["code"], -32601);
     }
 
     #[test]

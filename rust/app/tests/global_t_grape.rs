@@ -182,13 +182,17 @@ fn global_t_grape_sheet_parity() {
 fn global_t_grape_html_contract() {
     let root = repo_root();
     let html = fs::read_to_string(root.join("tests/global/grape.html")).expect("harness source");
+    // Strip comments so a commented-out link cannot satisfy the contract.
+    let visible: String = html
+        .split("<!--")
+        .enumerate()
+        .map(|(i, s)| if i == 0 { s } else { s.split_once("-->").map_or("", |(_, rest)| rest) })
+        .collect();
     for needle in [
-        "my linkedin",
-        "https://www.linkedin.com/in/kerem-urhan-225870436/",
-        "github star me",
-        "https://github.com/walsykerem/walsy-3d",
+        "<a href=\"https://www.linkedin.com/in/kerem-urhan-225870436/\">my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/</a>",
+        "<a href=\"https://github.com/walsykerem/walsy-3d\">github star me → https://github.com/walsykerem/walsy-3d</a>",
     ] {
-        assert!(html.contains(needle), "harness missing: {needle}");
+        assert!(visible.contains(needle), "harness missing clickable link: {needle}");
     }
     let (pass, pass_json) = run_html(&root, false);
     println!("PASS JSON: {pass_json}");

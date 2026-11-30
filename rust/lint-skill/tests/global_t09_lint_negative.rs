@@ -295,3 +295,63 @@ fn banned_port_family_fails() {
         );
     }
 }
+
+#[test]
+fn crlf_skill_file_passes() {
+    let out = run(&VALID.replace('\n', "\r\n"));
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn bom_prefixed_skill_passes() {
+    let out = run(&format!("\u{feff}{VALID}"));
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn single_quoted_links_pass() {
+    let html = "<a href='https://www.linkedin.com/in/kerem-urhan-225870436/'>my linkedin</a> <a href='https://github.com/walsykerem/walsy-3d'>github star me</a>";
+    let out = run_with(VALID, &[("tests/page.html", html)]);
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn uppercase_html_extension_still_checked() {
+    let html = "<a href=\"https://github.com/walsykerem/walsy-3d\">github star me</a>";
+    let out = run_with(VALID, &[("tests/page.HTML", html)]);
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- html link missing in tests/page.HTML: https://www.linkedin.com/in/kerem-urhan-225870436/\n",
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn uppercase_py_extension_fails() {
+    let out = run_with(VALID, &[("tests/tool.PY", "")]);
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- forbidden .py file in skill tree\n",
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_named_target_in_tree_fails() {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), VALID).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    std::os::unix::fs::symlink("SKILL.md", dir.join("tests/target")).unwrap();
+    let out = check_dir(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        stdout(&out)
+            .lines()
+            .any(|l| l.starts_with("- symlink in skill tree: ")),
+        "{}",
+        stdout(&out)
+    );
+}

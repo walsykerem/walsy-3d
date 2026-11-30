@@ -29,9 +29,32 @@ function walk(dir, out) {
   }
 }
 
+function stripComments(text) {
+  return text.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function hasAnchor(text, label, url) {
+  const html = stripComments(text);
+  const href = 'href="' + url + '"';
+  const tail = ">" + label + "</a>";
+  for (let i = html.indexOf(href); i !== -1; i = html.indexOf(href, i + 1)) {
+    const j = html.indexOf(">", i + href.length);
+    if (j !== -1 && html.startsWith(tail, j)) return true;
+  }
+  return false;
+}
+
+function isShipped(file) {
+  const rel = path.relative(ROOT, file);
+  return !rel.startsWith("..") && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "tests";
+}
+
 function check(file, text) {
   for (const [label, url] of PAIRS) {
     if (!text.includes(label + " → " + url)) return file + ": missing " + url + " for " + label;
+    if (isShipped(file) && !hasAnchor(text, label, url)) {
+      return file + ": " + label + " → " + url + " is not a real link";
+    }
   }
   return null;
 }
@@ -58,6 +81,16 @@ fs.unlinkSync(tmp);
 if (!negative || !negative.includes(tmp) || !negative.includes(PAIRS[1][1])) {
   fail("negative_control_did_not_report_path_and_missing_url");
 }
+
+const commentOnly = PAIRS.map(([label, url]) => "<!-- " + label + " → " + url + " -->").join("");
+const fakePage = path.join(ROOT, "examples", "__negative_control__.html");
+const commentNegative = check(fakePage, commentOnly);
+if (!commentNegative || !commentNegative.includes("is not a real link")) {
+  fail("negative_control_comment_pair_counted_as_link");
+}
+const realPage = PAIRS.map(([label, url]) => '<a href="' + url + '">' + label + "</a>").join("");
+const realCheck = check(fakePage, commentOnly + realPage);
+if (realCheck) fail("positive_control_real_links_rejected: " + realCheck);
 
 process.stdout.write(JSON.stringify({
   test: "t08-html-links",

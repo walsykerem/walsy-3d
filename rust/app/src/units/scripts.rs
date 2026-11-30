@@ -311,6 +311,12 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             positional[2..].join(" ")
         ));
     }
+    if o.compose.is_some() {
+        return Err(format!(
+            "unrecognized arguments: positional sheet with --walsy-compose ({})",
+            positional[0]
+        ));
+    }
     o.sheet = positional.remove(0);
     o.out = positional.remove(0);
     Ok(Some(o))
@@ -1469,6 +1475,21 @@ mod tests {
         assert_eq!(o.sheet, "sheet.png");
         assert_eq!(o.out, Path::new("out").join("slices.png").to_string_lossy());
         assert_eq!(o.html.as_deref(), Some("custom.html"));
+    }
+
+    #[test]
+    fn parse_compose_rejects_silent_sheet_positional() {
+        let args = raw(&["--walsy-compose", "apple", "sheet.png", "out.png"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("unrecognized arguments: positional sheet with --walsy-compose (sheet.png)".into())
+        );
+        let args = raw(&["--walsy-compose", "apple", "out.png"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert_eq!(o.sheet, "-");
+        assert_eq!(o.out, "out.png");
     }
 
     #[test]

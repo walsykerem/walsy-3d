@@ -190,10 +190,10 @@ Bottom to top, in every renderer:
 // sheet: horizontal strip of `count` slices, each w × h, ground slice at z = 0
 // pos: ground contact centre, rounded to whole pixels
 for (let z = 0; z < count; z++) {
-  // 1. rotate the slice about (w / 2, h / 2) by `turn`
+  // 1. rotate the slice about ((w - 1) * 0.5, (h - 1) * 0.5) by `turn`
   // 2. scale y by `squash` (camera pitch)
-  // 3. lift by -round(z * spacing)
-  // 4. translate to whole-pixel `pos`, draw with nearest filtering
+  // 3. lift by -z * spacing in floating-point screen px (never round per slice)
+  // 4. translate the stack to whole-pixel `pos` once, draw with nearest filtering
 }
 ```
 
@@ -249,7 +249,7 @@ Fast path: `rust/cli/` builds `walsy-cli` (std-only); use `--walsy-flags`, `--wa
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`; copy `mcp/opencode.json.example` into the OpenCode MCP config, restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. Build `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, set `WALSY_SKILL_DIR` to this skill directory, then copy `mcp/opencode.json.example` into the OpenCode MCP config and restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |

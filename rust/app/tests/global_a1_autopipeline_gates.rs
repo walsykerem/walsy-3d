@@ -67,12 +67,21 @@ fn autopipeline_runs_check_and_verify_gates() {
     assert!(src.contains("for mode in [\"check\", \"verify\"]"));
     assert!(src.contains("lint-{mode}.log"));
     assert!(src.contains("µs/check"));
+    let lint_loop = "for mode in [\"check\", \"verify\"]";
+    assert!(
+        before(&src, "match negative_control(", lint_loop),
+        "negative control runs after the lint gate"
+    );
+    assert!(
+        before(&src, "match pipeline_tests(&dir)", lint_loop),
+        "pipeline tests run after the lint gate"
+    );
 }
 
 #[test]
 fn autopipeline_records_negative_control_and_tests() {
     let src = source();
-    assert!(src.contains("negative_control("));
+    assert!(src.contains("match negative_control("));
     assert!(src.contains("pipeline_tests(&dir)"));
     assert!(src.contains("pipeline_test_count()"));
     assert!(!src.contains("× 12"));
@@ -115,6 +124,9 @@ fn cli_gate_runs_global_tests_before_check() {
         assert!(cli.contains(suite), "missing {suite:?}");
         assert!(before(&cli, suite, check), "{suite:?} runs after lint check");
     }
+    let html = "html_harnesses(workspace)?;";
+    assert!(cli.contains(html), "missing A6 html gate");
+    assert!(before(&cli, html, check), "A6 html gate runs after lint check");
 }
 
 #[test]
