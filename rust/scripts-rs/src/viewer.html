@@ -265,10 +265,15 @@ function layout(){
 function resize(){
   if (!artData) return;
   const s = clampN(Math.round(state.scale) || 6, 2, 14);
+  // Fit the strip into the stage box; null rect/style stubs (JS harness) skip the fit.
+  const rect = typeof els.stage.getBoundingClientRect === 'function' ? els.stage.getBoundingClientRect() : null;
+  const boxW = rect ? Math.max(1, els.stage.clientWidth - 18) : 0;
+  const boxH = rect ? Math.max(1, window.innerHeight - rect.top - 24) : 0;
+  const k = boxW && boxH ? Math.min(1, boxW / (artW * s), boxH / (artH * s)) : 1;
   view.width = artW * s;
   view.height = artH * s;
-  view.style.width = (artW * s) + 'px';
-  view.style.height = (artH * s) + 'px';
+  view.style.width = (artW * s * k) + 'px';
+  view.style.height = (artH * s * k) + 'px';
   ctx.imageSmoothingEnabled = false;
   state.dirty = true;
 }
@@ -687,12 +692,14 @@ els.stage.addEventListener('wheel', (e) => {
   const after = clampN(before + (e.deltaY < 0 ? 1 : -1), 2, 14);
   if (after === before) return;
   const r = view.getBoundingClientRect();
-  const ax = (e.clientX - r.left) / before, ay = (e.clientY - r.top) / before;
+  const k = r.width / artW;
+  const ax = (e.clientX - r.left) / k, ay = (e.clientY - r.top) / k;
   state.scale = after;
   resize();
   const r2 = view.getBoundingClientRect();
-  panX += e.clientX - (r2.left + ax * after);
-  panY += e.clientY - (r2.top + ay * after);
+  const offX = r.left - r2.left, offY = r.top - r2.top;
+  panX += offX + ax * (r.width / artW - r2.width / artW);
+  panY += offY + ay * (r.height / artH - r2.height / artH);
   view.style.transform = 'translate(' + panX + 'px,' + panY + 'px)';
   els.scale.value = String(after);
   els.scaleOut.textContent = after + 'x';
@@ -804,6 +811,8 @@ function typing(e){
   const t = e.target;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable);
 }
+
+window.addEventListener('resize', () => resize());
 
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;

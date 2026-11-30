@@ -164,7 +164,7 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
@@ -253,7 +253,7 @@ Rust stdio server at `rust/mcp/src/main.rs`. Build `rust/mcp`, `rust/app` and `r
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

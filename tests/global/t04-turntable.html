@@ -87,12 +87,15 @@ async function main() {
     requestAnimationFrame(cb) { rafCalls++; rafQueue.push(cb); return rafCalls; },
     document: {
       title: "",
+      documentElement: { dataset: {} },
       getElementById(id) { return els[id] || (els[id] = element(id)); },
       createElement(tag) { return tag === "canvas" ? canvas() : element("", String(tag).toUpperCase()); }
     },
     window: Object.assign(emitter(), { innerWidth: 800, innerHeight: 600 }),
     Image: ImageStub,
-    URL: { createObjectURL() { return "blob:stub"; } }
+    URL: { createObjectURL() { return "blob:stub"; } },
+    URLSearchParams,
+    location: { search: "" }
   };
   const ctx = vm.createContext(sandbox);
   try {
@@ -132,7 +135,7 @@ async function main() {
 
   // invariant 3: drag offsets from the grabbed angle, no jump
   const beforeDrag = angle();
-  els.view.emit("pointerdown", { pointerId: 1, clientX: 100, clientY: 100, shiftKey: false, preventDefault() {} });
+  els.stage.emit("pointerdown", { pointerId: 1, clientX: 100, clientY: 100, shiftKey: false, preventDefault() {} });
   if (playing() !== false) fail("drag_not_pause");
   els.view.emit("pointermove", { pointerId: 1, clientX: 108, clientY: 100, shiftKey: false, preventDefault() {} });
   if (Math.abs(angle() - (beforeDrag + 8 * 0.7)) > 1e-9) fail("drag_jump");
