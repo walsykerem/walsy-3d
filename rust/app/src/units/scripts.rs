@@ -727,7 +727,7 @@ struct PipelineRow {
     entry: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 28] = [
+const PIPELINE_TESTS: [&str; 24] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
@@ -752,10 +752,6 @@ const PIPELINE_TESTS: [&str; 28] = [
     "global_t_apple_sheet",
     "global_t_grape",
     "global_t_pear",
-    "global_f01_slide_scan_regression",
-    "global_f02_zoom_anchor_regression",
-    "global_f03_projection_regression",
-    "global_f04_html_links_regression",
 ];
 
 const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];

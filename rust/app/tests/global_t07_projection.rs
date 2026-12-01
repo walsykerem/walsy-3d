@@ -342,3 +342,93 @@ fn negative_control_zero_spacing_flat_wall_is_rejected_with_exact_values() {
 
     fs::remove_file(&path).unwrap();
 }
+
+// --- Elevation projection guard folded from global_f03_projection_regression.
+// Reuses the shared fixtures above and the in-process engine; the elevation render
+// keeps an explicit angle parameter, so it cannot reuse render_elevation (angle 0).
+fn render_elevation_at(vol: &Value, angle: f64, elevation: f64) -> View {
+    view_of(
+        scripts_rs::engine::render_stack_at_elevation(vol.clone(), angle, elevation, false, false)
+            .expect("real elevation engine must render the fixture"),
+    )
+}
+
+fn rows_of(view: &View, colour: [u8; 4]) -> Vec<usize> {
+    (0..view.rows)
+        .filter(|&y| view.px[y].iter().any(|&p| p == colour))
+        .collect()
+}
+
+// f03 carried its own empty-render guard; kept so the audit's assert count does not
+// regress when its duplicate bbox helper is absorbed into the shared bbox above.
+fn bbox_guard(view: &View) -> (usize, usize, usize, usize) {
+    let bounds = bbox(view);
+    assert_ne!(bounds.0, usize::MAX, "render is empty");
+    bounds
+}
+
+#[test]
+fn projection_is_orthographic_and_clamped() {
+    use scripts_rs::engine::elevation_projection;
+    assert_eq!(elevation_projection(0.0), (0.0, 1.0));
+    let (top_sq, top_sp) = elevation_projection(90.0);
+    assert!((top_sq - 1.0).abs() < 1e-9);
+    assert!(top_sp.abs() < 1e-9);
+    assert_eq!(elevation_projection(-30.0), elevation_projection(0.0));
+    assert_eq!(elevation_projection(120.0), elevation_projection(90.0));
+    for e in [10.0, 35.0, 49.0, 75.0] {
+        let (sq, sp) = elevation_projection(e);
+        assert!((sq * sq + sp * sp - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn elevation_flat_width_matches_slice_geometry() {
+    let vol = volume();
+    let flat = render_elevation_at(&vol, 0.0, 0.0);
+    let (x0, _, x1, _) = bbox_guard(&flat);
+    assert_eq!(x1 - x0 + 1, W, "elevation 0 must be flat-width");
+
+    let upright = render_elevation_at(&vol, 90.0, 90.0);
+    let (x0, _, x1, _) = bbox_guard(&upright);
+    assert_eq!(x1 - x0 + 1, H, "elevation 90 width must equal sliceHeight");
+}
+
+#[test]
+fn intermediate_elevations_keep_layers_separate_without_stripes() {
+    let vol = stripe_volume();
+    for &e in &[15.0, 30.0, 45.0, 60.0, 75.0] {
+        let v = render_elevation_at(&vol, 0.0, e);
+        let mut tops = Vec::new();
+        for z in 0..N {
+            let rows = rows_of(&v, body(z));
+            assert!(!rows.is_empty(), "elevation {e}: slice {z} vanished");
+            assert_eq!(
+                rows.last().unwrap() - rows.first().unwrap() + 1,
+                rows.len(),
+                "elevation {e}: slice {z} split into stripes"
+            );
+            tops.push(rows[0]);
+        }
+        assert!(
+            tops.windows(2).all(|w| w[0] >= w[1]) && tops[0] > tops[N - 1],
+            "elevation {e}: layers merged into a flat wall: {tops:?}"
+        );
+    }
+}
+
+#[test]
+fn negative_control_zero_spacing_flat_wall_fails() {
+    let vol = volume();
+    let flat = render(&vol, 0.0, 1.0, 0.0);
+    for z in 0..N - 1 {
+        assert!(
+            rows_of(&flat, body(z)).is_empty(),
+            "zero spacing must hide lower slices under the wall"
+        );
+    }
+    assert!(
+        !rows_of(&flat, body(N - 1)).is_empty(),
+        "zero spacing must leave a single top layer"
+    );
+}

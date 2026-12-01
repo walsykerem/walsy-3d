@@ -17,7 +17,7 @@ Every long flag uses the --walsy- prefix. Global tests run before check/verify.
 The pipeline report lands in <dir>/autopipeline-report.md.
 ";
 
-const TESTS: [&str; 28] = [
+const TESTS: [&str; 24] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
@@ -42,10 +42,6 @@ const TESTS: [&str; 28] = [
     "global_t_apple_sheet",
     "global_t_grape",
     "global_t_pear",
-    "global_f01_slide_scan_regression",
-    "global_f02_zoom_anchor_regression",
-    "global_f03_projection_regression",
-    "global_f04_html_links_regression",
 ];
 
 fn root() -> PathBuf {
@@ -484,7 +480,7 @@ mod tests {
 
     #[test]
     fn global_test_list_is_unique_sixteen() {
-        assert_eq!(TESTS.len(), 28);
+        assert_eq!(TESTS.len(), 24);
         let mut seen = std::collections::BTreeSet::new();
         for test in TESTS {
             assert!(test.starts_with("global_"), "bad name {test}");

@@ -243,3 +243,80 @@ fn t08_html_links_node_harness_passes() {
     assert_eq!(value["test"], "t08-html-links");
     assert_eq!(value["ok"], true, "harness not ok: {stdout}");
 }
+
+// --- Source-drift guard for the shipped HTML link pairs, folded from
+// global_f04_html_links_regression: exact anchor pairs and the embedded marker
+// stay source-based; the walk-based checks above scan the whole shipped tree.
+const LINKEDIN_URL: &str = "https://www.linkedin.com/in/kerem-urhan-225870436/";
+const GITHUB_URL: &str = "https://github.com/walsykerem/walsy-3d";
+
+const HTML_FILES: [&str; 3] = [
+    "examples/dancing-dog/dancing-dog.html",
+    "examples/dancing-dog/viewer.html",
+    "rust/scripts-rs/src/viewer.html",
+];
+
+fn read_rel(rel: &str) -> String {
+    fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
+}
+
+fn has_pair(html: &str, url: &str, label: &str) -> bool {
+    html.contains(&format!(
+        "href=\"{url}\" target=\"_blank\" rel=\"noopener\">{label}</a>"
+    ))
+}
+
+#[test]
+fn every_shipped_html_has_both_exact_links() {
+    for rel in HTML_FILES {
+        let html = read_rel(rel);
+        assert!(
+            has_pair(&html, LINKEDIN_URL, "my linkedin"),
+            "{rel}: linkedin pair missing"
+        );
+        assert!(
+            has_pair(&html, GITHUB_URL, "github star me"),
+            "{rel}: github pair missing"
+        );
+        assert_eq!(html.matches(&format!("href=\"{LINKEDIN_URL}\"")).count(), 1, "{rel}: linkedin href count");
+        assert_eq!(html.matches(&format!("href=\"{GITHUB_URL}\"")).count(), 1, "{rel}: github href count");
+    }
+}
+
+#[test]
+fn generated_viewer_keeps_payload_and_template_keeps_marker() {
+    let template = read_rel("rust/scripts-rs/src/viewer.html");
+    assert_eq!(template.matches(MARKER).count(), 1, "template marker");
+
+    let viewer = read_rel("examples/dancing-dog/viewer.html");
+    for key in [
+        "title",
+        "slices",
+        "sliceWidth",
+        "sliceHeight",
+        "sheet",
+        "top",
+        "side",
+        "front",
+        "back",
+    ] {
+        assert!(
+            viewer.contains(&format!("\"{key}\":")),
+            "viewer payload missing {key}"
+        );
+    }
+    assert!(!viewer.contains(MARKER), "viewer payload not embedded");
+}
+
+#[test]
+fn negative_control_rejects_missing_or_wrong_pair() {
+    let clean = "<header><div id=\"meta\">loading...</div></header>";
+    assert!(!has_pair(clean, LINKEDIN_URL, "my linkedin"));
+    assert!(!has_pair(clean, GITHUB_URL, "github star me"));
+
+    let wrong_label = format!("<a href=\"{LINKEDIN_URL}\">wrong label</a>");
+    assert!(!has_pair(&wrong_label, LINKEDIN_URL, "my linkedin"));
+
+    let wrong_url = "<a href=\"https://example.invalid/\">my linkedin</a>";
+    assert!(!has_pair(wrong_url, LINKEDIN_URL, "my linkedin"));
+}
