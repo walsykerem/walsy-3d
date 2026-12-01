@@ -988,6 +988,7 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
             .unwrap_or_default()
             .as_nanos()
     )));
+    fs::create_dir_all(&dir.0).map_err(|e| format!("cannot create {}: {e}", dir.0.display()))?;
     // Each run owns its Chrome profile dir, so the two pairs never share state.
     let (positive, negative) = std::thread::scope(|scope| {
         let positive = scope.spawn(|| a6_chrome(root, false, &dir.0));
