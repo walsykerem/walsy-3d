@@ -84,7 +84,7 @@ fn missing_links(html: &str) -> Vec<&'static str> {
 fn every_shipped_html_has_exact_link_pair() {
     let mut files = Vec::new();
     collect_html(&root(), &mut files);
-    assert!(files.len() >= 15, "only {} HTML files found", files.len());
+    assert!(files.len() >= 13, "only {} HTML files found", files.len());
     for path in &files {
         let html = fs::read_to_string(path).expect("read HTML");
         let missing = missing_links(&html);
@@ -107,7 +107,7 @@ fn global_html_files(dir: &Path) -> Vec<PathBuf> {
 fn global_html_set_is_present() {
     let dir = root().join("tests/global");
     let files = global_html_files(&dir);
-    assert!(files.len() >= 10, "only {} global HTML files", files.len());
+    assert!(files.len() >= 8, "only {} global HTML files", files.len());
     for path in &files {
         let html = fs::read_to_string(path).expect("global HTML");
         assert!(missing_links(&html).is_empty(), "{}", path.display());

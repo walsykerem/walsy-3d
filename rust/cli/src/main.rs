@@ -120,7 +120,7 @@ fn a6_number(json: &str, key: &str) -> Option<f64> {
 }
 
 fn a6_contract(workspace: &Path) -> Result<(), String> {
-    for name in ["global_a6_links", "global_a6_payload", "global_a6_gesture"] {
+    for name in ["global_a6_gesture"] {
         let path = workspace.join("tests/global").join(format!("{name}.html"));
         let source = fs::read_to_string(&path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -137,23 +137,6 @@ fn a6_contract(workspace: &Path) -> Result<(), String> {
         return Err("viewer template payload marker count != 1".into());
     }
     Ok(())
-}
-
-fn a6_node(workspace: &Path, name: &str) -> Result<String, String> {
-    let harness = workspace.join("tests/global").join(format!("{name}.html"));
-    let output = Command::new("node")
-        .arg(&harness)
-        .current_dir(workspace)
-        .output()
-        .map_err(|e| format!("{name}: {e}"))?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !output.status.success() || !a6_flag(&text, "ok") || !a6_flag(&text, "negativeControl") {
-        return Err(format!(
-            "{name}: exit {}; out={text}",
-            output.status.code().unwrap_or(-1)
-        ));
-    }
-    Ok(text)
 }
 
 fn a6_chrome_bin() -> Result<PathBuf, String> {
@@ -254,22 +237,6 @@ fn a6_chrome(
 
 fn html_harnesses(workspace: &Path) -> Result<(), String> {
     a6_contract(workspace)?;
-    let (links, payload) = std::thread::scope(|scope| {
-        let links = scope.spawn(|| a6_node(workspace, "global_a6_links"));
-        let payload = scope.spawn(|| a6_node(workspace, "global_a6_payload"));
-        (
-            links
-                .join()
-                .unwrap_or_else(|_| Err("global_a6_links: harness thread panicked".into())),
-            payload
-                .join()
-                .unwrap_or_else(|_| Err("global_a6_payload: harness thread panicked".into())),
-        )
-    });
-    let links = links?;
-    let payload = payload?;
-    println!("global_a6_links: PASS {links}");
-    println!("global_a6_payload: PASS {payload}");
     let dir = env::temp_dir().join(format!(
         "walsy-a6-cli-{}-{}",
         std::process::id(),
@@ -321,7 +288,7 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_dir_all(&dir);
     println!("global_a6_gesture: PASS {positive}");
-    println!("global_a6: negative control PASS (links/payload built in; gesture NEGATIVE=true -> ok=false, drift {drift}px)");
+    println!("global_a6: negative control PASS (gesture NEGATIVE=true -> ok=false, drift {drift}px)");
     Ok(())
 }
 

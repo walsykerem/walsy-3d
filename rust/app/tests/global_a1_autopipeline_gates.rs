@@ -34,11 +34,7 @@ fn missing_entries(src: &str, names: &[String]) -> Vec<String> {
         .collect()
 }
 
-const A6_HARNESSES: &[&str] = &[
-    "global_a6_gesture.html",
-    "global_a6_links.html",
-    "global_a6_payload.html",
-];
+const A6_HARNESSES: &[&str] = &["global_a6_gesture.html"];
 
 fn before(src: &str, a: &str, b: &str) -> bool {
     match (src.find(a), src.find(b)) {
@@ -161,9 +157,6 @@ fn a6_harnesses_are_wired_into_gate_paths() {
 fn a6_wiring_check_has_negative_control() {
     assert_eq!(missing_a6(""), A6_HARNESSES);
     assert_eq!(missing_a6("gesture.html"), A6_HARNESSES);
-    assert_eq!(
-        missing_a6("tests/global/global_a6_gesture.html"),
-        &["global_a6_links.html", "global_a6_payload.html"]
-    );
+    assert!(missing_a6("tests/global/global_a6_gesture.html").is_empty());
     assert!(missing_a6("glob tests/global/global_a6_*.html").is_empty());
 }
