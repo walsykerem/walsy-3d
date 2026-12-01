@@ -32,12 +32,23 @@ fn scalar(v: &Value) -> f64 {
     }
 }
 
-fn dimensions(v: &Value) -> Option<Vec<usize>> {
+/// Shape equality against known dims: one walk, no per-sibling Vec.
+fn matches_dims(v: &Value, dims: &[usize]) -> bool {
+    match (v, dims) {
+        (Value::Array(a), [len, rest @ ..]) => {
+            a.len() == *len && a.iter().all(|x| matches_dims(x, rest))
+        }
+        (Value::Number(_), []) => true,
+        _ => false,
+    }
+}
+
+fn dims_of(v: &Value) -> Option<Vec<usize>> {
     match v {
         Value::Number(_) => Some(Vec::new()),
         Value::Array(a) => {
-            let inner = dimensions(a.first()?)?;
-            if a.iter().all(|x| dimensions(x).as_ref() == Some(&inner)) {
+            let inner = dims_of(a.first()?)?;
+            if a.iter().skip(1).all(|x| matches_dims(x, &inner)) {
                 let mut d = Vec::with_capacity(inner.len() + 1);
                 d.push(a.len());
                 d.extend(inner);
@@ -247,7 +258,7 @@ impl Plane {
 }
 
 fn plane_from(v: &Value) -> Result<Plane, String> {
-    let d = dimensions(v).ok_or_else(|| shape_error(v))?;
+    let d = dims_of(v).ok_or_else(|| shape_error(v))?;
     if d.len() != 3 || d[2] < 3 || d[0] == 0 || d[1] == 0 {
         return Err(shape_error(v));
     }
@@ -330,7 +341,7 @@ impl Block {
 }
 
 fn block_from(v: &Value) -> Result<Block, String> {
-    let d = dimensions(v).ok_or_else(|| shape_error(v))?;
+    let d = dims_of(v).ok_or_else(|| shape_error(v))?;
     if d.len() != 4 || d[3] < 4 {
         return Err(shape_error(v));
     }
@@ -1371,8 +1382,8 @@ pub fn render_stack_at_elevation(
     render_stack_image(vol, angle, squash, spacing, shadow, outline)
 }
 
-pub fn thin_runs(vol: serde_json::Value, min_run: i64) -> Result<Vec<serde_json::Value>, String> {
-    let block = block_from(&vol).map_err(|_| index_error(&vol, "Ellipsis"))?;
+pub fn thin_runs(vol: &serde_json::Value, min_run: i64) -> Result<Vec<serde_json::Value>, String> {
+    let block = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
     let mut thin = Vec::with_capacity(block.depth);
     for z in 0..block.depth {
         let mut solid = vec![false; block.rows * block.cols];
@@ -1648,11 +1659,11 @@ fn draw_label(im: &mut Plane, x0: usize, y0: usize, text: &str, color: [u8; 4]) 
 }
 
 pub fn build_preview(
-    vol: serde_json::Value,
-    views: serde_json::Value,
-    out_path: serde_json::Value,
+    vol: &serde_json::Value,
+    views: &serde_json::Value,
+    out_path: &serde_json::Value,
 ) -> Result<(), String> {
-    let block = block_from(&vol)?;
+    let block = block_from(vol)?;
     let mut renders = Vec::new();
     let (squash, spacing) = elevation_projection(49.0);
     for (angle, gap) in [(35.0, 1.0), (135.0, 1.0), (225.0, 1.0), (315.0, 1.0), (35.0, 2.4)] {
@@ -1662,7 +1673,7 @@ pub fn build_preview(
         .iter()
         .map(|r| plane_from(r).map_err(|_| shape_error(r)))
         .collect::<Result<_, _>>()?;
-    let extracted: Vec<Plane> = view_list(&views)?
+    let extracted: Vec<Plane> = view_list(views)?
         .iter()
         .map(|v| plane_from(v).map_err(|_| index_error(v, "Ellipsis")))
         .collect::<Result<_, _>>()?;
@@ -1739,7 +1750,7 @@ pub fn build_preview(
 
     let path = out_path
         .as_str()
-        .ok_or_else(|| format!("expected str, got {}", type_name(&out_path)))?;
+        .ok_or_else(|| format!("expected str, got {}", type_name(out_path)))?;
     let mut rgb = Vec::with_capacity(sheet.rows * sheet.cols);
     for y in 0..sheet.rows {
         for x in 0..sheet.cols {
@@ -1751,8 +1762,8 @@ pub fn build_preview(
         .map_err(|e| format!("{e}"))
 }
 
-pub fn compute_normals(vol: serde_json::Value) -> Result<serde_json::Value, String> {
-    let v = block_from(&vol).map_err(|_| index_error(&vol, "Ellipsis"))?;
+pub fn compute_normals(vol: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let v = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
     let (d, h, w) = (v.depth, v.rows, v.cols);
     let pw = w + 2;
     let ph = h + 2;
@@ -1884,8 +1895,8 @@ pub fn compute_normals(vol: serde_json::Value) -> Result<serde_json::Value, Stri
     Ok(out.json())
 }
 
-pub fn detect_emissive(vol: serde_json::Value) -> Result<serde_json::Value, String> {
-    let v = block_from(&vol).map_err(|_| index_error(&vol, "Ellipsis"))?;
+pub fn detect_emissive(vol: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let v = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
     let mut out = Block::new(v.depth, v.rows, v.cols);
     let solid = |z: i64, y: i64, x: i64| -> bool {
         if z < 0 || y < 0 || x < 0 || z >= v.depth as i64 || y >= v.rows as i64
@@ -1946,9 +1957,9 @@ pub fn detect_emissive(vol: serde_json::Value) -> Result<serde_json::Value, Stri
 }
 
 pub fn build_html_viewer(
-    vol: serde_json::Value,
-    views: serde_json::Value,
-    out_path: serde_json::Value,
+    vol: &serde_json::Value,
+    views: &serde_json::Value,
+    out_path: &serde_json::Value,
     title: String,
 ) -> Result<(), String> {
     let v = block_from(&vol).map_err(|_| "invalid volume".to_string())?;
@@ -1965,7 +1976,7 @@ pub fn build_html_viewer(
     if !html.contains(marker) {
         return Err("viewer template marker not found".into());
     }
-    let supplied = view_list(&views)?;
+    let supplied = view_list(views)?;
     let view = |i: usize| -> Result<Value, String> {
         supplied
             .get(i)
@@ -1985,7 +1996,7 @@ pub fn build_html_viewer(
     });
     let path = out_path
         .as_str()
-        .ok_or_else(|| format!("expected str, got {}", type_name(&out_path)))?;
+        .ok_or_else(|| format!("expected str, got {}", type_name(out_path)))?;
     let embedded = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
     // The payload is injected inside an inline <script>; keep user text from closing it.
     let embedded = embedded.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");

@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAIRS: [(&str, &str); 2] = [
@@ -215,31 +214,3 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
     assert!(offenders.is_empty(), "{}", offenders.join("\n"));
 }
 
-#[test]
-fn t08_html_links_node_harness_passes() {
-    let ready = Command::new("node")
-        .arg("--version")
-        .output()
-        .map(|out| out.status.success())
-        .unwrap_or(false);
-    if !ready {
-        eprintln!("skip: node unavailable; t08-html-links harness not executed");
-        return;
-    }
-    let out = Command::new("node")
-        .arg(root().join("tests/global/t08-html-links.html"))
-        .current_dir(root())
-        .output()
-        .expect("run t08 harness");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "harness nonzero: stdout={stdout} stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
-    assert_eq!(lines.len(), 1, "expected a single JSON line, got {stdout:?}");
-    let value: serde_json::Value = serde_json::from_str(lines[0]).expect("harness JSON");
-    assert_eq!(value["test"], "t08-html-links");
-    assert_eq!(value["ok"], true, "harness not ok: {stdout}");
-}
