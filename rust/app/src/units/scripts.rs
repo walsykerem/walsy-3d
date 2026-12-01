@@ -722,6 +722,9 @@ struct PipelineRow {
     unit: String,
     evidence: String,
     status: &'static str,
+    // Keşif yüzeyi: adımın başlattığı çocuk süreç sayısı ve kaynak giriş noktası.
+    spawns: usize,
+    entry: &'static str,
 }
 
 const PIPELINE_TESTS: [&str; 28] = [
@@ -1106,20 +1109,61 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     ))
 }
 
+fn newest_mtime(path: &Path) -> Option<SystemTime> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.is_file() {
+        return meta.modified().ok();
+    }
+    fs::read_dir(path)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| newest_mtime(&entry.path()))
+        .max()
+}
+
+fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
+    let Some(built) = fs::metadata(binary).and_then(|m| m.modified()).ok() else {
+        return false;
+    };
+    [crate_dir.join("Cargo.toml"), crate_dir.join("Cargo.lock")]
+        .iter()
+        .chain(std::iter::once(&crate_dir.join("src")))
+        .all(|source| newest_mtime(source).is_some_and(|newest| newest <= built))
+}
+
 fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = root.join("rust/lint-skill/Cargo.toml");
+    let crate_dir = root.join("rust/lint-skill");
+    let binary = root.join("rust/lint-skill/target/release/lint-skill");
     let start = Instant::now();
-    let output = Command::new("cargo")
-        .arg("run")
-        .arg("--offline")
-        .arg("--quiet")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .arg("--")
-        .arg(mode)
-        .output()
-        .map_err(|e| format!("cargo lint {mode} spawn failed: {e}"))?;
+    // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
+    // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
+    // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
+    let output = if lint_binary_fresh(&crate_dir, &binary) {
+        Command::new(&binary)
+            .arg(mode)
+            .output()
+            .map_err(|e| format!("lint {mode} spawn failed: {e}"))?
+    } else {
+        let build = Command::new("cargo")
+            .arg("build")
+            .arg("--offline")
+            .arg("--quiet")
+            .arg("--release")
+            .arg("--manifest-path")
+            .arg(crate_dir.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", crate_dir.join("target"))
+            .output()
+            .map_err(|e| format!("cargo lint {mode} spawn failed: {e}"))?;
+        if build.status.success() {
+            Command::new(&binary)
+                .arg(mode)
+                .output()
+                .map_err(|e| format!("lint {mode} spawn failed: {e}"))?
+        } else {
+            build
+        }
+    };
     let elapsed_us = start.elapsed().as_micros();
     let log_path = dir.join(format!("lint-{mode}.log"));
     let log = format!(
@@ -1137,14 +1181,14 @@ fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
 
 fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_us: u128) -> Result<String, String> {
     let mut md = format!("# walsy autopipeline: {preset}\n\n");
-    md.push_str("| işlem | komut | süre | normalize birim | kanıt yolu | durum |\n");
-    md.push_str("|---|---|---:|---|---|---|\n");
+    md.push_str("| işlem | komut | süre | normalize birim | kanıt yolu | durum | spawns | entry |\n");
+    md.push_str("|---|---|---:|---|---|---||---:|---|\n");
     for row in rows {
         let command = row.command.replace('|', "\\|");
         let evidence = row.evidence.replace('|', "\\|");
         md.push_str(&format!(
-            "| {} | `{}` | {} µs | {} | `{}` | {} |\n",
-            row.step, command, row.elapsed_us, row.unit, evidence, row.status
+            "| {} | `{}` | {} µs | {} | `{}` | {} | {} | `{}` |\n",
+            row.step, command, row.elapsed_us, row.unit, evidence, row.status, row.spawns, row.entry
         ));
     }
     md.push_str(&format!(
@@ -1181,6 +1225,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             o.html.as_deref().unwrap_or("-")
         ),
         status: "PASS",
+        spawns: 0,
+        entry: "execute:610",
     }];
     let mut errors: Vec<String> = Vec::new();
 
@@ -1191,6 +1237,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                 command: cmd,
                 elapsed_us: us,
+                spawns: 1,
+                entry: "render_angle:803",
                 unit: "µs/view".into(),
                 evidence,
                 status: "PASS",
@@ -1199,6 +1247,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 rows.push(PipelineRow {
                     step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                     command: command.clone(),
+                    spawns: 1,
+                    entry: "render_angle:803",
                     elapsed_us: started.elapsed().as_micros(),
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
@@ -1214,6 +1264,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Ok(message) => rows.push(PipelineRow {
             step: "negative control",
             command: "rename back -> rear in viewer payload".into(),
+            spawns: 0,
+            entry: "negative_control:868",
             elapsed_us: started.elapsed().as_micros(),
             unit: "µs/check".into(),
             evidence: format!(
@@ -1227,6 +1279,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             rows.push(PipelineRow {
                 step: "negative control",
                 command: "rename back -> rear in viewer payload".into(),
+                spawns: 0,
+                entry: "negative_control:868",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/check".into(),
                 evidence: e.clone(),
@@ -1241,6 +1295,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
             step: "tests",
             command: format!("cargo test --offline -q --test × {count}"),
+            spawns: 3 + pipeline_test_count(),
+            entry: "pipeline_tests:1058",
             elapsed_us: us,
             unit: "µs/test-binary".into(),
             evidence: format!("{evidence}; A6 negative control: {controls}"),
@@ -1253,6 +1309,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     "cargo test --offline -q --test × {}",
                     pipeline_test_count()
                 ),
+                spawns: 3 + pipeline_test_count(),
+                entry: "pipeline_tests:1058",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
                 evidence: dir.join("tests.log").display().to_string(),
@@ -1265,8 +1323,9 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     for mode in ["check", "verify"] {
         let started = Instant::now();
         let step = if mode == "check" { "lint check" } else { "lint verify" };
-        let command =
-            format!("cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- {mode}");
+        let command = format!(
+            "rust/lint-skill/target/release/lint-skill {mode} (rebuilds via cargo only when stale)"
+        );
         if !errors.is_empty() {
             rows.push(PipelineRow {
                 step,
@@ -1275,6 +1334,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 unit: "µs/check".into(),
                 evidence: "skipped: an earlier step failed".into(),
                 status: "SKIPPED",
+                spawns: 0,
+                entry: "lint_gate:1134",
             });
             continue;
         }
@@ -1283,6 +1344,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 step,
                 command,
                 elapsed_us: us,
+                spawns: 1,
+                entry: "lint_gate:1134",
                 unit: "µs/check".into(),
                 evidence,
                 status: "PASS",
@@ -1292,6 +1355,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     step,
                     command,
                     elapsed_us: started.elapsed().as_micros(),
+                    spawns: 1,
+                    entry: "lint_gate:1134",
                     unit: "µs/check".into(),
                     evidence: e.clone(),
                     status: "FAIL",
@@ -1302,9 +1367,12 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 
     let total_us = total.elapsed().as_micros() + execute_us;
+    let total_spawns: usize = rows.iter().map(|row| row.spawns).sum();
     rows.push(PipelineRow {
         step: "total",
         command: command.clone(),
+        spawns: total_spawns,
+        entry: "autopipeline:1203",
         elapsed_us: total_us,
         unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
         evidence: dir.join("autopipeline-report.md").display().to_string(),
