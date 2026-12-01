@@ -1073,30 +1073,32 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     let start = Instant::now();
     let log_path = dir.join("tests.log");
     let mut log = String::new();
+    let mut bins = Vec::new();
+    let mut groups: Vec<(&str, usize, usize)> = Vec::new();
     for (manifest_rel, tests) in suites {
-        let mut command = Command::new("cargo");
-        command
-            .arg("test")
-            .arg("--offline")
-            .arg("-q")
-            .arg("--manifest-path")
-            .arg(root.join(manifest_rel));
-        for test in tests {
-            command.arg("--test").arg(test);
+        let begin = bins.len();
+        match scripts_rs::runner::build_tests(&root.join(manifest_rel), tests) {
+            Ok(mut built) => bins.append(&mut built),
+            Err(e) => {
+                log.push_str(&format!("=== {manifest_rel} ===\n{e}\n"));
+                fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+                return Err(format!("cargo test failed; see {}", log_path.display()));
+            }
         }
-        let output = command
-            .output()
-            .map_err(|e| format!("cargo test spawn failed: {e}"))?;
-        log.push_str(&format!(
-            "=== {manifest_rel} ===\nstatus: {}\n\nstdout:\n{}\nstderr:\n{}\n",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-        if !output.status.success() {
-            fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
-            return Err(format!("cargo test failed; see {}", log_path.display()));
+        groups.push((manifest_rel, begin, bins.len()));
+    }
+    let runs = scripts_rs::runner::run_all(&bins);
+    for (manifest_rel, begin, end) in groups {
+        log.push_str(&format!("=== {manifest_rel} ===\n"));
+        for (name, status, stdout, stderr) in &runs[begin..end] {
+            log.push_str(&format!(
+                "=== {name} ===\nstatus: {status}\n\nstdout:\n{stdout}\nstderr:\n{stderr}\n"
+            ));
         }
+    }
+    if scripts_rs::runner::failed(&runs) {
+        fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        return Err(format!("cargo test failed; see {}", log_path.display()));
     }
     let controls = match html_harnesses(&root, &mut log) {
         Ok(controls) => controls,

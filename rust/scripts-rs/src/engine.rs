@@ -91,6 +91,24 @@ fn round_even(x: f64) -> i64 {
 // Mirror the CLI caps in rust/app/src/units/scripts.rs (MAX_DIM / MAX_SLICES).
 const MAX_DIM: usize = 10_000;
 const MAX_SLICES: usize = 128;
+// Total carved cells (depth*length*width). ~1 GiB of Block cells plus the
+// occupied grid; the JSON payload needs far more, so this is a crafted-sheet
+// guard, not a normal-artwork limit. The per-axis caps alone would still admit
+// 128 * 10_000 * 10_000 (hundreds of GB downstream).
+const MAX_CELLS: u64 = 1 << 28;
+
+// Single bound for both the explicit and the derived slice branches, so their
+// caps cannot drift apart. u64 keeps the product check itself overflow-free.
+fn check_carve_bounds(depth: usize, length: usize, width: usize) -> Result<(), String> {
+    if depth > MAX_SLICES
+        || length > MAX_DIM
+        || width > MAX_DIM
+        || depth as u64 * length as u64 * width as u64 > MAX_CELLS
+    {
+        return Err("derived slices too large".into());
+    }
+    Ok(())
+}
 
 fn ratio_round(numerator: usize, denominator: usize) -> usize {
     let d = denominator.max(1);
@@ -1143,22 +1161,15 @@ pub fn views_to_slices(
         Some(n) => n.max(1) as usize,
     };
     let (length, width, depth);
-    // An explicit N must always carve N slices; the native branch below rescales
-    // depth to the top view's rows, which differs from N whenever the trimmed
-    // faces disagree by a pixel.
     if wanted != raw_height || slices.is_some_and(|n| n > 0) {
-        // Bound derived size before resize allocates rows*cols*4 bytes; a small
-        // crafted sheet can otherwise request hundreds of GB. The wanted guard
-        // also keeps wanted*side.cols from overflowing.
-        if wanted > MAX_SLICES {
-            return Err("derived slices too large".into());
-        }
-        length = ratio_round(wanted * side.cols, side.rows).max(4);
-        width = ratio_round(length * views[0].cols, views[0].rows).max(4);
-        if length > MAX_DIM || width > MAX_DIM {
-            return Err("derived slices too large".into());
-        }
+        // An explicit N must always carve N slices; the native branch below
+        // rescales depth to the top view's rows, which differs from N whenever
+        // the trimmed faces disagree by a pixel. saturating_mul cannot overflow
+        // for a crafted huge N; check_carve_bounds then rejects it.
         depth = wanted;
+        length = ratio_round(wanted.saturating_mul(side.cols), side.rows).max(4);
+        width = ratio_round(length.saturating_mul(views[0].cols), views[0].rows).max(4);
+        check_carve_bounds(depth, length, width)?;
         views[0] = resize(&views[0], width as i64, length as i64);
         side = resize(&side, length as i64, depth as i64);
         views[2] = resize(&views[2], width as i64, depth as i64);
@@ -1166,7 +1177,8 @@ pub fn views_to_slices(
     } else {
         length = views[0].rows;
         width = views[0].cols;
-        depth = ratio_round(raw_height * length, side.cols).max(2);
+        depth = ratio_round(raw_height.saturating_mul(length), side.cols).max(2);
+        check_carve_bounds(depth, length, width)?;
         side = resize(&side, length as i64, depth as i64);
         views[2] = resize(&views[2], width as i64, depth as i64);
         views[3] = resize(&views[3], width as i64, depth as i64);
@@ -2080,13 +2092,51 @@ mod tests {
                 false,
             )
         };
-        // Some(0) is the native path: top view stays 90 rows x 5 cols.
-        let native = carve(Some(0)).expect("native carve");
-        let top = native[1][0].as_array().expect("top view");
-        assert_eq!(top.len(), 90, "native height keeps 90 rows");
-        assert_eq!(top[0].as_array().expect("row").len(), 5, "keeps 5 cols");
-        // The sheet's native height (200) exceeds MAX_SLICES → rejected.
+        // Some(0) is the derived/native path: side view 200 tall, 6 wide, top 90
+        // rows derives depth 3000 — 23x over MAX_SLICES. It must be rejected.
+        assert!(
+            carve(Some(0)).is_err(),
+            "derived depth 3000 must be rejected"
+        );
+        // The explicit path is rejected too.
         assert!(carve(Some(200)).is_err(), "200 slices must be rejected");
+
+        // Extreme crafted sheet: a 1 px wide, 3000 tall side view derives depth
+        // 3000 * top_rows (180 000 here) before the shared bound rejects it.
+        let tall_rects = [
+            (10usize, 10usize, 60usize, 60usize),
+            (70, 10, 1, 3000),
+            (10, 3200, 50, 50),
+            (70, 3200, 50, 50),
+        ];
+        let mut tall_rows = Vec::new();
+        for y in 0..4000usize {
+            let mut row = Vec::new();
+            for x in 0..130usize {
+                let filled = tall_rects
+                    .iter()
+                    .any(|&(rx, ry, rw, rh)| x >= rx && x < rx + rw && y >= ry && y < ry + rh);
+                row.push(if filled { ink.clone() } else { clear.clone() });
+            }
+            tall_rows.push(serde_json::Value::Array(row));
+        }
+        let tallsheet = serde_json::Value::Array(tall_rows);
+        assert!(
+            super::views_to_slices(
+                tallsheet,
+                Some(0),
+                "down".into(),
+                "left".into(),
+                "reading".into(),
+                24,
+                0.2,
+                70,
+                28,
+                false,
+            )
+            .is_err(),
+            "1 px wide tall side view must be rejected"
+        );
     }
 
     #[test]

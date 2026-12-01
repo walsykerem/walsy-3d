@@ -4,6 +4,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod common;
+use common::file_url;
+
 const LINKEDIN: &str = "my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/";
 const GITHUB: &str = "github star me: https://github.com/walsykerem/walsy-3d";
 const SHIPPED_ANCHOR: &str = "  state.cx = ax + (view.width / 2 - px) / k1;\n  state.cy = ay + (view.height / 2 - py) / k1;\n";
@@ -49,44 +52,46 @@ fn as_f64(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
 
-fn file_url(path: &Path) -> String {
-    format!("file://{}", path.to_string_lossy())
-}
-
 fn run_harness(html_path: &Path, profile: &Path) -> Value {
-    let mut child = Command::new(chrome_path())
-        .args([
-            "--headless=new",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--allow-file-access-from-files",
-            "--virtual-time-budget=4000",
-            "--window-size=900,700",
-            "--dump-dom",
-        ])
-        .arg(format!("--user-data-dir={}", profile.to_string_lossy()))
-        .arg(file_url(html_path))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn Chrome");
+    // Chrome occasionally dumps nothing when the machine is loaded; one retry, fresh profile.
     let mut dumped = None;
-    if let Some(stdout) = child.stdout.take() {
-        let open = "<pre id=\"result\">";
-        for line in BufReader::new(stdout).lines() {
-            let line = line.expect("read Chrome stdout");
-            if let Some(i) = line.find(open) {
-                let tail = &line[i + open.len()..];
-                let end = tail.find("</pre>").expect("result end tag");
-                dumped = Some(tail[..end].to_string());
-                break;
+    for attempt in 0..2 {
+        let mut child = Command::new(chrome_path())
+            .args([
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--allow-file-access-from-files",
+                "--virtual-time-budget=4000",
+                "--window-size=900,700",
+                "--dump-dom",
+            ])
+            .arg(format!("--user-data-dir={}-{attempt}", profile.display()))
+            .arg(file_url(html_path))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn Chrome");
+        if let Some(stdout) = child.stdout.take() {
+            let open = "<pre id=\"result\">";
+            for line in BufReader::new(stdout).lines() {
+                let line = line.expect("read Chrome stdout");
+                if let Some(i) = line.find(open) {
+                    let tail = &line[i + open.len()..];
+                    let end = tail.find("</pre>").expect("result end tag");
+                    dumped = Some(tail[..end].to_string());
+                    break;
+                }
             }
         }
+        let _ = child.kill();
+        let _ = child.wait();
+        if dumped.is_some() {
+            break;
+        }
     }
-    let _ = child.kill();
-    let _ = child.wait();
     let text = dumped.expect("harness did not emit <pre id=\"result\">");
     serde_json::from_str(&text).expect("harness result is not JSON")
 }

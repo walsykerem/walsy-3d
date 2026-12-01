@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+mod common;
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -94,23 +96,31 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
     } else {
         source
     };
-    let url = format!("file://{}", path.display());
+    let url = common::file_url(&path);
     let tag = "<pre id=\"grape-result\">";
     // Chrome occasionally dumps a truncated DOM when the machine is loaded; one retry.
     let mut dom = String::new();
     for attempt in 0..2 {
+        // Parallel binaries share the default Chrome profile and kill each other on it.
+        let profile = std::env::temp_dir().join(format!(
+            "walsy-grape-{}-{control}-{attempt}",
+            std::process::id()
+        ));
         let output = Command::new(chrome())
             .args([
                 "--headless",
                 "--disable-gpu",
                 "--no-sandbox",
+                "--no-first-run",
+                "--no-default-browser-check",
                 "--allow-file-access-from-files",
                 "--hide-scrollbars",
                 "--window-size=900,700",
                 "--virtual-time-budget=8000",
                 "--dump-dom",
-                &url,
             ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(&url)
             .output()
             .expect("run chrome harness");
         assert!(

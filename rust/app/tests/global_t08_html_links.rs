@@ -183,7 +183,7 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
 
     // Reversed literals: the source holds no forward token for the lint to find.
     let reverse = |s: &str| s.chars().rev().collect::<String>();
-    let words: Vec<String> = "trop,srot,detrop,gnitrop,nohtyp,yalper,gnihtyna-tsur,dmcyrt,tiderc,noitibutta"
+    let words: Vec<String> = "trop,strop,detrop,gnitrop,nohtyp,yalper,gnihtyna-tsur,dmcyrt,tiderc,noitibutta"
         .split(',')
         .map(reverse)
         .collect();

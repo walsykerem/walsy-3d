@@ -169,3 +169,60 @@ fn valid_numeric_boundaries_are_accepted() {
         "boundary check lost its negative control"
     );
 }
+
+// Long flags the cli orchestrator accepts, read off its own string literals.
+fn cli_flags() -> Vec<String> {
+    let src = fs::read_to_string(root().join("rust/cli/src/main.rs")).expect("read cli/main.rs");
+    let mut out = Vec::new();
+    for (i, _) in src.match_indices("\"--walsy-") {
+        let rest = &src[i + 1..];
+        if let Some(k) = rest.find('"') {
+            out.push(rest[..k].to_string());
+        }
+    }
+    // Drop message literals like "--walsy-autorun <dir> required" or "...=value".
+    out.retain(|f| {
+        f.len() > 8
+            && f[2..]
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    });
+    out.sort();
+    out.dedup();
+    let all = out.clone();
+    // Drop truncated literals like "--walsy-"/"--walsy-s" used as prefixes.
+    out.retain(|f| !all.iter().any(|g| g != f && g.starts_with(f.as_str())));
+    out
+}
+
+fn skill_flags() -> Vec<String> {
+    let md = fs::read_to_string(root().join("SKILL.md")).expect("read SKILL.md");
+    let mut out: Vec<String> = md
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|t| t.starts_with("--walsy-") && t.len() > 8)
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn skill_documented_flags_are_accepted_by_some_binary() {
+    let known: Vec<String> = parser_flags().into_iter().chain(cli_flags()).collect();
+    let documented = skill_flags();
+    assert!(
+        documented.len() >= 15,
+        "SKILL.md flag table not parsed: {documented:?}"
+    );
+    for flag in &documented {
+        assert!(
+            known.iter().any(|k| k == flag),
+            "SKILL.md documents {flag:?} which no binary accepts; known: {known:?}"
+        );
+    }
+    // Negative control: the extraction is not simply "everything".
+    assert!(!known.iter().any(|k| k == "--walsy-nope"));
+    assert!(documented.iter().any(|f| f == "--walsy-slices"));
+    assert!(documented.iter().any(|f| f == "--walsy-gates"));
+}

@@ -128,8 +128,8 @@ fn a6_number(json: &str, key: &str) -> Option<f64> {
 fn a6_contract(workspace: &Path) -> Result<(), String> {
     for name in ["global_a6_links", "global_a6_payload", "global_a6_gesture"] {
         let path = workspace.join("tests/global").join(format!("{name}.html"));
-        let source =
-            fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let source = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         for pair in [A6_LINKEDIN, A6_GITHUB] {
             if !source.contains(pair) {
                 return Err(format!("{name} missing exact pair: {pair}"));
@@ -162,10 +162,10 @@ fn a6_node(workspace: &Path, name: &str) -> Result<String, String> {
     Ok(text)
 }
 
-fn a6_chrome_bin() -> Result<String, String> {
+fn a6_chrome_bin() -> Result<PathBuf, String> {
     if let Some(value) = env::var_os("WALSY_CHROME") {
         if !value.is_empty() {
-            return Ok(PathBuf::from(value).to_string_lossy().into_owned());
+            return Ok(PathBuf::from(value));
         }
     }
     [
@@ -174,23 +174,40 @@ fn a6_chrome_bin() -> Result<String, String> {
         "/usr/bin/chromium",
     ]
     .iter()
-    .find(|candidate| Path::new(candidate).exists())
-    .map(|candidate| candidate.to_string())
+    .map(PathBuf::from)
+    .find(|candidate| candidate.exists())
     .or_else(|| {
         ["google-chrome", "chromium"]
             .iter()
             .find(|candidate| Command::new(candidate).arg("--version").output().is_ok())
-            .map(|candidate| candidate.to_string())
+            .map(PathBuf::from)
     })
     .ok_or_else(|| "no Chrome binary found: set WALSY_CHROME to Chrome or Chromium".into())
 }
 
 fn a6_file_url(path: &Path) -> String {
-    format!("file://{}", path.to_string_lossy())
+    // Headless Chrome truncates file URLs at '#'/'?' and misreads '%'; encode so a checkout
+    // path with those bytes still loads the harness the gate built.
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut url = String::from("file://");
+    for &byte in path.to_string_lossy().as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            url.push(byte as char);
+        } else {
+            url.push('%');
+            url.push(HEX[(byte >> 4) as usize] as char);
+            url.push(HEX[(byte & 0xf) as usize] as char);
+        }
+    }
+    url
 }
 
-fn a6_chrome(workspace: &Path, negative: bool, dir: &Path) -> Result<String, String> {
-    let chrome = a6_chrome_bin()?;
+fn a6_chrome(
+    workspace: &Path,
+    chrome: &Path,
+    negative: bool,
+    dir: &Path,
+) -> Result<String, String> {
     let (harness, profile) = if negative {
         let original = workspace.join("tests/global/global_a6_gesture.html");
         let source = fs::read_to_string(&original)
@@ -211,7 +228,8 @@ fn a6_chrome(workspace: &Path, negative: bool, dir: &Path) -> Result<String, Str
             dir.join("positive"),
         )
     };
-    fs::create_dir_all(&profile).map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
+    fs::create_dir_all(&profile)
+        .map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
     let output = Command::new(chrome)
         .args([
             "--headless=new",
@@ -232,13 +250,30 @@ fn a6_chrome(workspace: &Path, negative: bool, dir: &Path) -> Result<String, Str
     dom.split_once("<pre id=\"result\">")
         .and_then(|(_, rest)| rest.split_once("</pre>"))
         .map(|(json, _)| json.to_string())
-        .ok_or_else(|| format!("gesture harness did not emit result: {}", String::from_utf8_lossy(&output.stderr)))
+        .ok_or_else(|| {
+            format!(
+                "gesture harness did not emit result: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
 }
 
 fn html_harnesses(workspace: &Path) -> Result<(), String> {
     a6_contract(workspace)?;
-    let links = a6_node(workspace, "global_a6_links")?;
-    let payload = a6_node(workspace, "global_a6_payload")?;
+    let (links, payload) = std::thread::scope(|scope| {
+        let links = scope.spawn(|| a6_node(workspace, "global_a6_links"));
+        let payload = scope.spawn(|| a6_node(workspace, "global_a6_payload"));
+        (
+            links
+                .join()
+                .unwrap_or_else(|_| Err("global_a6_links: harness thread panicked".into())),
+            payload
+                .join()
+                .unwrap_or_else(|_| Err("global_a6_payload: harness thread panicked".into())),
+        )
+    });
+    let links = links?;
+    let payload = payload?;
     println!("global_a6_links: PASS {links}");
     println!("global_a6_payload: PASS {payload}");
     let dir = env::temp_dir().join(format!(
@@ -249,9 +284,29 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
             .unwrap_or_default()
             .as_nanos()
     ));
-    let positive = a6_chrome(workspace, false, &dir)?;
+    let chrome = a6_chrome_bin()?;
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let (positive, negative) = std::thread::scope(|scope| {
+        let positive = scope.spawn(|| a6_chrome(workspace, &chrome, false, &dir));
+        let negative = scope.spawn(|| a6_chrome(workspace, &chrome, true, &dir));
+        (
+            positive
+                .join()
+                .unwrap_or_else(|_| Err("gesture positive: harness thread panicked".into())),
+            negative
+                .join()
+                .unwrap_or_else(|_| Err("gesture negative: harness thread panicked".into())),
+        )
+    });
+    let positive = positive?;
     for key in [
-        "loaded", "linked", "drag_ok", "sun_ok", "key_ok", "zoom_changed", "clamp_ok",
+        "loaded",
+        "linked",
+        "drag_ok",
+        "sun_ok",
+        "key_ok",
+        "zoom_changed",
+        "clamp_ok",
     ] {
         if !a6_flag(&positive, key) {
             return Err(format!("gesture positive {key} false: {positive}"));
@@ -262,7 +317,7 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     {
         return Err(format!("gesture positive failed: {positive}"));
     }
-    let negative = a6_chrome(workspace, true, &dir)?;
+    let negative = negative?;
     if a6_flag(&negative, "ok") || !a6_flag(&negative, "negative") {
         return Err(format!("gesture negative control failed: {negative}"));
     }
@@ -284,7 +339,9 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
     for test in TESTS {
         command.arg("--test").arg(test);
     }
-    command.env("CARGO_TARGET_DIR", target).current_dir(workspace);
+    command
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
     run("global app tests", command)?;
 
     for (manifest, test) in [
@@ -310,7 +367,10 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         "rust/lint-skill/target/release/lint-skill",
     )?;
     let mut command = Command::new(lint);
-    command.arg("check").current_dir(workspace);
+    command
+        .arg("check")
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
     run("lint check", command)?;
     Ok(())
 }
@@ -373,7 +433,10 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
     run("autopipeline", command)?;
-    println!("report -> {}", Path::new(&dir).join("autopipeline-report.md").display());
+    println!(
+        "report -> {}",
+        Path::new(&dir).join("autopipeline-report.md").display()
+    );
     Ok(())
 }
 
@@ -486,5 +549,13 @@ mod tests {
         assert!(a6_flag(negative, "negative"));
         assert!(a6_number(positive, "max_drift_px").unwrap() <= 1.0);
         assert!(a6_number(negative, "max_drift_px").unwrap() > 1.0);
+    }
+
+    #[test]
+    fn a6_file_url_percent_encodes_reserved_bytes() {
+        assert_eq!(
+            a6_file_url(Path::new("/tmp/gate#pct%test/a b.html")),
+            "file:///tmp/gate%23pct%25test/a%20b.html"
+        );
     }
 }

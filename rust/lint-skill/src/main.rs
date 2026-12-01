@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_SKILL_MD: &str = "../../SKILL.md";
 
@@ -632,9 +632,12 @@ fn verify(args: &[String]) -> i32 {
     let changed_only = args.iter().any(|a| a == "--changed-only");
     let app = root.join("rust/app");
     let manifest = app.join("Cargo.toml");
+    // Share the gate's warm cargo cache: an unset override must not send the
+    // release build to a private, perpetually-cold directory.
     let target = env::var_os("CARGO_TARGET_DIR")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir().join("walsy-lint-target"));
+        .unwrap_or_else(|| root.join("env/walsy-cli-target"));
     let binary = target.join("release/views_to_slices");
 
     if changed_only && binary.exists() {
@@ -786,35 +789,56 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     // Pin two different angles instead of relying on virtual-time rAF cadence;
     // headless Chrome can stop advancing rAF before the screenshot deadline.
     let frames = ["a.png", "b.png"].map(|n| tmp.join(n));
-    for (frame, angle) in frames.iter().zip(["70", "250"]) {
-        let injected = format!("<script>state.playing=false;let e=document.getElementById('angle');e.value='{angle}';e.dispatchEvent(new Event('input',{{bubbles:true}}));</script>");
-        let animated = tmp.join(format!("animated-{angle}.html"));
-        if fs::write(&animated, html.replace("</body>", &format!("{injected}</body>")).as_bytes()).is_err() {
-            println!("VERIFY FAIL write animated viewer");
-            return 1;
-        }
-        let url = format!("file://{}", animated.display());
-        let outarg = format!("--screenshot={}", frame.display());
-        let virt = "--virtual-time-budget=2500";
-        let res = Command::new(chrome.as_os_str())
-            .args([
-                "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-                "--window-size=900,700", &virt, &outarg, &url,
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        match res {
-            Ok(s) if s.success() => {},
-            Ok(s) => {
-                println!("VERIFY FAIL chrome exit {}", s.code().unwrap_or(-1));
-                return 1;
-            }
-            Err(e) => {
-                println!("VERIFY FAIL chrome: {e}");
-                return 1;
-            }
-        }
+    // Two shots are independent; run them at once to shave one screenshot off the gate.
+    let shots = std::thread::scope(|scope| {
+        let handles: Vec<_> = frames
+            .iter()
+            .zip(["70", "250"])
+            .map(|(frame, angle)| {
+                let html = html.clone();
+                let chrome = chrome.clone();
+                let tmp = tmp.clone();
+                scope.spawn(move || -> Result<(), ()> {
+                    let injected = format!("<script>state.playing=false;let e=document.getElementById('angle');e.value='{angle}';e.dispatchEvent(new Event('input',{{bubbles:true}}));</script>");
+                    let animated = tmp.join(format!("animated-{angle}.html"));
+                    if fs::write(&animated, html.replace("</body>", &format!("{injected}</body>")).as_bytes()).is_err() {
+                        println!("VERIFY FAIL write animated viewer");
+                        return Err(());
+                    }
+                    let url = format!("file://{}", animated.display());
+                    let outarg = format!("--screenshot={}", frame.display());
+                    let virt = "--virtual-time-budget=2500";
+                    let mut ok = false;
+                    // Fresh profile per attempt: two headless Chromes sharing the default
+                    // profile dir serialize on its singleton lock, and a rare hang under load
+                    // needs a retry rather than a wedged gate.
+                    for attempt in 0..2 {
+                        let profile = format!(
+                            "--user-data-dir={}",
+                            tmp.join(format!("profile-{angle}-{attempt}")).display()
+                        );
+                        let mut command = Command::new(chrome.as_os_str());
+                        command.args([
+                            "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+                            "--window-size=900,700", &virt, &profile, &outarg, &url,
+                        ]);
+                        match run_bounded(command, Duration::from_secs(20)) {
+                            Some(s) if s.success() => {
+                                ok = true;
+                                break;
+                            }
+                            Some(s) => println!("VERIFY FAIL chrome exit {}", s.code().unwrap_or(-1)),
+                            None => println!("VERIFY FAIL chrome timed out"),
+                        }
+                    }
+                    if ok { Ok(()) } else { Err(()) }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join()).collect::<Vec<_>>()
+    });
+    if shots.iter().any(|r| !matches!(r, Ok(Ok(())))) {
+        return 1;
     }
     if !nonempty(&frames[0]) || !nonempty(&frames[1]) {
         println!("VERIFY FAIL chrome produced empty frames");
@@ -831,6 +855,30 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     0
 }
 
+/// Headless Chrome can park at 0% CPU when the machine is loaded, which wedges the gate for
+/// ever. Bound the wait and kill it; a killed shot already failed (it never wrote its frame).
+fn run_bounded(mut command: Command, limit: Duration) -> Option<std::process::ExitStatus> {
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 fn chrome_works(name: &str) -> bool {
     Command::new(name)
         .arg("--version")
@@ -843,9 +891,10 @@ fn chrome_works(name: &str) -> bool {
 
 fn chrome_binary(env_chrome: Option<&str>) -> Option<PathBuf> {
     if let Some(name) = env_chrome {
-        let path = PathBuf::from(name);
-        if path.is_file() || chrome_works(name) {
-            return Some(path);
+        // Only accept an override that actually launches; a non-browser file
+        // (e.g. /bin/false) must fall through to the SKIP visual path.
+        if chrome_works(name) {
+            return Some(PathBuf::from(name));
         }
     }
     const CANDIDATES: &[&str] = &[
@@ -1002,12 +1051,23 @@ early exit; discount gate; cost visibility; trust results\n";
     }
 
     #[test]
+    fn run_bounded_kills_a_hung_command() {
+        let ok = run_bounded(Command::new("/usr/bin/true"), Duration::from_secs(5));
+        assert!(ok.is_some_and(|s| s.success()));
+        let mut sleep = Command::new("/bin/sleep");
+        sleep.arg("30");
+        let hung = run_bounded(sleep, Duration::from_millis(200));
+        assert!(hung.is_none(), "a 30s sleep must be killed at the 200ms limit");
+    }
+
+    #[test]
     fn chrome_resolver_prefers_env_override() {
-        let tmp = std::env::temp_dir().join(format!("walsy-chrome-override-{}", std::process::id()));
-        fs::write(&tmp, b"").unwrap();
-        let found = chrome_binary(Some(tmp.to_str().unwrap()));
-        let _ = fs::remove_file(&tmp);
-        assert_eq!(found.as_deref(), Some(tmp.as_path()));
+        // The override must pass the launch check too, so it has to be a binary
+        // that actually runs; /bin/echo is not among the built-in candidates.
+        assert_eq!(
+            chrome_binary(Some("/bin/echo")).as_deref(),
+            Some(Path::new("/bin/echo"))
+        );
         assert_ne!(
             chrome_binary(Some("/no/such/chrome")).as_deref(),
             Some(Path::new("/no/such/chrome"))

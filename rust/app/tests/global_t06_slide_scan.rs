@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 const EXPECTED_SCAN_SEQUENCE: &str = "0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,14,14,15,15,16,16,17,17,18,18,19,19,20,20,21,21,22,22,23,23,24,24,25,25,26,26,27,27,28,28,29,29,30,30,31,31,32,32,33,33,34,34,35,35";
 const EXPECTED_CONTROL_SEQUENCE: &str = "34,0,1,1,0,2,3,3,2,4,5,5,4,6,7,7,6,8,9,9,8,10,11,11,10,12,13,13,12,14,15,15,14,16,17,17,16,18,19,19,18,20,21,21,20,22,23,23,22,24,25,25,24,26,27,27,26,28,29,29,28,30,31,31,30,32,33,33,32,34,35,35";
 
@@ -64,19 +66,27 @@ fn run_harness(root: &Path, control: bool) -> Value {
         _temp = TempCopy(PathBuf::new());
         source
     };
-    let url = format!("file://{}", html.display());
+    let url = common::file_url(&html);
+    // Parallel binaries share the default Chrome profile and kill each other on it.
+    let profile = std::env::temp_dir().join(format!(
+        "walsy-t06-{}-{control}",
+        std::process::id()
+    ));
     let output = Command::new(chrome())
         .args([
             "--headless",
             "--disable-gpu",
             "--no-sandbox",
+            "--no-first-run",
+            "--no-default-browser-check",
             "--allow-file-access-from-files",
             "--hide-scrollbars",
             "--window-size=900,700",
             "--virtual-time-budget=8000",
             "--dump-dom",
-            &url,
         ])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(&url)
         .output()
         .expect("run chrome harness");
     assert!(
