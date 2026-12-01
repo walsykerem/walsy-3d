@@ -278,7 +278,7 @@ fn banned_tokens_with_dotdot_separators_fail() {
 }
 
 #[test]
-fn banned_port_family_fails() {
+fn banned_family_fails() {
     for (token, desc) in [
         ("\x70ort", "p|ort"),
         ("\x70orts", "p|orts"),
@@ -351,6 +351,26 @@ fn symlink_named_target_in_tree_fails() {
         stdout(&out)
             .lines()
             .any(|l| l.starts_with("- symlink in skill tree: ")),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn non_utf8_bytes_scanned_for_banned_tokens() {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), VALID).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    // Invalid UTF-8 around a banned ASCII token: the byte scan must still catch it.
+    let mut blob = vec![0xffu8, 0xfe, b' '];
+    blob.extend_from_slice(concat!("pyt", "hon").as_bytes());
+    blob.extend_from_slice(&[b' ', 0xff]);
+    fs::write(dir.join("tests/blob.bin"), &blob).unwrap();
+    let out = check_dir(&dir);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- banned token in tests/blob.bin: pyt|hon\n",
         "{}",
         stdout(&out)
     );

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PAIRS: [(&str, &str); 2] = [
@@ -7,7 +8,8 @@ const PAIRS: [(&str, &str); 2] = [
     ("github star me", "https://github.com/walsykerem/walsy-3d"),
 ];
 const MARKER: &str = "/*__EMBEDDED_STACK__*/null";
-
+// Shipped artifacts stay inside the Rust + HTML toolchain surfaces the brand gate scans.
+const SCAN_EXT: &[&str] = &["rs", "html", "md", "toml", "json"];
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -172,9 +174,12 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
         !all.iter().any(|p| p.extension().is_some_and(|e| e == "py")),
         "shipped .py artifact outside the Rust + HTML toolchain"
     );
-    // Checker holds the banned tokens; scanning itself would always fail.
-    // Toolchain sources and docs name these terms in their own checkers; audit shipped markup only.
-    all.retain(|p| p.extension().and_then(|e| e.to_str()) == Some("html"));
+    all.retain(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| SCAN_EXT.contains(&e))
+    });
+    assert!(!all.is_empty(), "scan set is empty");
 
     // Reversed literals: the source holds no forward token for the lint to find.
     let reverse = |s: &str| s.chars().rev().collect::<String>();
@@ -186,6 +191,12 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
         .split(',')
         .map(reverse)
         .collect();
+
+    // Negative control: a synthetic banned term must be detected.
+    assert!(
+        has_word(&format!("x {} y", words[0]).to_ascii_lowercase(), &words[0]),
+        "scan must detect a synthetic banned term"
+    );
 
     let mut offenders = Vec::new();
     for path in all {
@@ -202,4 +213,33 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
         }
     }
     assert!(offenders.is_empty(), "{}", offenders.join("\n"));
+}
+
+#[test]
+fn t08_html_links_node_harness_passes() {
+    let ready = Command::new("node")
+        .arg("--version")
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if !ready {
+        eprintln!("skip: node unavailable; t08-html-links harness not executed");
+        return;
+    }
+    let out = Command::new("node")
+        .arg(root().join("tests/global/t08-html-links.html"))
+        .current_dir(root())
+        .output()
+        .expect("run t08 harness");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "harness nonzero: stdout={stdout} stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "expected a single JSON line, got {stdout:?}");
+    let value: serde_json::Value = serde_json::from_str(lines[0]).expect("harness JSON");
+    assert_eq!(value["test"], "t08-html-links");
+    assert_eq!(value["ok"], true, "harness not ok: {stdout}");
 }

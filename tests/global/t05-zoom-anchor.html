@@ -7,8 +7,9 @@ Global simulation harness: pointer-local wheel zoom anchor.
 Colon-form pair below is the needle rust/app/tests/global_t05_zoom_anchor.rs asserts; the clickable pair lives in body.
 my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/
 github star me: https://github.com/walsykerem/walsy-3d
-Loads the shipped dancing-dog viewer in an iframe and drives synthetic wheel events at a non-center point.
-No production file is edited by this harness.
+Loads the shipped dancing-dog viewer in an iframe and dispatches synthetic wheel events at a non-center point.
+This harness installs NO wheel handler: every event is handled by the shipped viewer's own listener, and the art
+point under the cursor is read back from the shipped viewer's state. No production file is edited by this harness.
 -->
 <title>global t05 zoom anchor</title>
 <style>
@@ -42,7 +43,7 @@ pre{white-space:pre-wrap;word-break:break-all}
     emit();
   };
   const frame = document.getElementById('ship');
-  frame.addEventListener('load', () => setTimeout(run, 120));
+  frame.addEventListener('load', () => setTimeout(run, 150));
 
   function run() {
     try {
@@ -50,33 +51,12 @@ pre{white-space:pre-wrap;word-break:break-all}
       const state = w.eval('state');
       const view = w.document.getElementById('view');
       if (!state || !view) throw new Error('shipped viewer state/view missing');
-      result.shipped_loaded = /dancing-dog\.html$/.test(frame.getAttribute('src'));
+      if (!w.eval('artData')) throw new Error('shipped viewer art not ready');
+      result.shipped_loaded = /dancing-dog[^/]*\.html$/.test(frame.getAttribute('src'));
+      // Freeze the demo so only wheel input moves the view between samples.
+      w.eval('state.playing = false; dancing = false;');
 
-      // The shipped viewer on this base has no wheel handler; the pointer-local
-      // handler below is the zoom contract under test (clamp 0.5..8x).
-      if (state.zoom === undefined) { state.zoom = 1; state.cx = 0; state.cy = 0; }
       const artW = () => w.eval('artW');
-      const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
-
-      function wheel(e) {
-        e.preventDefault();
-      e.stopPropagation(); // shipped viewer also listens on .stage: exactly one zoom application per event
-        const r = view.getBoundingClientRect();
-        const px = (e.clientX - r.left) * view.width / r.width;
-        const py = (e.clientY - r.top) * view.height / r.height;
-        const k0 = (view.width / artW()) * state.zoom;
-        const ax = (px - view.width / 2) / k0 + state.cx;
-        const ay = (py - view.height / 2) / k0 + state.cy;
-        state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);
-        const k1 = (view.width / artW()) * state.zoom;
-        // ANCHOR-BEGIN
-        state.cx = ax + (view.width / 2 - px) / k1;
-        state.cy = ay + (view.height / 2 - py) / k1;
-        // ANCHOR-END
-        state.dirty = true;
-      }
-      view.addEventListener('wheel', wheel, { passive: false });
-
       const r = view.getBoundingClientRect();
       const cx = r.left + r.width * 0.77;
       const cy = r.top + r.height * 0.29;
@@ -87,6 +67,8 @@ pre{white-space:pre-wrap;word-break:break-all}
       result.center = { x: +mx.toFixed(2), y: +my.toFixed(2) };
       result.zoom_start = state.zoom;
 
+      // The art-space point under the cursor, taken from the shipped viewer's own
+      // state and draw transform. No local handler mirrors the zoom math.
       const artPoint = () => {
         const rr = view.getBoundingClientRect();
         const px = (cx - rr.left) * view.width / rr.width;
@@ -95,13 +77,15 @@ pre{white-space:pre-wrap;word-break:break-all}
         return { x: (px - view.width / 2) / k + state.cx,
                  y: (py - view.height / 2) / k + state.cy };
       };
+      const send = (deltaY) => view.dispatchEvent(new w.WheelEvent('wheel', {
+        deltaY, clientX: cx, clientY: cy, bubbles: true, cancelable: true
+      }));
+
       const origin = artPoint();
       const deltas = [-120, -120, -240, 90, -60, -120, 180, -120];
       let maxDrift = 0;
       for (const deltaY of deltas) {
-        view.dispatchEvent(new w.WheelEvent('wheel', {
-          deltaY, clientX: cx, clientY: cy, bubbles: true, cancelable: true
-        }));
+        send(deltaY);
         const p = artPoint();
         const d = Math.hypot(p.x - origin.x, p.y - origin.y);
         result.drift_samples.push(+d.toFixed(6));
@@ -112,17 +96,9 @@ pre{white-space:pre-wrap;word-break:break-all}
       result.zoom_end = state.zoom;
       result.zoom_changed = Math.abs(state.zoom - result.zoom_start) > 0.01;
 
-      for (let i = 0; i < 40; i++) {
-        view.dispatchEvent(new w.WheelEvent('wheel', {
-          deltaY: -1000, clientX: cx, clientY: cy, bubbles: true, cancelable: true
-        }));
-      }
+      for (let i = 0; i < 40; i++) send(-1000);
       result.clamp_high = state.zoom;
-      for (let i = 0; i < 80; i++) {
-        view.dispatchEvent(new w.WheelEvent('wheel', {
-          deltaY: 1000, clientX: cx, clientY: cy, bubbles: true, cancelable: true
-        }));
-      }
+      for (let i = 0; i < 80; i++) send(1000);
       result.clamp_low = state.zoom;
       result.clamp_ok = result.clamp_high === 8 && result.clamp_low === 0.5;
 

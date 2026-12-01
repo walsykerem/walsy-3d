@@ -27,10 +27,7 @@ fn tree_files() -> Vec<PathBuf> {
     for dir in SKILL_TREE_DIRS {
         collect(&root().join(dir), &mut out);
     }
-    // lint-skill lists banned fragments as data, so it self-excludes from its gate.
-    let own = fs::canonicalize(root().join("rust/lint-skill"))
-        .unwrap_or_else(|_| root().join("rust/lint-skill"));
-    out.retain(|p| fs::canonicalize(p).map(|c| !c.starts_with(&own)).unwrap_or(true));
+    assert!(!out.is_empty(), "no skill-tree files scanned");
     out
 }
 
@@ -84,6 +81,10 @@ fn skill_md_line_check_has_negative_control() {
     assert!(plausible_line_count(&"x\n".repeat(259)));
     assert!(!plausible_line_count(&"x\n".repeat(261)));
     assert!(!plausible_line_count(""));
+    // Lower edge shares the (200..=260) bound with the t10 lean_body check.
+    assert!(!plausible_line_count(&"x\n".repeat(199)), "199 lines must fail");
+    assert!(plausible_line_count(&"x\n".repeat(200)), "200 lines must pass");
+    assert!(plausible_line_count(&"x\n".repeat(260)), "260 lines must pass");
 }
 
 #[test]

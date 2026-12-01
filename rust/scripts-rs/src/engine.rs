@@ -88,6 +88,10 @@ fn round_even(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
 
+// Mirror the CLI caps in rust/app/src/units/scripts.rs (MAX_DIM / MAX_SLICES).
+const MAX_DIM: usize = 10_000;
+const MAX_SLICES: usize = 128;
+
 fn ratio_round(numerator: usize, denominator: usize) -> usize {
     let d = denominator.max(1);
     let q = numerator / d;
@@ -1143,8 +1147,17 @@ pub fn views_to_slices(
     // depth to the top view's rows, which differs from N whenever the trimmed
     // faces disagree by a pixel.
     if wanted != raw_height || slices.is_some_and(|n| n > 0) {
+        // Bound derived size before resize allocates rows*cols*4 bytes; a small
+        // crafted sheet can otherwise request hundreds of GB. The wanted guard
+        // also keeps wanted*side.cols from overflowing.
+        if wanted > MAX_SLICES {
+            return Err("derived slices too large".into());
+        }
         length = ratio_round(wanted * side.cols, side.rows).max(4);
         width = ratio_round(length * views[0].cols, views[0].rows).max(4);
+        if length > MAX_DIM || width > MAX_DIM {
+            return Err("derived slices too large".into());
+        }
         depth = wanted;
         views[0] = resize(&views[0], width as i64, length as i64);
         side = resize(&side, length as i64, depth as i64);
@@ -1253,7 +1266,10 @@ fn paint_stack(
         let rise = z as f64 * spacing;
         if squash == 0.0 {
             let py = round_even(base_y as f64 - rise).clamp(0, canvas_h as i64 - 1) as usize;
-            // Collapse every source pixel onto the horizontal screen axis.
+            // Collapse every source pixel onto the horizontal screen axis, keeping
+            // the nearest-to-camera row per column. Camera depth is u*sine+v*cosine,
+            // so at cos<0 (angles 90..270) the near row is min sy, not max sy.
+            let mut best = vec![f64::NEG_INFINITY; canvas_w];
             for sy in 0..h {
                 for sx in 0..w {
                     let p = vol.at(z, sy, sx);
@@ -1265,7 +1281,11 @@ fn paint_stack(
                     let dx = u * cosine - v * sine;
                     let px = centre_x + dx.floor() as i64;
                     if px >= 0 && px < canvas_w as i64 {
-                        body.paint(py, px as usize, p);
+                        let depth = u * sine + v * cosine;
+                        if depth >= best[px as usize] {
+                            best[px as usize] = depth;
+                            body.paint(py, px as usize, p);
+                        }
                     }
                 }
             }
@@ -1987,21 +2007,86 @@ mod tests {
     }
 
     #[test]
-    fn edge_on_keeps_off_center_source_pixels() {
-        let colour = |z: usize| serde_json::json!([40 + 40 * z, 90, 160, 255]);
+    fn edge_on_occlusion_uses_camera_depth() {
+        // h=3, w=1, one column: row 0 red (near at 180°), row 2 blue (near at 0°).
+        let red = serde_json::json!([220, 40, 40, 255]);
+        let blue = serde_json::json!([40, 40, 220, 255]);
         let clear = serde_json::json!([0, 0, 0, 0]);
-        let vol = serde_json::json!((0..4).map(|z| {
-            (0..4).map(|y| {
-                serde_json::json!((0..8).map(|_| if y == 0 { colour(z) } else { clear.clone() })
-                    .collect::<Vec<_>>())
-            }).collect::<Vec<_>>()
-        }).collect::<Vec<_>>());
-        let rendered = super::render_stack_at_elevation(vol, 0.0, 0.0, false, false)
-            .expect("edge-on render");
-        let text = rendered.to_string();
-        for z in 0..4 {
-            assert!(text.contains(&colour(z).to_string()), "slice {z} disappeared");
+        let vol = serde_json::json!([[
+            [red.clone()],
+            [clear.clone()],
+            [blue.clone()],
+        ]]);
+        let pixel = |angle: f64, y: usize, x: usize| -> serde_json::Value {
+            let rendered =
+                super::render_stack_at_elevation(vol.clone(), angle, 0.0, false, false)
+                    .expect("edge-on render");
+            rendered[y][x].clone()
+        };
+        // cos(180°)=-1, so the nearest row is min sy: row 0 (red) must win the
+        // shared column and the farther blue must not overwrite it.
+        assert_eq!(pixel(180.0, 10, 12), red, "180°: nearest red overwritten");
+        assert_ne!(pixel(180.0, 10, 12), blue, "180°: far blue leaked over red");
+        // cos(0°)=1, so the nearest row is max sy: row 2 (blue) wins.
+        assert_eq!(pixel(0.0, 10, 12), blue, "0°: nearest blue overwritten");
+        // Harden: two opaque rows that DO share one screen column at 180° (the
+        // spec volume above splits them across px 11/12 because sin(π)≈1.2e-16).
+        // Row 0 red is nearer (depth +1) than row 1 blue (depth 0); the old
+        // last-writer-wins loop painted blue here.
+        let stacked = serde_json::json!([[
+            [red.clone()],
+            [blue.clone()],
+            [clear.clone()],
+        ]]);
+        let rendered = super::render_stack_at_elevation(stacked, 180.0, 0.0, false, false)
+            .expect("stacked edge-on render");
+        assert_eq!(rendered[10][12], red, "180°: far row overwrote the near row");
+    }
+
+    #[test]
+    fn oversized_derived_slices_are_rejected() {
+        // Four reading-order strips: top 90x5, side 200 tall, front/back fillers.
+        let clear = serde_json::json!([0, 0, 0, 0]);
+        let ink = serde_json::json!([128, 128, 128, 255]);
+        let rects = [
+            (10usize, 10usize, 5usize, 90usize),
+            (70, 10, 6, 200),
+            (10, 230, 30, 30),
+            (50, 230, 30, 30),
+        ];
+        let mut rows = Vec::new();
+        for y in 0..300usize {
+            let mut row = Vec::new();
+            for x in 0..130usize {
+                let filled = rects
+                    .iter()
+                    .any(|&(rx, ry, rw, rh)| x >= rx && x < rx + rw && y >= ry && y < ry + rh);
+                row.push(if filled { ink.clone() } else { clear.clone() });
+            }
+            rows.push(serde_json::Value::Array(row));
         }
+        let sheet = serde_json::Value::Array(rows);
+        let carve = |slices: Option<i64>| {
+            super::views_to_slices(
+                sheet.clone(),
+                slices,
+                "down".into(),
+                "left".into(),
+                "reading".into(),
+                24,
+                0.2,
+                70,
+                28,
+                false,
+            )
+        };
+        // Some(0) is the native path: top view stays 90 rows x 5 cols.
+        let native = carve(Some(0)).expect("native carve");
+        let top = native[1][0].as_array().expect("top view");
+        assert_eq!(top.len(), 90, "native height keeps 90 rows");
+        assert_eq!(top[0].as_array().expect("row").len(), 5, "keeps 5 cols");
+        // The sheet's native height (200) exceeds MAX_SLICES → rejected.
+        assert!(carve(Some(200)).is_err(), "200 slices must be rejected");
     }
 
     #[test]

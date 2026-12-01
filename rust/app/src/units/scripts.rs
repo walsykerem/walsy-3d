@@ -15,7 +15,7 @@ const NAME: &str = "views_to_slices";
 
 const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, render, negative control and timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML harnesses\n                        (require node + Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
 
 const MAX_DIM: usize = 10_000;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
@@ -208,13 +208,11 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 let n: i64 = value
                     .parse()
                     .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
-                if n > MAX_SLICES {
+                if !(0..=MAX_SLICES).contains(&n) {
                     return Err(format!(
                         "argument {flag}: out of range: '{value}' (max {MAX_SLICES})"
                     ));
                 }
-                usize::try_from(n)
-                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
                 o.slices = Some(n);
             }
             "--walsy-top-nose" => {
@@ -726,7 +724,7 @@ struct PipelineRow {
     status: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 26] = [
+const PIPELINE_TESTS: [&str; 28] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
@@ -746,6 +744,8 @@ const PIPELINE_TESTS: [&str; 26] = [
     "global_t07_projection",
     "global_t08_html_links",
     "global_t10_gate_chain",
+    "global_t12_viewer_keys",
+    "global_t12_viewer_script_drift",
     "global_t_apple_sheet",
     "global_t_grape",
     "global_t_pear",
@@ -1003,20 +1003,27 @@ fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
     serde_json::from_str(json).map_err(|e| format!("gesture harness bad result: {e}"))
 }
 
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     a6_contract(root)?;
     let links = a6_node(root, "global_a6_links", log)?;
     let payload = a6_node(root, "global_a6_payload", log)?;
-    let dir = std::env::temp_dir().join(format!(
+    let dir = TempDir(std::env::temp_dir().join(format!(
         "walsy-a6-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos()
-    ));
-    let positive = a6_chrome(root, false, &dir)?;
-    let negative = a6_chrome(root, true, &dir)?;
+    )));
+    let positive = a6_chrome(root, false, &dir.0)?;
+    let negative = a6_chrome(root, true, &dir.0)?;
     log.push_str(&format!(
         "=== global_a6_gesture ===\npositive: {positive}\nnegative: {negative}\n"
     ));
@@ -1049,7 +1056,6 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
             "gesture negative control did not drift: {negative_drift}px"
         ));
     }
-    let _ = fs::remove_dir_all(&dir);
     Ok(format!(
         "links/payload negativeControl=PASS (pairs={}, keys={}); gesture NEGATIVE=true -> ok=false, drift {negative_drift}px (positive {drift}px)",
         links.get("pairs").and_then(Value::as_u64).unwrap_or(0),
@@ -1400,7 +1406,16 @@ mod tests {
         assert_eq!(o.slices, Some(0));
         let args = raw(&["sheet", "out", "--walsy-slices", "-1"]);
         let refs: Vec<&OsString> = args.iter().collect();
-        assert!(parse(&refs).is_err());
+        assert_eq!(
+            parse(&refs).err().as_deref(),
+            Some("argument --walsy-slices: out of range: '-1' (max 128)")
+        );
+        let args = raw(&["sheet", "out", "--walsy-slices", "129"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err().as_deref(),
+            Some("argument --walsy-slices: out of range: '129' (max 128)")
+        );
         let args = raw(&["sheet", "out", "--walsy-slices", "9223372036854775807"]);
         let refs: Vec<&OsString> = args.iter().collect();
         assert!(parse(&refs).is_err());

@@ -1,25 +1,39 @@
 use serde_json::{Value, json};
 use std::{
     env,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 const PROTOCOL: &str = "2024-11-05";
+const MAX_LINE: usize = 1 << 20;
+
+enum Message {
+    Eof,
+    TooLong,
+    Bytes(Vec<u8>),
+}
 
 fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
-    for line in stdin.lock().lines() {
+    let mut input = stdin.lock();
+    loop {
         // Non-UTF-8 input must not kill the server: report it and keep reading.
-        let reply = match line {
-            Ok(line) if line.trim().is_empty() => continue,
-            Ok(line) => match serde_json::from_str::<Value>(&line) {
-                Ok(request) => handle(request),
+        // A hard I/O error is fatal for the stdin pipe, so stop instead of spinning.
+        let reply = match read_message(&mut input) {
+            Message::Eof => break,
+            Message::TooLong => Some(error(Value::Null, -32700, "Parse error")),
+            Message::Bytes(bytes) => match std::str::from_utf8(&bytes) {
                 Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+                Ok(line) if line.trim().is_empty() => continue,
+                Ok(line) => match serde_json::from_str::<Value>(line) {
+                    Ok(request) => handle(request),
+                    Err(_) => Some(error(Value::Null, -32700, "Parse error")),
+                },
             },
-            Err(_) => Some(error(Value::Null, -32700, "Parse error")),
         };
         if let Some(reply) = reply {
             let mut encoded = serde_json::to_string(&reply).unwrap();
@@ -28,6 +42,30 @@ fn main() {
             let _ = stdout.flush();
         }
     }
+}
+
+/// One line, but never more than `MAX_LINE` bytes in memory.
+fn read_message(input: &mut impl BufRead) -> Message {
+    let mut buf = Vec::new();
+    if (&mut *input).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf).is_err() {
+        return Message::Eof;
+    }
+    if buf.is_empty() {
+        return Message::Eof;
+    }
+    if buf.len() > MAX_LINE {
+        // Discard the rest of the oversized line in bounded chunks.
+        let mut chunk = [0u8; 4096];
+        loop {
+            match input.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) if chunk[..n].contains(&b'\n') => break,
+                Ok(_) => {}
+            }
+        }
+        return Message::TooLong;
+    }
+    Message::Bytes(buf)
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -56,10 +94,75 @@ fn handle(request: Value) -> Option<Value> {
             "serverInfo": {"name": "walsy-mcp", "version": "0.1.0"}
         }),
         "tools/list" => json!({"tools": tools()}),
-        "tools/call" => return Some(json!({"jsonrpc":"2.0","id":id,"result":call(&request)})),
+        "tools/call" => {
+            let params = request.get("params");
+            let name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
+            let args = params.and_then(|p| p.get("arguments"));
+            let Some(name) = name else {
+                return Some(error(id, -32602, "Invalid params: missing tool name"));
+            };
+            let Some(tool) = tools().into_iter().find(|tool| tool["name"] == name) else {
+                return Some(error(id, -32602, "Invalid params: unknown tool"));
+            };
+            let Some(args) = args.filter(|value| value.is_object()) else {
+                return Some(error(id, -32602, "Invalid params: arguments must be an object"));
+            };
+            if let Err(detail) = validate(&tool["inputSchema"], args) {
+                let message = format!("Invalid params: {detail}");
+                return Some(error(id, -32602, &message));
+            }
+            return Some(json!({"jsonrpc":"2.0","id":id,"result":call(name, args)}));
+        }
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+
+// Invalid tool names and arguments are protocol errors (-32602), so a strict
+// MCP client sees the fault instead of a tool-level isError result.
+fn validate(schema: &Value, args: &Value) -> Result<(), String> {
+    if let Some(required) = schema["required"].as_array() {
+        for key in required {
+            let name = key.as_str().unwrap_or_default();
+            if args.get(name).is_none_or(Value::is_null) {
+                return Err(format!("missing argument: {name}"));
+            }
+        }
+    }
+    let Some(properties) = schema["properties"].as_object() else {
+        return Ok(());
+    };
+    for (name, spec) in properties {
+        let Some(value) = args.get(name).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        match spec["type"].as_str() {
+            Some("string") if !value.is_string() => return Err(format!("not a string: {name}")),
+            Some("integer") if value.as_i64().is_none() => {
+                return Err(format!("not an integer: {name}"));
+            }
+            Some("number") if value.as_f64().is_none() => {
+                return Err(format!("not a number: {name}"));
+            }
+            _ => {}
+        }
+        if let Some(allowed) = spec["enum"].as_array() {
+            if !allowed.contains(value) {
+                return Err(format!("invalid {name}: {value}"));
+            }
+        }
+        if let Some(min) = spec["minimum"].as_i64() {
+            if value.as_i64().is_none_or(|number| number < min) {
+                return Err(format!("out of range {name}: {value}"));
+            }
+        }
+        if let Some(max) = spec["maximum"].as_i64() {
+            if value.as_i64().is_none_or(|number| number > max) {
+                return Err(format!("out of range {name}: {value}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn tools() -> Vec<Value> {
@@ -123,19 +226,13 @@ fn tools() -> Vec<Value> {
     ]
 }
 
-fn call(request: &Value) -> Value {
-    let params = request.get("params");
-    let name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
-    let args = params.and_then(|p| p.get("arguments"));
-    let outcome = match (name, args) {
-        (Some(name), Some(args)) if args.is_object() => match name {
-            "walsy_carve" => carve(args),
-            "walsy_preview" => artifact(args, "--walsy-preview", "preview"),
-            "walsy_viewer" => artifact(args, "--walsy-html", "viewer"),
-            "walsy_lint" => lint(args),
-            _ => Err(format!("unknown tool: {name}")),
-        },
-        _ => Err("missing tool name or arguments".to_owned()),
+fn call(name: &str, args: &Value) -> Value {
+    let outcome = match name {
+        "walsy_carve" => carve(args),
+        "walsy_preview" => artifact(args, "--walsy-preview", "preview"),
+        "walsy_viewer" => artifact(args, "--walsy-html", "viewer"),
+        "walsy_lint" => lint(args),
+        _ => Err(format!("unknown tool: {name}")),
     };
     let (text, is_error) = match outcome {
         Ok(text) => (text, false),
@@ -173,12 +270,61 @@ fn artifact_ok(path: &str) -> Result<u64, String> {
     Ok(meta.len())
 }
 
-fn run(binary: &Path, args: &[String]) -> Result<(bool, String), String> {
-    let output = Command::new(binary)
+/// Helper deadline; overridable so tests can prove the timeout path cheaply.
+fn timeout() -> Duration {
+    env::var("WALSY_MCP_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(180))
+}
+
+fn helper_error(label: &str, stderr: &str) -> String {
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        format!("{label} helper failed")
+    } else {
+        format!("{label} helper failed: {detail}")
+    }
+}
+
+fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String> {
+    let mut child = Command::new(binary)
         .args(args)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
-    Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
+    let deadline = Instant::now() + timeout();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{} timed out after {}ms",
+                    binary.display(),
+                    timeout().as_millis()
+                ));
+            }
+            Err(e) => return Err(format!("cannot run {}: {e}", binary.display())),
+        }
+    }
+    // shortcut: helpers print a few lines, well under the 64 KiB pipe buffer,
+    // so a helper that floods stdout would stall until the deadline. Upgrade to a
+    // reader thread only if a helper ever streams large output.
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
+    Ok((
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
 }
 
 fn summary(stdout: &str) -> String {
@@ -200,12 +346,8 @@ fn carve(args: &Value) -> Result<String, String> {
         }
     }
     let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
-    let mut argv = if compose.is_some() {
-        vec![out.clone()]
-    } else {
-        vec![sheet, out.clone()]
-    };
-    if let Some(kind) = compose {
+    let mut argv = Vec::new();
+    if let Some(kind) = compose.clone() {
         argv.push("--walsy-compose".to_owned());
         argv.push(kind);
     }
@@ -237,9 +379,15 @@ fn carve(args: &Value) -> Result<String, String> {
         argv.push("--walsy-html".to_owned());
         argv.push(path.clone());
     }
-    let (ok, stdout) = run(&binary, &argv)?;
+    // Flags first, then `--`, so a positional that looks like a flag stays positional.
+    argv.push("--".to_owned());
+    if compose.is_none() {
+        argv.push(sheet);
+    }
+    argv.push(out.clone());
+    let (ok, stdout, stderr) = run(&binary, &argv)?;
     if !ok {
-        return Err("carve helper failed".to_owned());
+        return Err(helper_error("carve", &stderr));
     }
     let bytes = artifact_ok(&out)?;
     let mut details = vec![format!("strip {out} ({bytes} bytes)")];
@@ -252,17 +400,31 @@ fn carve(args: &Value) -> Result<String, String> {
     Ok(format!("{}; {}", summary(&stdout), details.join("; ")))
 }
 
+/// Removes a scratch file even if the helper is killed mid-call.
+struct Scratch(String);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn artifact(args: &Value, flag: &str, label: &str) -> Result<String, String> {
     let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
     let sheet = text_arg(args, "sheet")?;
     let out = text_arg(args, "out")?;
     let scratch = env::temp_dir().join(format!("walsy-mcp-{}-{label}.png", std::process::id()));
-    let scratch = scratch.to_string_lossy().into_owned();
-    let argv = vec![sheet, scratch.clone(), flag.to_owned(), out.clone()];
-    let (ok, _) = run(&binary, &argv)?;
-    let _ = std::fs::remove_file(&scratch);
+    let _scratch = Scratch(scratch.to_string_lossy().into_owned());
+    let argv = vec![
+        flag.to_owned(),
+        out.clone(),
+        "--".to_owned(),
+        sheet,
+        _scratch.0.clone(),
+    ];
+    let (ok, _, stderr) = run(&binary, &argv)?;
     if !ok {
-        return Err(format!("{label} helper failed"));
+        return Err(helper_error(label, &stderr));
     }
     let bytes = artifact_ok(&out)?;
     Ok(format!("{label} {out} ({bytes} bytes)"))
@@ -274,9 +436,9 @@ fn lint(args: &Value) -> Result<String, String> {
         return Err(format!("invalid mode: {mode}"));
     }
     let binary = helper("WALSY_LINT", "../lint-skill/target/release/lint-skill")?;
-    let (ok, _) = run(&binary, &[mode.clone()])?;
+    let (ok, _, stderr) = run(&binary, &[mode.clone()])?;
     if !ok {
-        return Err(format!("lint {mode} failed"));
+        return Err(helper_error(&format!("lint {mode}"), &stderr));
     }
     Ok(format!("lint {mode} helper completed"))
 }
@@ -353,15 +515,38 @@ mod tests {
 
     #[test]
     fn invalid_calls_return_errors_without_helpers() {
-        let unknown = call(&json!({"params":{"name":"nope","arguments":{}}}));
-        assert_eq!(unknown["isError"], true);
-        assert_eq!(unknown["content"][0]["text"], "unknown tool: nope");
-        let missing = call(&json!({"params":{"name":"walsy_carve"}}));
-        assert_eq!(missing["isError"], true);
-        assert_eq!(missing["content"][0]["text"], "missing tool name or arguments");
+        for request in [
+            json!({"params":{"name":"nope","arguments":{}}}),
+            json!({"params":{"name":"walsy_carve"}}),
+            json!({"params":{"name":"walsy_carve","arguments":[]}}),
+            json!({"params":{"name":7,"arguments":{}}}),
+        ] {
+            let reply = handle(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":request["params"]})).unwrap();
+            assert_eq!(reply["error"]["code"], -32602, "reply {reply}");
+            assert!(reply.get("result").is_none());
+        }
         assert_eq!(text_arg(&json!({}), "sheet").unwrap_err(), "missing string argument: sheet");
         assert_eq!(text_arg(&json!({"sheet":""}), "sheet").unwrap_err(), "missing string argument: sheet");
         assert_eq!(lint(&json!({"mode":"bogus"})).unwrap_err(), "invalid mode: bogus");
+    }
+
+    #[test]
+    fn validate_rejects_schema_violations() {
+        let schema = tools().into_iter().find(|t| t["name"] == "walsy_carve").unwrap()["inputSchema"].clone();
+        let good = json!({"sheet":"in.png","out":"out.png","side_nose":"right","slices":128});
+        assert!(validate(&schema, &good).is_ok());
+        let cases = [
+            (json!({"sheet":"in.png"}), "missing argument: out"),
+            (json!({"sheet":"in.png","out":"out.png","side_nose":"middle"}), "invalid side_nose: \"middle\""),
+            (json!({"sheet":"in.png","out":"out.png","slices":129}), "out of range slices: 129"),
+            (json!({"sheet":"in.png","out":"out.png","slices":-1}), "out of range slices: -1"),
+            (json!({"sheet":"in.png","out":"out.png","slices":1.5}), "not an integer: slices"),
+            (json!({"sheet":7,"out":"out.png"}), "not a string: sheet"),
+            (json!({"sheet":"in.png","out":"out.png","shade":"dark"}), "not a number: shade"),
+        ];
+        for (args, expected) in cases {
+            assert_eq!(validate(&schema, &args).unwrap_err(), expected, "args {args}");
+        }
     }
 
     #[test]

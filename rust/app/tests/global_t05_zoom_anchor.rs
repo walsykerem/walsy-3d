@@ -6,7 +6,6 @@ use std::process::{Command, Stdio};
 
 const LINKEDIN: &str = "my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/";
 const GITHUB: &str = "github star me: https://github.com/walsykerem/walsy-3d";
-const ANCHOR: &str = "        state.cx = ax + (view.width / 2 - px) / k1;\n        state.cy = ay + (view.height / 2 - py) / k1;\n";
 const SHIPPED_ANCHOR: &str = "  state.cx = ax + (view.width / 2 - px) / k1;\n  state.cy = ay + (view.height / 2 - py) / k1;\n";
 const SHIPPED_ZOOM: &str = "state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);";
 const FRAME_SRC: &str = "src=\"../../examples/dancing-dog/dancing-dog.html\"";
@@ -99,12 +98,14 @@ fn global_t05_zoom_anchor() {
     let source = fs::read_to_string(&harness).expect("read harness");
     assert!(source.contains(LINKEDIN), "missing exact linkedin pair");
     assert!(source.contains(GITHUB), "missing exact github pair");
-    assert!(source.contains(ANCHOR), "missing pointer-anchor block");
+    assert!(
+        !source.contains("function wheel(e)") && !source.contains("addEventListener('wheel'"),
+        "harness must not install its own wheel handler: the shipped viewer must handle every event"
+    );
+    assert!(source.contains(FRAME_SRC), "harness must load the shipped viewer");
 
-    // The harness installs its own wheel handler, so the behavioural drift test alone
-    // passes even if the shipped viewer has no zoom handler. Pin the shipped source.
-    let viewer = fs::read_to_string(root.join("examples/dancing-dog/dancing-dog.html"))
-        .expect("read shipped viewer");
+    let shipped_path = root.join("examples/dancing-dog/dancing-dog.html");
+    let viewer = fs::read_to_string(&shipped_path).expect("read shipped viewer");
     assert!(
         viewer.contains("els.stage.addEventListener('wheel'"),
         "shipped viewer lost its wheel zoom handler"
@@ -131,12 +132,19 @@ fn global_t05_zoom_anchor() {
     assert!(as_bool(&positive, "ok"), "positive result not ok: {positive}");
     eprintln!("positive max drift: {drift}px");
 
-    // Negative control: temp copy swaps the pointer re-anchor for center zoom.
-    let shipped = file_url(&root.join("examples/dancing-dog/dancing-dog.html"));
+    // Negative control: a copy of the SHIPPED viewer whose pointer re-anchor is a no-op.
+    // The shipped wheel handler still zooms, so the art point under the cursor drifts.
+    let mutant = tmp.join("dancing-dog-negative.html");
+    let mutated = viewer.replace(
+        SHIPPED_ANCHOR,
+        "  state.cx = state.cx; // center zoom\n  state.cy = state.cy; // center zoom\n",
+    );
+    assert_ne!(mutated, viewer, "shipped anchor replacement failed");
+    fs::write(&mutant, &mutated).expect("write mutated viewer");
+
     let negative_html = source
         .replace("const NEGATIVE = false;", "const NEGATIVE = true;")
-        .replace(ANCHOR, "        state.cx = state.cx; // center zoom\n        state.cy = state.cy; // center zoom\n")
-        .replace(FRAME_SRC, &format!("src=\"{shipped}\""));
+        .replace(FRAME_SRC, &format!("src=\"{}\"", file_url(&mutant)));
     assert_ne!(negative_html, source, "negative control replacement failed");
     let negative_path = tmp.join("t05-zoom-anchor-negative.html");
     fs::write(&negative_path, &negative_html).expect("write negative copy");

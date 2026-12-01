@@ -7,7 +7,7 @@ cargo build --offline --release --manifest-path rust/cli/Cargo.toml
 rust/cli/target/release/walsy-cli --walsy-gates
 ```
 
-Bare invocation prints the reference: every long flag uses the `--walsy-` prefix. Global tests run before `check` / `verify`.
+Bare invocation prints the reference: every long flag uses the `--walsy-` prefix. Global tests run before `check`; `--walsy-verify` runs `lint verify` alone.
 
 | Mode | Effect |
 | --- | --- |
@@ -16,9 +16,9 @@ Bare invocation prints the reference: every long flag uses the `--walsy-` prefix
 | `--walsy-verify` | Runs `lint verify` on the pinned `CARGO_TARGET_DIR` |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | Runs the preset in `<dir>`; report at `<dir>/autopipeline-report.md` |
 
-`--walsy-autorun <dir>` is required with `--walsy-pipeline`; split and inline argument forms both work.
+`--walsy-autorun <dir>` is required with `--walsy-pipeline`; split and inline argument forms both work. `--walsy-pipeline <preset>` takes a carve preset from `rust/scripts-rs/src/compose.rs` (`PRESETS`), matching the `views_to_slices --walsy-compose` list in order: `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`.
 
-Gates (`rust/cli/src/main.rs`): `TESTS: [&str; 26]` = global_a1_cli_contract, global_a1_pipeline_index, global_a1_global_html, global_a1_skill_gate, global_a1_autopipeline_gates, global_a2_front_back_mirror, global_a2_side_nose, global_a2_slices_max, global_a2_slices_one, global_a2_slices_zero, global_t01_payload_contract, global_t02_slice_contract, global_t03_dog_parity, global_t04_turntable, global_t05_zoom_anchor, global_t06_slide_scan, global_t07_projection, global_t08_html_links, global_t10_gate_chain, global_t_apple_sheet, global_t_grape, global_t_pear, global_f01_slide_scan_regression, global_f02_zoom_anchor_regression, global_f03_projection_regression, global_f04_html_links_regression; plus `rust/mcp/Cargo.toml::global_t11_mcp_protocol`, `rust/lint-skill/Cargo.toml::global_t09_lint_negative`; then `html_harnesses` (contract check, Node `global_a6_links` + `global_a6_payload`, headless Chrome gesture positive and negative control, drift ≤ 1 px); then `lint check`. All cargo calls are `--offline -q`; exit 0 = pass, 1 = fail. `html_harnesses` needs `node` and a Chrome-family browser on `PATH`.
+Gates (`rust/cli/src/main.rs`): `TESTS: [&str; 26]` = global_a1_cli_contract, global_a1_pipeline_index, global_a1_global_html, global_a1_skill_gate, global_a1_autopipeline_gates, global_a2_front_back_mirror, global_a2_side_nose, global_a2_slices_max, global_a2_slices_one, global_a2_slices_zero, global_t01_payload_contract, global_t02_slice_contract, global_t03_dog_parity, global_t04_turntable, global_t05_zoom_anchor, global_t06_slide_scan, global_t07_projection, global_t08_html_links, global_t10_gate_chain, global_t_apple_sheet, global_t_grape, global_t_pear, global_f01_slide_scan_regression, global_f02_zoom_anchor_regression, global_f03_projection_regression, global_f04_html_links_regression; plus `rust/mcp/Cargo.toml::global_t11_mcp_protocol`, `rust/lint-skill/Cargo.toml::global_t09_lint_negative`; then `html_harnesses` (contract check, Node `global_a6_links` + `global_a6_payload`, headless Chrome gesture positive and negative control, drift ≤ 1 px); then `lint check`. All cargo calls are `--offline -q`; exit 0 = pass, 1 = fail. `html_harnesses` needs `node` and a Chrome-family browser: `WALSY_CHROME`, else found on `PATH` or in `/Applications` (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
 
 Environment overrides: `WALSY_ROOT` (repo root, else parents of `CARGO_MANIFEST_DIR`), `WALSY_CLI`, `WALSY_LINT`, `WALSY_CHROME` (Chrome binary for the gesture harness; else auto-detect), `CARGO_TARGET_DIR` (default `<root>/env/walsy-cli-target`). Helpers resolve env override → source `rust/<crate>/target/release/<bin>` → shipped `env/skill-builds/<crate>/target/release/<bin>`.
 

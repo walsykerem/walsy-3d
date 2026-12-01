@@ -209,10 +209,10 @@ Do not guess these:
 - **Heading:** sheet front points down (+y), so `turn = atan2(vy, vx) - PI / 2`. Other native axes: `+x` → `atan2(vy, vx)`; `-y` → `atan2(vy, vx) + PI / 2`. Seafloor crawler nose +y; deep manta nose +x; submerged dolphin nose -y. Verify each strip's axis visually before binding.
 - **Y-sort whole stacks by ground point.** Never interleave slices of two objects. Bake static stacks at load: 200 trees × 30 slices is 6,000 draws a frame.
 - **Entrances** animate slices, not opacity fades: slice-bloom bottom-to-top with a ground ring; extend the reveal frontier to `count + width` before returning `null`, or top slices snap in. Glide airborne/waterborne stacks along a travel arc. Use continuous camera moves, not defocus cuts.
-- **Sway/tilt:** anchored props offset each slice by `sin(t*freq - z*wave + phase)*amp*(z/(count-1))²`; leaping creatures and rolling hulls offset `(xOffsets, yOffsets)` by `(z - centerZ)*sin(pitchAngle)`.
+- **Sway/tilt:** anchored props offset each slice by `sin(t*freq - z*wave + phase)*amp*(z/(count-1))2`; leaping creatures and rolling hulls offset `(xOffsets, yOffsets)` by `(z - centerZ)*sin(pitchAngle)`.
 - **Underwater:** Beer-Lambert desaturation toward the water hue; soften or omit hard outlines; heave/pitch/roll from a damped spring-mass response to the wave field.
 - **Articulated strips:** dolphin fluke, manta wings, fish tail, bird wings; frames `f0..fN-1` with identical `(w, h, count)`, same pivot `(w - 1) * 0.5, (h - 1) * 0.5`, Z headroom 18–20 where 12–16 clips, frame chosen by deterministic physical phase.
-- **Spheres:** `R_z = R_xy * sqrt(1 - squash²) / spacing` for an exact circle; store albedo only, apply a world-space terminator at blit; draw ring particles with `y_local < 0` before the stack, `y_local >= 0` after, eclipsing those in the shadow cone.
+- **Spheres:** `R_z = R_xy * sqrt(1 - squash2) / spacing` for an exact circle; store albedo only, apply a world-space terminator at blit; draw ring particles with `y_local < 0` before the stack, `y_local >= 0` after, eclipsing those in the shadow cone.
 
 `references/engines.md` has Canvas, React, Godot, Unity and Phaser recipes. `rust/scripts-rs/src/viewer.html` is the web reference.
 

@@ -256,7 +256,7 @@ fn validate(text: &str) -> Vec<String> {
     require(
         &mut errors,
         CHECKS[11],
-        text.lines().count() <= 260
+        (200..=260).contains(&text.lines().count())
             && text.contains("Long recipes stay in `references/engines.md`; do not copy them here."),
         format!("body lines {}", text.lines().count()),
     );
@@ -376,12 +376,23 @@ fn negative_control_missing_goal_gate_section_fails_by_name() {
 }
 
 #[test]
-fn negative_control_overlong_skill_body_fails_by_name() {
+fn negative_control_body_length_out_of_range_fails_by_name() {
     let text = read_skill();
     let overlong = format!("{text}{}", "\n// padding\n".repeat(10));
     assert!(overlong.lines().count() > 260);
     let expected = format!("lean_body: body lines {}", overlong.lines().count());
     let errors = validate(&overlong);
+    assert!(
+        errors.contains(&expected),
+        "expected exact failure {expected:?}, got:\n{}",
+        errors.join("\n")
+    );
+
+    // Lower edge of the shared (200..=260) bound: a body under 200 lines fails here too.
+    let short: String = text.lines().take(150).collect::<Vec<_>>().join("\n");
+    assert!(short.lines().count() < 200);
+    let expected = format!("lean_body: body lines {}", short.lines().count());
+    let errors = validate(&short);
     assert!(
         errors.contains(&expected),
         "expected exact failure {expected:?}, got:\n{}",

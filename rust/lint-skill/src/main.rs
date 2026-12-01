@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -112,10 +113,44 @@ const FRAGMENTS: &[&[&str]] = &[
     &["p", "orting"],
     &["sprite", "-stacks"],
     &["sprite", "-stacking"],
+    &["sprite", "stack"],
+    &["cred", "it"],
 ];
 
 fn assembled(parts: &[&str]) -> String {
     parts.concat()
+}
+
+// Contract: only the `p|ort` family of banned tokens is word-bounded; every
+// other contract alternative matches as a plain case-insensitive substring.
+// Split forms of the substring-family needles, assembled at runtime so the
+// source never carries the whole token (repo-wide banned-regex invariant).
+const SUBSTRING_FRAGMENTS: &[&[&str]] = &[
+    &["pyt", "hon"],
+    &["re", "play"],
+    &["rust", "-anything"],
+    &["try", "cmd"],
+    &["sprite", "stack"],
+    &["sprite", "-stacks"],
+    &["sprite", "-stacking"],
+    &["cred", "it"],
+    &["attri", "bution"],
+];
+
+fn substring_needles() -> &'static [String] {
+    static NEEDLES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NEEDLES.get_or_init(|| {
+        SUBSTRING_FRAGMENTS
+            .iter()
+            .map(|f| {
+                assembled(f)
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .flat_map(char::to_lowercase)
+                    .collect()
+            })
+            .collect()
+    })
 }
 
 fn word_hit(hay: &str, needle: &str) -> bool {
@@ -136,6 +171,10 @@ fn word_hit(hay: &str, needle: &str) -> bool {
         .collect();
     if n.len() < 4 {
         return false;
+    }
+    // Substring family: matched anywhere, no word boundary required.
+    if substring_needles().iter().any(|s| s == &n) {
+        return stream.contains(&n);
     }
     let boundary = |c: Option<char>| c.map_or(true, |c| !c.is_ascii_alphanumeric() && c != '_');
     let mut from = 0;
@@ -246,7 +285,10 @@ fn has_html_link(html: &str, label: &str, url: &str) -> bool {
                 .find("</a>")
                 .map(|j| start + j + 4)
                 .unwrap_or(html.len());
-            if html[start..end].contains(label) {
+            // Strip the anchor's tags so the shipped span form
+            // `<a href="URL" title="...">label<span> → URL</span></a>` passes,
+            // while a label glued to other text (`>labelXYZ<`) fails.
+            if label_hit(&strip_tags(&html[start..end]), label) {
                 return true;
             }
             from = start + needle.len();
@@ -254,6 +296,34 @@ fn has_html_link(html: &str, label: &str, url: &str) -> bool {
                 break;
             }
         }
+    }
+    false
+}
+
+fn strip_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn label_hit(text: &str, label: &str) -> bool {
+    let boundary = |c: Option<char>| c.map_or(true, |c| !c.is_ascii_alphanumeric() && c != '_');
+    let mut from = 0;
+    while let Some(i) = text[from..].find(label) {
+        let s = from + i;
+        let e = s + label.len();
+        if boundary(text[..s].chars().next_back()) && boundary(text[e..].chars().next()) {
+            return true;
+        }
+        from = s + 1;
     }
     false
 }
@@ -496,7 +566,11 @@ fn check(override_md: Option<&str>) -> i32 {
         if ext == "png" || ext == "lock" || rel.to_string_lossy().starts_with("target/") {
             continue;
         }
-        let Ok(content) = fs::read_to_string(path) else { continue };
+        // Raw bytes: banned tokens are ASCII, so a lossy decode keeps them
+        // searchable while invalid bytes become non-word boundaries. Binary and
+        // non-UTF8 files are audited too.
+        let Ok(bytes) = fs::read(path) else { continue };
+        let content = String::from_utf8_lossy(&bytes);
         if content.to_ascii_lowercase().contains("pyo3") {
             missing.push(format!("forbidden pyo3 in {}", rel.display()));
         }
@@ -571,7 +645,11 @@ fn verify(args: &[String]) -> i32 {
         let mut sources = Vec::new();
         newest_in(&app.join("src"), &mut sources);
         newest_in(&app.join("."), &mut sources);
+        sources.push(app.join("Cargo.toml"));
         newest_in(&root.join("rust/scripts-rs/src"), &mut sources);
+        newest_in(&root.join("rust/lint-skill"), &mut sources);
+        newest_in(&root.join("tests/global"), &mut sources);
+        newest_in(&root.join("references"), &mut sources);
         sources.push(root.join("rust/scripts-rs/src/viewer.html"));
         sources.push(root.join("SKILL.md"));
         sources.push(root.join("examples/dancing-dog/sheet.png"));
@@ -589,6 +667,16 @@ fn verify(args: &[String]) -> i32 {
 }
 
 fn newest_in(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut seen = HashSet::new();
+    newest_walk(dir, out, &mut seen);
+}
+
+fn newest_walk(dir: &Path, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+    // Guard against symlink cycles: canonicalize and visit each real dir once.
+    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !seen.insert(canon) {
+        return;
+    }
     let Ok(rd) = fs::read_dir(dir) else { return };
     for ent in rd.flatten() {
         let p = ent.path();
@@ -596,7 +684,7 @@ fn newest_in(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         if p.is_dir() {
-            newest_in(&p, out);
+            newest_walk(&p, out, seen);
         } else {
             out.push(p);
         }
@@ -939,5 +1027,43 @@ early exit; discount gate; cost visibility; trust results\n";
         assert_eq!(check_path(&flag), Some("/x/SKILL.md"));
         assert_eq!(check_path(&positional), Some("/y/SKILL.md"));
         assert_eq!(check_path(&[]), None);
+    }
+
+    #[test]
+    fn h1_substrings_match_anywhere_family_stays_word_bounded() {
+        let py = assembled(&["pyt", "hon"]);
+        let hits = [
+            format!("{py}3"),
+            format!("c{py}"),
+            format!("{py}ic"),
+            format!("{}ed", assembled(&["re", "play"])),
+            assembled(&["sprite", "stack"]),
+            ["sprite", " stack"].concat(),
+            format!("{}2", assembled(&["attri", "bution"])),
+            format!("{}2", assembled(&["try", "cmd"])),
+            assembled(&["cred", "it"]),
+            format!("{}s", assembled(&["cred", "it"])),
+        ];
+        for t in &hits {
+            assert!(
+                banned_patterns().iter().any(|(p, _)| word_hit(t, p)),
+                "not caught: {t}"
+            );
+        }
+        for t in ["report", "important", "support", "exported"] {
+            assert!(
+                !banned_patterns().iter().any(|(p, _)| word_hit(t, p)),
+                "false hit: {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn l4_html_label_must_be_standalone() {
+        let url = "https://www.linkedin.com/in/kerem-urhan-225870436/";
+        let glued = format!("<a href=\"{url}\" title=\"x\">my linkedinXYZ</a>");
+        assert!(!has_html_link(&glued, "my linkedin", url));
+        let span = format!("<a href=\"{url}\" title=\"x\">my linkedin<span> → {url}</span></a>");
+        assert!(has_html_link(&span, "my linkedin", url));
     }
 }

@@ -4,8 +4,9 @@ use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_walsy-mcp");
 
-fn run(lines: &[String]) -> Vec<Value> {
+fn run_with_env(lines: &[String], env: &[(&str, &str)]) -> Vec<Value> {
     let mut child = Command::new(BIN)
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -28,51 +29,8 @@ fn run(lines: &[String]) -> Vec<Value> {
         .collect()
 }
 
-fn carve_schema() -> Value {
-    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
-    let replies = run(&[request]);
-    assert_eq!(replies.len(), 1);
-    let tools = replies[0]["result"]["tools"]
-        .as_array()
-        .expect("tools array");
-    tools
-        .iter()
-        .find(|tool| tool["name"] == "walsy_carve")
-        .expect("carve tool")["inputSchema"]
-        .clone()
-}
-
-fn validate(schema: &Value, args: &Value) -> Result<(), String> {
-    for key in schema["required"].as_array().expect("required list") {
-        let name = key.as_str().expect("required name");
-        if args.get(name).is_none_or(Value::is_null) {
-            return Err(format!("missing argument: {name}"));
-        }
-    }
-    for (name, spec) in schema["properties"].as_object().expect("properties") {
-        let Some(value) = args.get(name) else {
-            continue;
-        };
-        if spec["type"].as_str() == Some("string") && !value.is_string() {
-            return Err(format!("not a string: {name}"));
-        }
-        if let Some(allowed) = spec["enum"].as_array()
-            && !allowed.contains(value)
-        {
-            return Err(format!("invalid {name}: {value}"));
-        }
-        if let Some(min) = spec["minimum"].as_i64()
-            && value.as_i64().is_none_or(|n| n < min)
-        {
-            return Err(format!("out of range {name}: {value}"));
-        }
-        if let Some(max) = spec["maximum"].as_i64()
-            && value.as_i64().is_none_or(|n| n > max)
-        {
-            return Err(format!("out of range {name}: {value}"));
-        }
-    }
-    Ok(())
+fn run(lines: &[String]) -> Vec<Value> {
+    run_with_env(lines, &[])
 }
 
 fn call(id: u64, name: &str, args: Value) -> String {
@@ -83,6 +41,28 @@ fn call(id: u64, name: &str, args: Value) -> String {
         "params":{"name":name,"arguments":args}
     })
     .to_string()
+}
+
+fn text(reply: &Value) -> &str {
+    reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no tool text in {reply}"))
+}
+
+#[cfg(unix)]
+fn stub(dir: &std::path::Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write stub");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod stub");
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("walsy-mcp-t11-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
 }
 
 #[test]
@@ -105,36 +85,29 @@ fn global_t11_binary_protocol_errors_and_notifications() {
 }
 
 #[test]
-fn global_t11_binary_reports_bad_call_arguments() {
+fn global_t11_binary_rejects_invalid_params_with_protocol_errors() {
     let lines = vec![
         call(1, "walsy_carve", json!({})),
         call(2, "walsy_carve", json!({"sheet":"in.png"})),
         call(3, "walsy_lint", json!({})),
         call(4, "walsy_lint", json!({"mode":"bogus"})),
         call(5, "nope", json!({})),
-        json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"walsy_carve"}})
+        call(6, "walsy_carve", json!({"sheet":"in.png","out":"out.png","side_nose":"middle"})),
+        call(7, "walsy_carve", json!({"sheet":"in.png","out":"out.png","slices":129})),
+        call(8, "walsy_carve", json!({"sheet":"in.png","out":"out.png","top_nose":7})),
+        json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"walsy_carve"}})
+            .to_string(),
+        json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"walsy_carve","arguments":[]}})
             .to_string(),
     ];
-    let replies = run(&lines);
-    assert_eq!(replies.len(), 6);
+    // WALSY_CLI/WALSY_LINT point at a missing binary: a correct server rejects the
+    // arguments itself and never shells out, so every reply is a protocol error.
+    let replies = run_with_env(&lines, &[("WALSY_CLI", "/nonexistent/walsy"), ("WALSY_LINT", "/nonexistent/walsy")]);
+    assert_eq!(replies.len(), 10);
     for reply in &replies {
-        assert_eq!(reply["result"]["isError"], true);
+        assert_eq!(reply["error"]["code"], -32602, "reply {reply}");
+        assert!(reply.get("result").is_none(), "reply {reply}");
     }
-    let texts: Vec<&str> = replies
-        .iter()
-        .map(|reply| reply["result"]["content"][0]["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        texts,
-        [
-            "missing string argument: sheet",
-            "missing string argument: out",
-            "missing string argument: mode",
-            "invalid mode: bogus",
-            "unknown tool: nope",
-            "missing tool name or arguments"
-        ]
-    );
 }
 
 #[test]
@@ -164,36 +137,90 @@ fn global_t11_binary_survives_non_utf8_input() {
 }
 
 #[test]
-fn global_t11_binary_schema_accepts_valid_carve_arguments() {
-    let schema = carve_schema();
+fn global_t11_binary_carve_schema_matches_the_helper_contract() {
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
+    let replies = run(&[request]);
+    assert_eq!(replies.len(), 1);
+    let tools = replies[0]["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(
+        tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["walsy_carve", "walsy_lint", "walsy_preview", "walsy_viewer"]
+    );
+    let schema = tools
+        .iter()
+        .find(|tool| tool["name"] == "walsy_carve")
+        .expect("carve tool")["inputSchema"]
+        .clone();
     assert_eq!(schema["required"], json!(["sheet", "out"]));
     assert_eq!(schema["properties"]["side_nose"]["enum"], json!(["left", "right"]));
     assert_eq!(schema["properties"]["slices"]["minimum"], 0);
     assert_eq!(schema["properties"]["slices"]["maximum"], 128);
-    let args = json!({
-        "sheet":"in.png",
-        "out":"out.png",
-        "compose":"apple",
-        "order":"reading",
-        "top_nose":"down",
-        "side_nose":"right",
-        "slices":128
-    });
-    validate(&schema, &args).expect("geçerli argümanlar kabul edilmeli");
+    assert_eq!(
+        schema["properties"]["compose"]["enum"],
+        json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"])
+    );
 }
 
+#[cfg(unix)]
 #[test]
-fn global_t11_negative_control_bad_enum_and_range_fail() {
-    let schema = carve_schema();
-    let bad_enum = json!({"sheet":"in.png","out":"out.png","side_nose":"middle"});
+fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
+    let dir = scratch_dir("argv");
+    let log = dir.join("argv.txt");
+    let cli = stub(&dir, "cli.sh", &format!("printf '%s\\n' \"$@\" > {}", log.display()));
+    let out = dir.join("out.png");
+    std::fs::write(&out, b"png").expect("seed artifact");
+    // A sheet that looks like a flag must stay a positional, so the flag order is
+    // flags first, then `--`, then the positionals.
+    let sheet = "--walsy-slices";
+    let lines = vec![call(
+        1,
+        "walsy_carve",
+        json!({"sheet":sheet,"out":out,"side_nose":"right","slices":8}),
+    )];
+    let replies = run_with_env(&lines, &[("WALSY_CLI", &cli)]);
+    assert_eq!(replies[0]["result"]["isError"], false, "reply {}", replies[0]);
+    let recorded = std::fs::read_to_string(&log).expect("helper argv log");
+    let argv: Vec<&str> = recorded.lines().collect();
     assert_eq!(
-        validate(&schema, &bad_enum).unwrap_err(),
-        "invalid side_nose: \"middle\""
+        argv,
+        [
+            "--walsy-side-nose",
+            "right",
+            "--walsy-slices",
+            "8",
+            "--",
+            sheet,
+            out.to_str().expect("utf8 out"),
+        ]
     );
-    let over = json!({"sheet":"in.png","out":"out.png","slices":129});
-    assert_eq!(validate(&schema, &over).unwrap_err(), "out of range slices: 129");
-    let under = json!({"sheet":"in.png","out":"out.png","slices":-1});
-    assert_eq!(validate(&schema, &under).unwrap_err(), "out of range slices: -1");
-    let missing = json!({"sheet":"in.png"});
-    assert_eq!(validate(&schema, &missing).unwrap_err(), "missing argument: out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_helper_stderr_and_timeout_are_surfaced_as_tool_errors() {
+    let dir = scratch_dir("errors");
+    let out = dir.join("out.png");
+    std::fs::write(&out, b"png").expect("seed artifact");
+    let args = json!({"sheet":"in.png","out":out});
+
+    let noisy = stub(&dir, "noisy.sh", "echo 'boom: bad usage' >&2; exit 3");
+    let reply = run_with_env(&[call(1, "walsy_carve", args.clone())], &[("WALSY_CLI", &noisy)]);
+    assert_eq!(reply[0]["result"]["isError"], true);
+    assert!(
+        text(&reply[0]).contains("boom: bad usage"),
+        "stderr surfaced: {}",
+        text(&reply[0])
+    );
+
+    let slow = stub(&dir, "slow.sh", "sleep 30");
+    let started = std::time::Instant::now();
+    let reply = run_with_env(
+        &[call(2, "walsy_carve", args)],
+        &[("WALSY_CLI", &slow), ("WALSY_MCP_TIMEOUT_MS", "500")],
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "no hang");
+    assert_eq!(reply[0]["result"]["isError"], true);
+    assert!(text(&reply[0]).contains("timed out"), "{}", text(&reply[0]));
+    let _ = std::fs::remove_dir_all(&dir);
 }

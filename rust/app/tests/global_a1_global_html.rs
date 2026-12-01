@@ -6,11 +6,6 @@ const LINKS: &[(&str, &str)] = &[
     ("github star me", "https://github.com/walsykerem/walsy-3d"),
 ];
 const MARKER: &str = "/*__EMBEDDED_STACK__*/null";
-const A6_HARNESSES: &[&str] = &[
-    "global_a6_gesture.html",
-    "global_a6_links.html",
-    "global_a6_payload.html",
-];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -31,17 +26,43 @@ fn collect_html(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn anchor_text(slice: &str) -> String {
+    // Drop markup so `<a href="…"><span>label</span></a>` reads as its visible text.
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in slice.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn label_visible(text: &str, label: &str) -> bool {
+    // The label must stand alone: `my linkedinXYZ` must not satisfy `my linkedin`.
+    text.match_indices(label).any(|(i, _)| {
+        let before = text[..i].chars().last();
+        let after = text[i + label.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric())
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 fn has_link(html: &str, label: &str, url: &str) -> bool {
     let needle = format!("href=\"{url}\"");
     let mut from = 0;
     while let Some(i) = html.get(from..).and_then(|s| s.find(&needle)) {
         let start = from + i;
-        let end = html[start..]
-            .find("</a>")
-            .map(|j| start + j + 4)
-            .unwrap_or(html.len());
-        if html[start..end].contains(label) {
-            return true;
+        let rest = &html[start + needle.len()..];
+        if let Some(gt) = rest.find('>') {
+            let body = &rest[gt + 1..];
+            let end = body.find("</a>").unwrap_or(body.len());
+            if label_visible(&anchor_text(&body[..end]), label) {
+                return true;
+            }
         }
         from = start + needle.len();
         if from >= html.len() {
@@ -95,19 +116,6 @@ fn global_html_set_is_present() {
 }
 
 #[test]
-fn a6_harnesses_are_in_the_global_html_link_gate() {
-    let files = global_html_files(&root().join("tests/global"));
-    for name in A6_HARNESSES {
-        let path = files
-            .iter()
-            .find(|p| p.file_name().and_then(|n| n.to_str()) == Some(*name));
-        let path = path.unwrap_or_else(|| panic!("missing harness {name}"));
-        let html = fs::read_to_string(path).expect("A6 harness");
-        assert!(missing_links(&html).is_empty(), "{name} link pair broken");
-    }
-}
-
-#[test]
 fn template_marker_appears_once_only_in_template() {
     let template = fs::read_to_string(root().join("rust/scripts-rs/src/viewer.html")).expect("template");
     assert_eq!(template.matches(MARKER).count(), 1);
@@ -124,4 +132,16 @@ fn link_check_has_negative_control() {
         LINKS[0].1, LINKS[0].0
     );
     assert_eq!(missing_links(&swapped), vec![LINKS[0].1, LINKS[1].1]);
+    // A tagged anchor body still exposes the visible label (shipped span form).
+    let span = format!(
+        "<a href=\"{}\" title=\"x\">my linkedin<span> → {}</span></a><a href=\"{}\">github star me</a>",
+        LINKS[0].1, LINKS[0].1, LINKS[1].1
+    );
+    assert!(missing_links(&span).is_empty(), "tagged anchor body must match: {span}");
+    // A glued suffix must not satisfy the label.
+    let glued = format!(
+        "<a href=\"{}\">my linkedinXYZ</a><a href=\"{}\">github star me</a>",
+        LINKS[0].1, LINKS[1].1
+    );
+    assert_eq!(missing_links(&glued), vec![LINKS[0].1]);
 }

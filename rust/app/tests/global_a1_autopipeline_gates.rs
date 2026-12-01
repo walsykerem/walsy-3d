@@ -70,11 +70,11 @@ fn autopipeline_runs_check_and_verify_gates() {
     let lint_loop = "for mode in [\"check\", \"verify\"]";
     assert!(
         before(&src, "match negative_control(", lint_loop),
-        "negative control runs after the lint gate"
+        "negative control runs before the lint gate"
     );
     assert!(
         before(&src, "match pipeline_tests(&dir)", lint_loop),
-        "pipeline tests run after the lint gate"
+        "pipeline tests run before the lint gate"
     );
 }
 
@@ -138,12 +138,23 @@ fn test_order_check_has_negative_control() {
 
 #[test]
 fn a6_harnesses_are_wired_into_gate_paths() {
-    let mut gates = source();
-    for path in ["rust/cli/src/main.rs", "rust/lint-skill/src/main.rs"] {
-        gates.push_str(&fs::read_to_string(root().join(path)).expect("gate source"));
+    // Each gate file must name every A6 harness it drives; a shared literal concatenation
+    // across files would hide a file that dropped its own reference.
+    let names: Vec<String> = A6_HARNESSES
+        .iter()
+        .map(|name| name.trim_end_matches(".html").to_string())
+        .collect();
+    for (path, label) in [
+        ("rust/app/src/units/scripts.rs", "app pipeline"),
+        ("rust/cli/src/main.rs", "cli gate"),
+    ] {
+        let src = fs::read_to_string(root().join(path)).expect("gate source");
+        let missing = missing_entries(&src, &names);
+        assert!(
+            missing.is_empty(),
+            "{label} ({path}) missing A6 harness refs: {missing:?}"
+        );
     }
-    let missing = missing_a6(&gates);
-    assert!(missing.is_empty(), "A6 harnesses absent from gate paths: {missing:?}");
 }
 
 #[test]

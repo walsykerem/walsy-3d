@@ -275,6 +275,8 @@ function resize(){
   view.style.width = (artW * s * k) + 'px';
   view.style.height = (artH * s * k) + 'px';
   ctx.imageSmoothingEnabled = false;
+  panX = panY = 0;
+  view.style.transform = '';
   state.dirty = true;
 }
 
@@ -816,6 +818,7 @@ window.addEventListener('resize', () => resize());
 
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Space' || e.key === ' '){
     e.preventDefault();
     togglePlay();

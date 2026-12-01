@@ -95,28 +95,35 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
         source
     };
     let url = format!("file://{}", path.display());
-    let output = Command::new(chrome())
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--allow-file-access-from-files",
-            "--hide-scrollbars",
-            "--window-size=900,700",
-            "--virtual-time-budget=8000",
-            "--dump-dom",
-            &url,
-        ])
-        .output()
-        .expect("run chrome harness");
-    assert!(
-        output.status.success(),
-        "chrome exit {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let dom = String::from_utf8_lossy(&output.stdout);
     let tag = "<pre id=\"pear-result\">";
+    // Chrome occasionally dumps a truncated DOM when the machine is loaded; one retry.
+    let mut dom = String::new();
+    for attempt in 0..2 {
+        let output = Command::new(chrome())
+            .args([
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--allow-file-access-from-files",
+                "--hide-scrollbars",
+                "--window-size=900,700",
+                "--virtual-time-budget=8000",
+                "--dump-dom",
+                &url,
+            ])
+            .output()
+            .expect("run chrome harness");
+        assert!(
+            output.status.success(),
+            "chrome exit {:?}: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        dom = String::from_utf8_lossy(&output.stdout).into_owned();
+        if dom.contains(tag) || attempt == 1 {
+            break;
+        }
+    }
     let start = dom.find(tag).expect("pear-result missing") + tag.len();
     let end = start + dom[start..].find("</pre>").expect("pear-result close");
     let json = dom[start..end].to_string();

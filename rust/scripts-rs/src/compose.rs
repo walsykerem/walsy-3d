@@ -1070,6 +1070,8 @@ fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {
         Panel { x: S_W + S_L + 2 * S_GAP, y: mid, w: S_W, h: S_D },
         Panel { x: 2 * S_W + S_L + 3 * S_GAP, y: mid, w: S_W, h: S_D },
     ];
+    // The end-on cross-section is symmetric by design, so front and back share a
+    // function and come out byte-identical (the engine's views[3] flip is a no-op).
     let draws: [fn(&mut [Rgb], usize, usize); 4] = [sword_face, sword_profile, sword_end, sword_end];
     for (panel, draw) in panels.into_iter().zip(draws) {
         draw_panel(&mut px, w, h, panel, draw);
@@ -1228,39 +1230,120 @@ mod tests {
         assert_eq!(side_cx, top_cx + 1);
     }
 
+    // Same row/column/pixel shape the CLI feeds engine:: via
+    // rust/app/src/units/scripts.rs `sheet_value`; no pixel logic duplicated here.
+    fn engine_sheet(w: usize, h: usize, pixels: &[[u8; 4]]) -> serde_json::Value {
+        serde_json::Value::Array(
+            (0..h)
+                .map(|y| {
+                    serde_json::Value::Array(
+                        (0..w)
+                            .map(|x| {
+                                serde_json::Value::Array(
+                                    pixels[y * w + x].iter().map(|v| (*v).into()).collect(),
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    // (start_x, width) of each contiguous run of columns holding an opaque pixel.
+    fn column_runs(sheet: &serde_json::Value) -> Vec<(usize, usize)> {
+        let rows = sheet.as_array().expect("rows");
+        let w = rows[0].as_array().expect("row").len();
+        let mut occupied = vec![false; w];
+        for row in rows {
+            for (x, px) in row.as_array().expect("row").iter().enumerate() {
+                occupied[x] |= px.as_array().expect("pixel")[3].as_u64().expect("alpha") >= 128;
+            }
+        }
+        let mut runs = Vec::new();
+        let mut x = 0;
+        while x < w {
+            if occupied[x] {
+                let start = x;
+                while x < w && occupied[x] {
+                    x += 1;
+                }
+                runs.push((start, x - start));
+            } else {
+                x += 1;
+            }
+        }
+        runs
+    }
+
+    fn view_width(view: &serde_json::Value) -> usize {
+        view.as_array()
+            .expect("rows")
+            .first()
+            .and_then(|row| row.as_array())
+            .map_or(0, Vec::len)
+    }
+
     #[test]
     fn sword_keeps_four_separated_views_in_engine_order() {
         let (w, h, px) = sheet("sword").unwrap();
         assert_eq!((w, h), (512, 128));
-        let mid = (h - S_D) / 2;
-        let panels = [
-            (0, 0, S_W, S_L),
-            (S_W + S_GAP, mid, S_L, S_D),
-            (S_W + S_L + 2 * S_GAP, mid, S_W, S_D),
-            (2 * S_W + S_L + 3 * S_GAP, mid, S_W, S_D),
-        ];
-        let mut areas = [0usize; 4];
-        for (i, (ox, oy, pw, ph)) in panels.iter().enumerate() {
-            let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
-            for y in 0..*ph {
-                for x in 0..*pw {
-                    if px[(oy + y) * w + ox + x] == WHITE {
-                        continue;
-                    }
-                    x0 = x0.min(x);
-                    y0 = y0.min(y);
-                    x1 = x1.max(x);
-                    y1 = y1.max(y);
-                }
-            }
-            assert!(x1 > x0 && y1 > y0, "panel {i} is empty");
-            areas[i] = (x1 - x0 + 1) * (y1 - y0 + 1);
-        }
-        let largest = *areas.iter().max().unwrap();
-        assert!(areas.iter().all(|a| a * 100 >= largest * 14), "areas {areas:?}");
-        assert_eq!(px[40 * w + 100], WHITE);
-        assert!(px.iter().any(|p| *p == S_STEEL_H));
-        assert!(px.iter().any(|p| *p == S_GOLD_H));
-        assert!(px.iter().any(|p| *p == S_GRIP));
+        let d = defaults("sword").unwrap();
+        let sheet = engine_sheet(w, h, &px);
+
+        // remove_background with the preset tolerance carves the white background away.
+        let clean =
+            crate::engine::remove_background(sheet.clone(), d.bg_tol).expect("background removal");
+
+        // The engine's own reading order: opaque columns form four strictly increasing
+        // runs, one per panel — not the front offsets this test used to hardcode.
+        let runs = column_runs(&clean);
+        assert_eq!(runs.len(), 4, "engine-cleaned sheet holds four panels: {runs:?}");
+        assert!(
+            runs.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            "panel x-ranges not strictly increasing: {runs:?}"
+        );
+
+        // The full CLI pipeline is Ok and reports four crops in that same order.
+        let out = crate::engine::views_to_slices(
+            sheet.clone(),
+            Some(d.slices),
+            d.top_nose.into(),
+            d.side_nose.into(),
+            d.order.into(),
+            d.colours,
+            d.shade,
+            d.dark_thresh,
+            d.bg_tol,
+            d.rounded,
+        )
+        .expect("views_to_slices");
+        assert_eq!(out[1].as_array().expect("display views").len(), 4);
+
+        // Each engine crop is trimmed to its panel, so its width must match the run
+        // width in order: a change to sheet_views' sort, the 14% component cut, or
+        // background separation breaks the pairing.
+        let crops = crate::engine::find_views(vec![clean], d.order).expect("find_views");
+        assert_eq!(crops.len(), 4);
+        let widths: Vec<usize> = crops.iter().map(view_width).collect();
+        let run_widths: Vec<usize> = runs.iter().map(|&(_, run)| run).collect();
+        assert_eq!(widths, run_widths, "crops not in engine reading order");
+
+        // Negative control: -1 cannot separate the white background, so the engine must
+        // fail its own "expected 4" check instead of returning four crops.
+        let err = crate::engine::views_to_slices(
+            sheet,
+            Some(d.slices),
+            d.top_nose.into(),
+            d.side_nose.into(),
+            d.order.into(),
+            d.colours,
+            d.shade,
+            d.dark_thresh,
+            -1,
+            d.rounded,
+        )
+        .expect_err("bad bg_tol must not carve four views");
+        assert!(err.contains("expected 4"), "unexpected error: {err}");
     }
 }
