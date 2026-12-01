@@ -84,10 +84,10 @@ fn pipeline_index_has_unique_entries() {
 }
 
 #[test]
-fn pipeline_index_has_30_suites_across_three_crates() {
+fn pipeline_index_has_28_suites_across_three_crates() {
     let counts = suite_counts(&source());
-    assert_eq!(counts, (28, 1, 1));
-    assert_eq!(counts.0 + counts.1 + counts.2, 30);
+    assert_eq!(counts, (26, 1, 1));
+    assert_eq!(counts.0 + counts.1 + counts.2, 28);
 }
 
 #[test]
