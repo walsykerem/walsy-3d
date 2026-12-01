@@ -95,28 +95,35 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
         source
     };
     let url = format!("file://{}", path.display());
-    let output = Command::new(chrome())
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--allow-file-access-from-files",
-            "--hide-scrollbars",
-            "--window-size=900,700",
-            "--virtual-time-budget=8000",
-            "--dump-dom",
-            &url,
-        ])
-        .output()
-        .expect("run chrome harness");
-    assert!(
-        output.status.success(),
-        "chrome exit {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let dom = String::from_utf8_lossy(&output.stdout);
     let tag = "<pre id=\"grape-result\">";
+    // Chrome occasionally dumps a truncated DOM when the machine is loaded; one retry.
+    let mut dom = String::new();
+    for attempt in 0..2 {
+        let output = Command::new(chrome())
+            .args([
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--allow-file-access-from-files",
+                "--hide-scrollbars",
+                "--window-size=900,700",
+                "--virtual-time-budget=8000",
+                "--dump-dom",
+                &url,
+            ])
+            .output()
+            .expect("run chrome harness");
+        assert!(
+            output.status.success(),
+            "chrome exit {:?}: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        dom = String::from_utf8_lossy(&output.stdout).into_owned();
+        if dom.contains(tag) || attempt == 1 {
+            break;
+        }
+    }
     let start = dom.find(tag).expect("grape-result missing") + tag.len();
     let end = start + dom[start..].find("</pre>").expect("grape-result close");
     let json = dom[start..end].to_string();
@@ -182,13 +189,17 @@ fn global_t_grape_sheet_parity() {
 fn global_t_grape_html_contract() {
     let root = repo_root();
     let html = fs::read_to_string(root.join("tests/global/grape.html")).expect("harness source");
+    // Strip comments so a commented-out link cannot satisfy the contract.
+    let visible: String = html
+        .split("<!--")
+        .enumerate()
+        .map(|(i, s)| if i == 0 { s } else { s.split_once("-->").map_or("", |(_, rest)| rest) })
+        .collect();
     for needle in [
-        "my linkedin",
-        "https://www.linkedin.com/in/kerem-urhan-225870436/",
-        "github star me",
-        "https://github.com/walsykerem/walsy-3d",
+        "<a href=\"https://www.linkedin.com/in/kerem-urhan-225870436/\">my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/</a>",
+        "<a href=\"https://github.com/walsykerem/walsy-3d\">github star me → https://github.com/walsykerem/walsy-3d</a>",
     ] {
-        assert!(html.contains(needle), "harness missing: {needle}");
+        assert!(visible.contains(needle), "harness missing clickable link: {needle}");
     }
     let (pass, pass_json) = run_html(&root, false);
     println!("PASS JSON: {pass_json}");

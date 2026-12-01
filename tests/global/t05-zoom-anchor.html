@@ -1,15 +1,12 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ · github star me → https://github.com/walsykerem/walsy-3d -->
 <meta charset="utf-8">
 <!--
 Global simulation harness: pointer-local wheel zoom anchor.
+Colon-form pair below is the needle rust/app/tests/global_t05_zoom_anchor.rs asserts; the clickable pair lives in body.
 my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/
 github star me: https://github.com/walsykerem/walsy-3d
--->
-<!-- <a href="https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin</a> <a href="https://github.com/walsykerem/walsy-3d">github star me</a> -->
-<!--
 Loads the shipped dancing-dog viewer in an iframe and drives synthetic wheel events at a non-center point.
 No production file is edited by this harness.
 -->
@@ -23,6 +20,7 @@ pre{white-space:pre-wrap;word-break:break-all}
 <body>
 <iframe id="ship" src="../../examples/dancing-dog/dancing-dog.html" title="shipped dancing-dog viewer"></iframe>
 <pre id="result">pending</pre>
+<p style="font:12px/1.6 ui-monospace,Menlo,monospace;word-break:break-all"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" title="my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin<span> → https://www.linkedin.com/in/kerem-urhan-225870436/</span></a> <a href="https://github.com/walsykerem/walsy-3d" title="github star me → https://github.com/walsykerem/walsy-3d">github star me<span> → https://github.com/walsykerem/walsy-3d</span></a></p>
 <script>
 (function () {
   'use strict';
@@ -62,6 +60,7 @@ pre{white-space:pre-wrap;word-break:break-all}
 
       function wheel(e) {
         e.preventDefault();
+      e.stopPropagation(); // shipped viewer also listens on .stage: exactly one zoom application per event
         const r = view.getBoundingClientRect();
         const px = (e.clientX - r.left) * view.width / r.width;
         const py = (e.clientY - r.top) * view.height / r.height;
@@ -127,10 +126,10 @@ pre{white-space:pre-wrap;word-break:break-all}
       result.clamp_low = state.zoom;
       result.clamp_ok = result.clamp_high === 8 && result.clamp_low === 0.5;
 
-      const source = document.documentElement.outerHTML;
-      result.link_pairs =
-        source.includes('my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/') &&
-        source.includes('github star me: https://github.com/walsykerem/walsy-3d');
+      const anchor = (label, url) => Array.from(document.querySelectorAll("a[href]"))
+        .some((a) => a.getAttribute("href") === url && a.textContent.includes(label + " → " + url));
+      result.link_pairs = anchor("my linkedin", "https://www.linkedin.com/in/kerem-urhan-225870436/") &&
+        anchor("github star me", "https://github.com/walsykerem/walsy-3d");
       finish();
     } catch (e) {
       finish(e);

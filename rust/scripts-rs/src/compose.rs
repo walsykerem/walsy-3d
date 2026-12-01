@@ -4,7 +4,7 @@
 use std::f64::consts::PI;
 
 pub const PRESETS: &[&str] = &[
-    "apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye",
+    "apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword",
 ];
 
 pub struct PresetDefaults {
@@ -98,6 +98,17 @@ pub fn defaults(kind: &str) -> Option<PresetDefaults> {
             dark_thresh: 70,
             bg_tol: 28,
         },
+        "sword" => PresetDefaults {
+            slices: 40,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.2,
+            rounded: false,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
         _ => return None,
     };
     Some(d)
@@ -112,6 +123,7 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
         "sandalye" => Ok(furniture_sheet("sandalye")),
         "orange" => Ok(orange_sheet()),
         "pear" => Ok(pear_sheet()),
+        "sword" => Ok(sword_sheet()),
         _ => Err(format!(
             "unknown sheet preset '{kind}' (choose from {})",
             PRESETS.join(", ")
@@ -936,6 +948,135 @@ fn orange_sheet() -> (usize, usize, Vec<[u8; 4]>) {
     (w, h, px)
 }
 
+// Sword: steel blade, gold guard and pommel; four analytic views in engine order
+// (face, profile rotated to length-along-x, then two end-on views).
+const S_W: usize = 80;
+const S_D: usize = 40;
+const S_L: usize = 128;
+const S_GAP: usize = 48;
+const S_INK: Rgb = [24, 24, 30, 255];
+const S_STEEL: Rgb = [146, 160, 178, 255];
+const S_STEEL_D: Rgb = [86, 98, 116, 255];
+const S_STEEL_H: Rgb = [218, 228, 238, 255];
+const S_GOLD: Rgb = [190, 135, 36, 255];
+const S_GOLD_H: Rgb = [238, 188, 74, 255];
+const S_GRIP: Rgb = [122, 76, 42, 255];
+const S_GRIP_H: Rgb = [168, 112, 64, 255];
+
+fn in_poly(pts: &[(f64, f64)], x: f64, y: f64) -> bool {
+    let mut inside = false;
+    let mut j = pts.len() - 1;
+    for i in 0..pts.len() {
+        let (xi, yi) = pts[i];
+        let (xj, yj) = pts[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+// Analytic silhouette painter: fill inside, one-pixel outline ring.
+fn paint(
+    px: &mut [Rgb],
+    w: usize,
+    h: usize,
+    inside: impl Fn(f64, f64) -> bool,
+    fill: Rgb,
+    edge: Rgb,
+) {
+    for y in 0..h {
+        for x in 0..w {
+            let on = |x: usize, y: usize| inside(x as f64 + 0.5, y as f64 + 0.5);
+            if !on(x, y) {
+                continue;
+            }
+            let ring = x == 0
+                || y == 0
+                || x + 1 == w
+                || y + 1 == h
+                || !on(x - 1, y)
+                || !on(x + 1, y)
+                || !on(x, y - 1)
+                || !on(x, y + 1);
+            px[y * w + x] = if ring { edge } else { fill };
+        }
+    }
+}
+
+fn seg(px: &mut [Rgb], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: Rgb) {
+    let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+    for i in 0..=n {
+        put(px, w, h, a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n, c);
+    }
+}
+
+fn rect(px: &mut [Rgb], w: usize, h: usize, x0: i32, y0: i32, x1: i32, y1: i32, fill: Rgb, edge: Rgb) {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let ring = x == x0 || y == y0 || x == x1 || y == y1;
+            put(px, w, h, x, y, if ring { edge } else { fill });
+        }
+    }
+}
+
+fn sword_face(px: &mut [Rgb], w: usize, h: usize) {
+    let cx = 40.0;
+    let blade = [(cx - 7.0, 45.0), (cx + 7.0, 45.0), (cx + 5.0, 108.0), (cx, 122.0), (cx - 5.0, 108.0)];
+    paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
+    seg(px, w, h, (38, 48), (39, 105), S_STEEL_H);
+    seg(px, w, h, (34, 48), (35, 105), S_STEEL_D);
+    rect(px, w, h, 35, 15, 45, 35, S_GRIP, S_INK);
+    seg(px, w, h, (37, 17), (37, 33), S_GRIP_H);
+    let guard = [(8.0, 35.0), (72.0, 35.0), (72.0, 41.0), (64.0, 46.0), (16.0, 46.0), (8.0, 41.0)];
+    paint(px, w, h, |x, y| in_poly(&guard, x, y), S_GOLD, S_INK);
+    seg(px, w, h, (12, 37), (68, 37), S_GOLD_H);
+    paint(px, w, h, |x, y| (x - cx).powi(2) / 81.0 + (y - 10.0).powi(2) / 36.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (35, 7), (45, 7), S_GOLD_H);
+}
+
+fn sword_profile(px: &mut [Rgb], w: usize, h: usize) {
+    let cy = 20.0;
+    let blade = [(45.0, cy - 3.0), (45.0, cy + 3.0), (108.0, cy + 2.0), (122.0, cy), (108.0, cy - 2.0)];
+    paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
+    seg(px, w, h, (48, 19), (105, 19), S_STEEL_H);
+    rect(px, w, h, 15, 15, 35, 25, S_GRIP, S_INK);
+    seg(px, w, h, (17, 17), (33, 17), S_GRIP_H);
+    rect(px, w, h, 35, 2, 45, 38, S_GOLD, S_INK);
+    seg(px, w, h, (37, 5), (37, 35), S_GOLD_H);
+    paint(px, w, h, |x, y| (x - 10.0).powi(2) / 36.0 + (y - cy).powi(2) / 49.0 <= 1.0, S_GOLD, S_INK);
+}
+
+fn sword_end(px: &mut [Rgb], w: usize, h: usize) {
+    let cx = 40.0;
+    rect(px, w, h, 8, 12, 72, 28, S_GOLD, S_INK);
+    seg(px, w, h, (12, 14), (68, 14), S_GOLD_H);
+    rect(px, w, h, 32, 14, 48, 26, S_STEEL, S_INK);
+    seg(px, w, h, (39, 16), (39, 24), S_STEEL_H);
+    rect(px, w, h, 35, 16, 45, 24, S_GRIP, S_INK);
+    paint(px, w, h, |x, y| (x - cx).powi(2) / 100.0 + (y - 20.0).powi(2) / 121.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (34, 12), (46, 12), S_GOLD_H);
+}
+
+fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {
+    let h = S_L;
+    let w = 3 * S_W + S_L + 3 * S_GAP;
+    let mut px = blank(w, h, WHITE);
+    let mid = (h - S_D) / 2;
+    let panels = [
+        Panel { x: 0, y: 0, w: S_W, h: S_L },
+        Panel { x: S_W + S_GAP, y: mid, w: S_L, h: S_D },
+        Panel { x: S_W + S_L + 2 * S_GAP, y: mid, w: S_W, h: S_D },
+        Panel { x: 2 * S_W + S_L + 3 * S_GAP, y: mid, w: S_W, h: S_D },
+    ];
+    let draws: [fn(&mut [Rgb], usize, usize); 4] = [sword_face, sword_profile, sword_end, sword_end];
+    for (panel, draw) in panels.into_iter().zip(draws) {
+        draw_panel(&mut px, w, h, panel, draw);
+    }
+    (w, h, px)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,16 +1182,18 @@ mod tests {
         assert_eq!(defaults("orange").unwrap().slices, 64);
         assert_eq!(defaults("pear").unwrap().slices, 40);
         assert_eq!(defaults("sandalye").unwrap().slices, 32);
+        assert_eq!(defaults("sword").unwrap().slices, 40);
         assert!(sheet("koltuk").is_ok());
         assert!(sheet("pear").is_ok());
         assert!(sheet("sandalye").is_ok());
+        assert!(sheet("sword").is_ok());
         assert!(defaults("nope").is_none());
         assert!(sheet("nope").is_err());
     }
 
     #[test]
     fn presets_keep_full_carve_defaults() {
-        assert_eq!(PRESETS.len(), 7);
+        assert_eq!(PRESETS.len(), 8);
         for name in PRESETS {
             let d = defaults(name).unwrap_or_else(|| panic!("missing defaults: {name}"));
             assert!(sheet(name).is_ok(), "missing sheet: {name}");
@@ -1083,5 +1226,41 @@ mod tests {
         assert_eq!(top_index, 1);
         assert_eq!(side_index, top_index);
         assert_eq!(side_cx, top_cx + 1);
+    }
+
+    #[test]
+    fn sword_keeps_four_separated_views_in_engine_order() {
+        let (w, h, px) = sheet("sword").unwrap();
+        assert_eq!((w, h), (512, 128));
+        let mid = (h - S_D) / 2;
+        let panels = [
+            (0, 0, S_W, S_L),
+            (S_W + S_GAP, mid, S_L, S_D),
+            (S_W + S_L + 2 * S_GAP, mid, S_W, S_D),
+            (2 * S_W + S_L + 3 * S_GAP, mid, S_W, S_D),
+        ];
+        let mut areas = [0usize; 4];
+        for (i, (ox, oy, pw, ph)) in panels.iter().enumerate() {
+            let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+            for y in 0..*ph {
+                for x in 0..*pw {
+                    if px[(oy + y) * w + ox + x] == WHITE {
+                        continue;
+                    }
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+            assert!(x1 > x0 && y1 > y0, "panel {i} is empty");
+            areas[i] = (x1 - x0 + 1) * (y1 - y0 + 1);
+        }
+        let largest = *areas.iter().max().unwrap();
+        assert!(areas.iter().all(|a| a * 100 >= largest * 14), "areas {areas:?}");
+        assert_eq!(px[40 * w + 100], WHITE);
+        assert!(px.iter().any(|p| *p == S_STEEL_H));
+        assert!(px.iter().any(|p| *p == S_GOLD_H));
+        assert!(px.iter().any(|p| *p == S_GRIP));
     }
 }

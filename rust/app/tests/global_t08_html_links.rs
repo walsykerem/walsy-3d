@@ -41,11 +41,45 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("<!--") {
+        out.push_str(&rest[..i]);
+        match rest[i..].find("-->") {
+            Some(j) => rest = &rest[i + j + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn has_anchor(text: &str, label: &str, url: &str) -> bool {
+    let html = strip_comments(text);
+    let href = format!("href=\"{url}\"");
+    let tail = format!(">{label}</a>");
+    html.match_indices(&href).any(|(i, _)| {
+        let rest = &html[i + href.len()..];
+        rest.find('>')
+            .is_some_and(|j| rest[j..].starts_with(&tail))
+    })
+}
+
+// Shipped pages need a real link; tests/ fixtures keep the text-marker contract.
+fn is_shipped(path: &Path) -> bool {
+    path.strip_prefix(root())
+        .is_ok_and(|rel| !rel.components().any(|c| c.as_os_str() == "tests"))
+}
+
 fn check(path: &Path, text: &str) -> Result<(), String> {
     for (label, url) in PAIRS {
         let exact = format!("{label} → {url}");
         if !text.contains(&exact) {
             return Err(format!("{}: missing {url} for {label}", path.display()));
+        }
+        if is_shipped(path) && !has_anchor(text, label, url) {
+            return Err(format!("{}: {exact} is not a real link", path.display()));
         }
     }
     Ok(())
@@ -100,6 +134,24 @@ fn negative_control_html_missing_one_url_fails_with_path_and_url() {
     assert!(error.contains(path.to_str().unwrap()), "{error}");
     assert!(error.contains(PAIRS[1].1), "{error}");
     fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn negative_control_comment_pair_is_not_a_shipped_link() {
+    let page = root().join("examples/__negative_control__.html");
+    let commented = format!(
+        "<!doctype html><body><!-- {} → {} --><!-- {} → {} --></body>",
+        PAIRS[0].0, PAIRS[0].1, PAIRS[1].0, PAIRS[1].1
+    );
+    let error = check(&page, &commented).unwrap_err();
+    assert!(error.contains("is not a real link"), "{error}");
+
+    let linked = format!(
+        "<!doctype html><body><!-- {} → {} · {} → {} --><a href=\"{}\">{}</a><a href=\"{}\">{}</a></body>",
+        PAIRS[0].0, PAIRS[0].1, PAIRS[1].0, PAIRS[1].1,
+        PAIRS[0].1, PAIRS[0].0, PAIRS[1].1, PAIRS[1].0
+    );
+    assert!(check(&page, &linked).is_ok(), "positive control must pass");
 }
 
 fn has_word(lower: &str, word: &str) -> bool {

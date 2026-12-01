@@ -347,6 +347,11 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
         } else {
             return Err(format!("unknown flag: {}", rest[at]));
         }
+        if let Some(value) = &dir {
+            if value.is_empty() || value.starts_with("--") {
+                return Err(format!("invalid --walsy-autorun value: {value}"));
+            }
+        }
     }
     let dir = dir.ok_or("--walsy-autorun <dir> required")?;
     Ok((preset, dir))
@@ -451,6 +456,20 @@ mod tests {
         );
         let bad = vec!["pear".to_owned(), "--other".to_owned()];
         assert_eq!(pipeline_args(&bad).unwrap_err(), "unknown flag: --other");
+        let flag_as_value = vec![
+            "pear".to_owned(),
+            "--walsy-autorun".to_owned(),
+            "--walsy-gates".to_owned(),
+        ];
+        assert_eq!(
+            pipeline_args(&flag_as_value).unwrap_err(),
+            "invalid --walsy-autorun value: --walsy-gates"
+        );
+        let empty = vec!["pear".to_owned(), "--walsy-autorun=".to_owned()];
+        assert_eq!(
+            pipeline_args(&empty).unwrap_err(),
+            "invalid --walsy-autorun value: "
+        );
     }
 
     #[test]

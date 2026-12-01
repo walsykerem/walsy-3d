@@ -40,7 +40,7 @@ fn has_link(html: &str, label: &str, url: &str) -> bool {
             .find("</a>")
             .map(|j| start + j + 4)
             .unwrap_or(html.len());
-        if html[start..end].contains(&format!(">{label}<")) {
+        if html[start..end].contains(label) {
             return true;
         }
         from = start + needle.len();

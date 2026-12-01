@@ -164,7 +164,7 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
@@ -190,10 +190,10 @@ Bottom to top, in every renderer:
 // sheet: horizontal strip of `count` slices, each w × h, ground slice at z = 0
 // pos: ground contact centre, rounded to whole pixels
 for (let z = 0; z < count; z++) {
-  // 1. rotate the slice about (w / 2, h / 2) by `turn`
+  // 1. rotate the slice about ((w - 1) * 0.5, (h - 1) * 0.5) by `turn`
   // 2. scale y by `squash` (camera pitch)
-  // 3. lift by -round(z * spacing)
-  // 4. translate to whole-pixel `pos`, draw with nearest filtering
+  // 3. lift by -z * spacing in floating-point screen px (never round per slice)
+  // 4. translate the stack to whole-pixel `pos` once, draw with nearest filtering
 }
 ```
 
@@ -249,11 +249,11 @@ Fast path: `rust/cli/` builds `walsy-cli` (std-only); use `--walsy-flags`, `--wa
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`; copy `mcp/opencode.json.example` into the OpenCode MCP config, restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. Build `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, set `WALSY_SKILL_DIR` to this skill directory, then copy `mcp/opencode.json.example` into the OpenCode MCP config and restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

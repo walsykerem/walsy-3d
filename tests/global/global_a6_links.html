@@ -28,9 +28,32 @@ function walk(dir, out) {
   }
 }
 
-function missing(text) {
+function stripComments(text) {
+  return text.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function hasAnchor(text, label, url) {
+  const html = stripComments(text);
+  const href = 'href="' + url + '"';
+  const tail = ">" + label + "</a>";
+  for (let i = html.indexOf(href); i !== -1; i = html.indexOf(href, i + 1)) {
+    const j = html.indexOf(">", i + href.length);
+    if (j !== -1 && html.startsWith(tail, j)) return true;
+  }
+  return false;
+}
+
+function isShipped(file) {
+  const rel = path.relative(ROOT, file);
+  return !rel.startsWith("..") && !path.isAbsolute(rel) && rel.split(path.sep)[0] !== "tests";
+}
+
+function missing(text, file) {
   for (const [label, url] of PAIRS) {
-    if (!text.includes(label + " → " + url)) return url;
+    if (!text.includes(label + " → " + url)) return "missing " + url;
+    if (isShipped(file) && !hasAnchor(text, label, url)) {
+      return label + " → " + url + " is not a real link";
+    }
   }
   return null;
 }
@@ -40,8 +63,8 @@ walk(ROOT, files);
 files.sort();
 if (!files.length) fail("no_html_found");
 for (const file of files) {
-  const url = missing(fs.readFileSync(file, "utf8"));
-  if (url) fail(file + ": missing " + url);
+  const error = missing(fs.readFileSync(file, "utf8"), file);
+  if (error) fail(file + ": " + error);
 }
 
 const template = fs.readFileSync(TEMPLATE, "utf8");
@@ -51,7 +74,17 @@ for (const [label, url] of PAIRS) {
 }
 
 const half = "<!-- " + PAIRS[0][0] + " → " + PAIRS[0][1] + " -->";
-if (missing(half) !== PAIRS[1][1]) fail("negative_control_did_not_detect_missing_pair");
+const fixture = path.join(ROOT, "tests/global/__negative_control__.html");
+const halfResult = missing(half, fixture);
+if (!halfResult || !halfResult.endsWith(PAIRS[1][1])) fail("negative_control_did_not_detect_missing_pair");
+
+const commentOnly = PAIRS.map(([label, url]) => "<!-- " + label + " → " + url + " -->").join("");
+const fakePage = path.join(ROOT, "examples", "__negative_control__.html");
+const commentResult = missing(commentOnly, fakePage);
+if (!commentResult || !commentResult.includes("is not a real link")) fail("negative_control_comment_pair_counted_as_link");
+const realLinks = PAIRS.map(([label, url]) => '<a href="' + url + '">' + label + "</a>").join("");
+const realResult = missing(commentOnly + realLinks, fakePage);
+if (realResult) fail("positive_control_real_links_rejected: " + realResult);
 
 process.stdout.write(JSON.stringify({
   test: "global_a6_links",

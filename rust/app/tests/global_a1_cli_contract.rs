@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -13,6 +15,24 @@ fn output_text(out: &std::process::Output) -> String {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     )
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+// The parser's OPTIONS table is the source of truth for which long flags exist.
+fn parser_flags() -> Vec<String> {
+    let src = fs::read_to_string(root().join("rust/app/src/units/scripts.rs")).expect("read scripts.rs");
+    let start = src.find("const OPTIONS").expect("OPTIONS table");
+    let open = start + src[start..].find('[').expect("OPTIONS open");
+    let close = open + src[open..].find("];").expect("OPTIONS close");
+    src[open + 1..close]
+        .split("(\"")
+        .skip(1)
+        .filter_map(|chunk| chunk.split('"').next())
+        .map(str::to_string)
+        .collect()
 }
 
 fn assert_fails(args: &[&str], needle: &str) {
@@ -101,7 +121,27 @@ fn help_lists_every_long_flag_and_no_bogus_flag() {
     for flag in FLAGS {
         assert!(text.contains(flag), "help missing {flag:?}");
     }
+    let known = parser_flags();
+    for flag in &known {
+        assert!(text.contains(flag), "help missing parser flag {flag:?}");
+    }
+    for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+        if token.starts_with("--walsy-") {
+            assert!(
+                known.iter().any(|f| f == token),
+                "help advertises unknown flag {token:?}"
+            );
+        }
+    }
     assert!(!text.contains("--walsy-nope"), "bogus flag advertised in help");
+}
+
+#[test]
+fn flag_derivation_has_negative_control() {
+    let flags = parser_flags();
+    assert_eq!(flags.len(), FLAGS.len(), "parser flag table not fully parsed");
+    assert!(flags.iter().any(|f| f == "--walsy-autopipeline"));
+    assert!(!flags.iter().any(|f| f == "--walsy-nope"));
 }
 
 #[test]

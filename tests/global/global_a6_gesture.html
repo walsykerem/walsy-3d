@@ -1,8 +1,6 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ -->
-<!-- github star me → https://github.com/walsykerem/walsy-3d -->
 <meta charset="utf-8">
 <title>global a6 shipped-viewer gesture contract</title>
 <style>
@@ -12,8 +10,7 @@ pre{white-space:pre-wrap;word-break:break-all}
 </style>
 </head>
 <body>
-<a href="https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin</a>
-<a href="https://github.com/walsykerem/walsy-3d">github star me</a>
+<p style="font:12px/1.6 ui-monospace,Menlo,monospace;word-break:break-all"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" title="my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin<span> → https://www.linkedin.com/in/kerem-urhan-225870436/</span></a> <a href="https://github.com/walsykerem/walsy-3d" title="github star me → https://github.com/walsykerem/walsy-3d">github star me<span> → https://github.com/walsykerem/walsy-3d</span></a></p>
 <iframe id="ship" src="../../examples/dancing-dog/dancing-dog.html" title="shipped dancing-dog viewer"></iframe>
 <pre id="result">pending</pre>
 <script>
@@ -110,9 +107,10 @@ pre{white-space:pre-wrap;word-break:break-all}
       r.clamp_low = state.zoom;
       r.clamp_ok = r.clamp_high === 8 && r.clamp_low === 0.5;
 
-      const src = document.documentElement.outerHTML;
-      r.linked = src.includes('my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/') &&
-        src.includes('github star me → https://github.com/walsykerem/walsy-3d');
+      const anchor = (label, url) => Array.from(document.querySelectorAll('a[href]'))
+        .some((a) => a.getAttribute('href') === url && a.textContent.includes(label + ' → ' + url));
+      r.linked = anchor('my linkedin', 'https://www.linkedin.com/in/kerem-urhan-225870436/') &&
+        anchor('github star me', 'https://github.com/walsykerem/walsy-3d');
       finish();
     } catch (e) {
       finish(e);

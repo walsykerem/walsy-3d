@@ -12,9 +12,9 @@ body{margin:0;padding:20px;background:#eceef1}
 main{max-width:880px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.01em}
-#meta{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#6b7480}
+#meta{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673}
 .links{display:flex;gap:12px;white-space:nowrap;margin-left:auto}
-.links a{font-size:12px;color:#4a7f8c;text-decoration:none}
+.links a{font-size:12px;color:#3d6d79;text-decoration:none}
 .links a:hover{text-decoration:underline}
 .stage{display:flex;justify-content:center;overflow:auto;border:1px solid #d7dbe0;border-radius:10px;background:#f7f8f9;padding:8px;transition:background .2s}
 canvas{display:block;image-rendering:crisp-edges;image-rendering:pixelated;touch-action:none;cursor:grab;border-radius:4px}
@@ -22,16 +22,16 @@ canvas.dragging{cursor:grabbing}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:12px 16px;margin-top:14px;align-items:end}
 label{font-size:12px;color:#5d6673;display:flex;flex-direction:column;gap:5px}
 label.check{flex-direction:row;align-items:center;gap:6px;font-size:12px}
-.out{font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8b939e;margin-left:auto}
+.out{font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673;margin-left:auto}
 .checks{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-bottom:4px}
 input[type=range]{width:100%;accent-color:#4a7f8c}
 input[type=number],select{width:100%;padding:4px 6px;border:1px solid #d7dbe0;border-radius:5px;background:#fff;color:inherit;font:inherit;font-size:12px}
 input[type=file]{font-size:11px;color:#5d6673;max-width:100%}
 button{background:#37414c;color:#f4f6f8;border:0;border-radius:7px;padding:8px 14px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;width:100%}
 button:hover{filter:brightness(1.12)}
-#play.playing{background:#4a7f8c}
+#play.playing{background:#3d6d79}
 #readout{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673;margin-top:10px;min-height:18px}
-footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
+footer{font-size:11px;color:#5d6673;margin-top:8px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -41,7 +41,7 @@ footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
   <div id="meta">loading…</div>
   <div class="links"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" target="_blank" rel="noopener">my linkedin</a><a href="https://github.com/walsykerem/walsy-3d" target="_blank" rel="noopener">github star me</a></div>
 </header>
-<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="View mode"></canvas></div>
+<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="Rotatable 3D view of the slices. Drag to rotate, shift-drag to move the sun, W A S D to turn; Space pauses."></canvas></div>
 <div id="readout">loading…</div>
 <div class="grid">
   <div><button id="play" type="button" class="playing" title="Space: pause / play">Pause</button></div>
@@ -83,10 +83,13 @@ const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
 const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
 const Q = new URLSearchParams(location.search);
-const qnum = (key, fallback) => Q.has(key) ? Number(Q.get(key)) : fallback;
+const qnum = (key, fallback, min, max) => {
+  const v = Q.has(key) ? Number(Q.get(key)) : fallback;
+  return Number.isFinite(v) ? clampN(v, min, max) : fallback;
+};
 const DEFAULTS = {
-  angle: qnum('angle', 35), squash: qnum('squash', 0.75), spacing: qnum('spacing', 1), scale: qnum('scale', 6), slices: qnum('slices', 0), // 0 = embedded strip's slice count
-  playing: Q.get('playing') !== '0', time: qnum('time', 40), sun: qnum('sun', 315), light: true, shadow: true, outline: true,
+  angle: qnum('angle', 35, 0, 360), squash: qnum('squash', 0.75, MIN_SQ, 1), spacing: qnum('spacing', 1, 0, 4), scale: qnum('scale', 6, 2, 14), slices: qnum('slices', 0, 0, 256), // 0 = embedded strip's slice count
+  playing: Q.get('playing') !== '0', time: qnum('time', 40, 0, 100), sun: qnum('sun', 315, 0, 360), light: true, shadow: true, outline: true,
   mode: Q.get('mode') || 'stack'
 };
 const state = { ...DEFAULTS, dirty: true, lastMs: 0 };
@@ -262,10 +265,15 @@ function layout(){
 function resize(){
   if (!artData) return;
   const s = clampN(Math.round(state.scale) || 6, 2, 14);
+  // Fit the strip into the stage box; null rect/style stubs (JS harness) skip the fit.
+  const rect = typeof els.stage.getBoundingClientRect === 'function' ? els.stage.getBoundingClientRect() : null;
+  const boxW = rect ? Math.max(1, els.stage.clientWidth - 18) : 0;
+  const boxH = rect ? Math.max(1, window.innerHeight - rect.top - 24) : 0;
+  const k = boxW && boxH ? Math.min(1, boxW / (artW * s), boxH / (artH * s)) : 1;
   view.width = artW * s;
   view.height = artH * s;
-  view.style.width = (artW * s) + 'px';
-  view.style.height = (artH * s) + 'px';
+  view.style.width = (artW * s * k) + 'px';
+  view.style.height = (artH * s * k) + 'px';
   ctx.imageSmoothingEnabled = false;
   state.dirty = true;
 }
@@ -684,12 +692,14 @@ els.stage.addEventListener('wheel', (e) => {
   const after = clampN(before + (e.deltaY < 0 ? 1 : -1), 2, 14);
   if (after === before) return;
   const r = view.getBoundingClientRect();
-  const ax = (e.clientX - r.left) / before, ay = (e.clientY - r.top) / before;
+  const k = r.width / artW;
+  const ax = (e.clientX - r.left) / k, ay = (e.clientY - r.top) / k;
   state.scale = after;
   resize();
   const r2 = view.getBoundingClientRect();
-  panX += e.clientX - (r2.left + ax * after);
-  panY += e.clientY - (r2.top + ay * after);
+  const offX = r.left - r2.left, offY = r.top - r2.top;
+  panX += offX + ax * (r.width / artW - r2.width / artW);
+  panY += offY + ay * (r.height / artH - r2.height / artH);
   view.style.transform = 'translate(' + panX + 'px,' + panY + 'px)';
   els.scale.value = String(after);
   els.scaleOut.textContent = after + 'x';
@@ -802,6 +812,8 @@ function typing(e){
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable);
 }
 
+window.addEventListener('resize', () => resize());
+
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
   if (e.code === 'Space' || e.key === ' '){
@@ -825,6 +837,7 @@ window.addEventListener('keyup', (e) => {
 });
 window.addEventListener('blur', () => {
   keys.up = keys.down = keys.left = keys.right = false;
+  stopDrag();
 });
 
 async function boot(){

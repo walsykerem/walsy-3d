@@ -83,6 +83,7 @@ fn html_wires_anchor_and_keeps_exact_links() {
     let s = html();
     assert!(s.contains("state.cx = ax + (view.width / 2 - px) / k1;"));
     assert!(s.contains("state.cy = ay + (view.height / 2 - py) / k1;"));
+    assert!(s.contains("state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);"));
     assert_eq!(s.matches("state.cx = artW / 2;").count(), 2, "centre only in boot/restart");
     assert_eq!(s.matches("state.cy = artH / 2;").count(), 2, "centre only in boot/restart");
     assert!(!s.contains("state.cx = artW / 2;\n  state.cy = artH / 2;\n  resize();"), "layout must not recentre");

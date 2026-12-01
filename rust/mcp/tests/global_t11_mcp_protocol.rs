@@ -138,6 +138,32 @@ fn global_t11_binary_reports_bad_call_arguments() {
 }
 
 #[test]
+fn global_t11_binary_survives_non_utf8_input() {
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn mcp server");
+    {
+        let mut stdin = child.stdin.take().expect("stdin pipe");
+        stdin.write_all(b"\xff\xfe\n").expect("write junk");
+        let ok = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
+        writeln!(stdin, "{ok}").expect("write request");
+    }
+    let output = child.wait_with_output().expect("wait for server");
+    assert!(output.status.success(), "server exit {}", output.status);
+    let text = String::from_utf8(output.stdout).expect("server stdout");
+    let replies: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("bad server reply"))
+        .collect();
+    assert_eq!(replies.len(), 2, "junk input then a request both answered");
+    assert_eq!(replies[0]["error"]["code"], -32700);
+    assert!(replies[1]["result"]["tools"].is_array());
+}
+
+#[test]
 fn global_t11_binary_schema_accepts_valid_carve_arguments() {
     let schema = carve_schema();
     assert_eq!(schema["required"], json!(["sheet", "out"]));
