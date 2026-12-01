@@ -19,4 +19,9 @@ scripts-rs = { path = "../scripts-rs" }
 lto = true
 codegen-units = 1
 
+# Integration tests spawn the dev-profile product binary via CARGO_BIN_EXE_*, so the
+# unoptimised carve dominates `cargo test` (~8x: 15.4s vs 1.9s on 128 apple slices).
+[profile.dev]
+opt-level = 3
+
 [workspace]
