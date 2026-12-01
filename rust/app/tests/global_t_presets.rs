@@ -1,4 +1,4 @@
-//! Four-view apple sheet checks for walsy-3d.
+//! Four-view sheet checks for walsy-3d presets (apple, grape, pear).
 //! Bağlantılar: https://www.linkedin.com/in/kerem-urhan-225870436/ — https://github.com/walsykerem/walsy-3d
 
 use png::{BitDepth, ColorType, Decoder};
@@ -10,9 +10,13 @@ use std::hint::black_box;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::Instant;
 
 mod common;
+
+// One binary now drives three presets; Chrome crashes when launched concurrently.
+static CHROME_LOCK: Mutex<()> = Mutex::new(());
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -61,8 +65,8 @@ fn chrome() -> PathBuf {
     panic!("no Chrome binary found; set WALSY_CHROME or APPLE_CHROME");
 }
 
-fn decode_sheet(root: &Path) -> Vec<[u8; 4]> {
-    let file = File::open(root.join("examples/apple-sheet.png")).expect("sheet asset");
+fn decode_sheet(root: &Path, png_name: &str) -> Vec<[u8; 4]> {
+    let file = File::open(root.join("examples").join(png_name)).expect("sheet asset");
     let decoder = Decoder::new(BufReader::new(file));
     let mut reader = decoder.read_info().expect("sheet decode");
     let mut raw = vec![0; reader.output_buffer_size().expect("output size")];
@@ -81,14 +85,122 @@ fn mismatches(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
     a.iter().zip(b).filter(|(x, y)| x != y).count()
 }
 
-fn run_html(root: &Path, control: bool) -> (Value, String) {
-    let source = root.join("tests/global/apple-sheet.html");
-    let temp = source.with_file_name(format!(".apple-sheet-control-{}.html", std::process::id()));
+type Body = fn(i32, i32, bool) -> bool;
+type Outline = fn(&[[bool; 40]; 40]) -> Vec<(usize, usize)>;
+
+struct Preset {
+    name: &'static str,
+    html: &'static str,
+    sheet_png: &'static str,
+    body_top: bool,
+    body: Body,
+    outline: Outline,
+    // Asserts unique to one preset's parity test (extra functions, view loops).
+    extra_parity: fn(usize, &[[u8; 4]]),
+    // Asserts unique to one preset's HTML contract (extra result keys).
+    extra_html: fn(&Value),
+}
+
+const APPLE: Preset = Preset {
+    name: "apple",
+    html: "apple-sheet.html",
+    sheet_png: "apple-sheet.png",
+    body_top: false,
+    body: compose::apple_body,
+    outline: compose::apple_outline_cells,
+    extra_parity: apple_extra_parity,
+    extra_html: apple_extra_html,
+};
+
+const GRAPE: Preset = Preset {
+    name: "grape",
+    html: "grape.html",
+    sheet_png: "grape-sheet.png",
+    body_top: true,
+    body: compose::grape_body,
+    outline: compose::grape_outline_cells,
+    extra_parity: grape_extra_parity,
+    extra_html: grape_extra_html,
+};
+
+const PEAR: Preset = Preset {
+    name: "pear",
+    html: "pear.html",
+    sheet_png: "pear-sheet.png",
+    body_top: true,
+    body: compose::pear_body,
+    outline: compose::pear_outline_cells,
+    extra_parity: pear_extra_parity,
+    extra_html: pear_extra_html,
+};
+
+fn apple_extra_parity(_width: usize, _golden: &[[u8; 4]]) {
+    assert!((compose::apple_half_width(30) - 14.54842192175071).abs() < 1e-9);
+    let view = compose::apple_draw_view("TOP").expect("top view");
+    assert_eq!(view.len(), 40 * 40);
+    assert!(compose::apple_draw_view("NOPE").is_err());
+}
+
+fn grape_extra_parity(_width: usize, _golden: &[[u8; 4]]) {
+    for view in ["TOP", "SIDE", "FRONT", "BACK"] {
+        let panel = compose::grape_draw_view(view).expect("grape view");
+        assert_eq!(panel.len(), 40 * 40);
+        assert!(panel.iter().any(|p| *p == [96, 66, 30, 255]), "missing stem in {view}");
+        assert!(panel.iter().any(|p| *p == [74, 138, 58, 255]), "missing leaf in {view}");
+    }
+    assert!(compose::grape_draw_view("NOPE").is_err());
+    assert!(compose::grape_berry(20, 16, 20, 16, 6));
+    assert!(!compose::grape_berry(0, 0, 20, 16, 6));
+    assert!(compose::grape_berry_at(20, 16, true).is_some());
+    assert!(compose::grape_berry_at(0, 0, true).is_none());
+    assert!(compose::grape_stem(20, 5));
+    assert!(compose::grape_leaf(26, 7, true));
+    assert_eq!(compose::grape_tone(20, 5, true), [96, 66, 30, 255]);
+    assert_eq!(compose::grape_tone(26, 7, true), [74, 138, 58, 255]);
+}
+
+fn pear_extra_parity(_width: usize, _golden: &[[u8; 4]]) {
+    for view in ["TOP", "SIDE", "FRONT", "BACK"] {
+        let panel = compose::pear_draw_view(view).expect("pear view");
+        assert_eq!(panel.len(), 40 * 40);
+        assert!(panel.iter().any(|p| *p == [96, 66, 30, 255]), "missing stem in {view}");
+        assert!(panel.iter().any(|p| *p == [74, 138, 58, 255]), "missing leaf in {view}");
+    }
+    assert!(compose::pear_draw_view("NOPE").is_err());
+    assert!(compose::pear_flesh(20, 30));
+    assert!(!compose::pear_flesh(20, 9));
+    assert!(compose::pear_flesh(20, 20));
+    assert!(!compose::pear_flesh(0, 20));
+    assert!(compose::pear_half_width(12) < compose::pear_half_width(30));
+    assert!(compose::pear_stem(20, 5));
+    assert!(compose::pear_leaf(26, 7, true));
+    assert_eq!(compose::pear_tone(20, 5, true), [96, 66, 30, 255]);
+    assert_eq!(compose::pear_tone(26, 7, true), [74, 138, 58, 255]);
+}
+
+fn apple_extra_html(_pass: &Value) {}
+
+fn grape_extra_html(pass: &Value) {
+    assert_eq!(pass["stem"], true);
+    assert_eq!(pass["leaf"], true);
+}
+
+fn pear_extra_html(pass: &Value) {
+    assert_eq!(pass["stem"], true);
+    assert_eq!(pass["leaf"], true);
+    assert_eq!(pass["shape"], true, "pear silhouette check failed");
+}
+
+fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
+    let _guard = CHROME_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let stem = preset.name;
+    let source = root.join("tests/global").join(preset.html);
+    let temp = source.with_file_name(format!(".{stem}-sheet-control-{}.html", std::process::id()));
     let path = if control {
         let original = fs::read_to_string(&source).expect("harness source");
         let injected = original.replacen(
             "<head>",
-            "<head>\n<script>window.__appleMutate = true;</script>",
+            &format!("<head>\n<script>window.__{stem}Mutate = true;</script>"),
             1,
         );
         fs::write(&temp, injected).expect("control copy");
@@ -98,13 +210,12 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
     };
     let chrome = chrome();
     let url = common::file_url(&path);
-    // Parallel binaries share the default Chrome profile and kill each other on it.
-    let tag = "<pre id=\"apple-result\">";
+    let tag = format!("<pre id=\"{stem}-result\">");
     // Chrome occasionally dumps a truncated DOM when the machine is loaded; one retry.
     let mut dom = String::new();
     for attempt in 0..2 {
         let profile = std::env::temp_dir().join(format!(
-            "walsy-apple-{}-{control}-{attempt}",
+            "walsy-{stem}-{}-{control}-{attempt}",
             std::process::id()
         ));
         let output = Command::new(&chrome)
@@ -131,26 +242,25 @@ fn run_html(root: &Path, control: bool) -> (Value, String) {
             String::from_utf8_lossy(&output.stderr)
         );
         dom = String::from_utf8_lossy(&output.stdout).into_owned();
-        if dom.contains(tag) || attempt == 1 {
+        if dom.contains(&tag) || attempt == 1 {
             break;
         }
     }
-    let start = dom.find(tag).expect("apple-result missing") + tag.len();
-    let end = start + dom[start..].find("</pre>").expect("apple-result close");
+    let start = dom.find(&tag).expect("result missing") + tag.len();
+    let end = start + dom[start..].find("</pre>").expect("result close");
     let json = dom[start..end].to_string();
     let value: Value = serde_json::from_str(&json)
-        .unwrap_or_else(|error| panic!("bad apple JSON {json}: {error}"));
+        .unwrap_or_else(|error| panic!("bad {stem} JSON {json}: {error}"));
     if control {
         let _ = fs::remove_file(&temp);
     }
     (value, json)
 }
 
-#[test]
-fn global_t_apple_sheet_parity() {
+fn sheet_parity(preset: &Preset) {
     let root = repo_root();
-    let golden = decode_sheet(&root);
-    let (width, height, pixels) = compose::sheet("apple").expect("apple sheet");
+    let golden = decode_sheet(&root, preset.sheet_png);
+    let (width, height, pixels) = compose::sheet(preset.name).expect("sheet");
     assert_eq!((width, height), (304, 40));
     assert_eq!(pixels.len(), golden.len());
     assert_eq!(mismatches(&pixels, &golden), 0, "sheet pixels differ");
@@ -162,33 +272,30 @@ fn global_t_apple_sheet_parity() {
             }
         }
     }
-    assert!((compose::apple_half_width(30) - 14.54842192175071).abs() < 1e-9);
+    (preset.extra_parity)(width, &golden);
 
     let mut body = [[false; 40]; 40];
     for y in 0..40 {
         for x in 0..40 {
-            body[y][x] = compose::apple_body(x as i32, y as i32, false);
+            body[y][x] = (preset.body)(x as i32, y as i32, preset.body_top);
         }
     }
-    let cells = compose::apple_outline_cells(&body);
+    let cells = (preset.outline)(&body);
     assert!(!cells.is_empty());
     assert!(cells.iter().all(|&(x, y)| !body[y][x]));
     let mut flipped = body;
     flipped[0][0] = !flipped[0][0];
-    assert_ne!(compose::apple_outline_cells(&flipped), cells, "outline control did not change");
+    assert_ne!((preset.outline)(&flipped), cells, "outline control did not change");
 
-    let view = compose::apple_draw_view("TOP").expect("top view");
-    assert_eq!(view.len(), 40 * 40);
-    assert!(compose::apple_draw_view("NOPE").is_err());
     let mut damaged = pixels.clone();
     damaged[20 * width + 20][0] ^= 0xff;
     assert!(mismatches(&pixels, &damaged) > 0, "pixel control not detected");
 }
 
-#[test]
-fn global_t_apple_html_contract() {
+fn html_contract(preset: &Preset) {
     let root = repo_root();
-    let html = fs::read_to_string(root.join("tests/global/apple-sheet.html")).expect("harness source");
+    let html =
+        fs::read_to_string(root.join("tests/global").join(preset.html)).expect("harness source");
     // Strip comments so a commented-out link cannot satisfy the contract.
     let visible: String = html
         .split("<!--")
@@ -201,17 +308,19 @@ fn global_t_apple_html_contract() {
     ] {
         assert!(visible.contains(needle), "harness missing clickable link: {needle}");
     }
-    let (pass, pass_json) = run_html(&root, false);
+    let (pass, pass_json) = run_html(&root, preset, false);
     println!("PASS JSON: {pass_json}");
-    assert_eq!(pass["test"], "apple-sheet-html");
+    let expected = format!("{}-sheet-html", preset.name);
+    assert_eq!(pass["test"].as_str(), Some(expected.as_str()));
     assert_eq!(pass["control"], false);
     assert_eq!(pass["exit"], 0, "positive run failed: {}", pass["violations"]);
     assert_eq!(pass["marker"], true);
+    (preset.extra_html)(&pass);
     assert_eq!(pass["transparentGaps"], 3);
     assert_eq!(pass["viewBoxes"], 4);
     assert!(pass["colors"].as_array().expect("colors array").len() <= 8);
 
-    let (fail, fail_json) = run_html(&root, true);
+    let (fail, fail_json) = run_html(&root, preset, true);
     println!("CONTROL JSON: {fail_json}");
     assert_eq!(fail["control"], true);
     assert_eq!(fail["exit"], 1, "negative control did not fail: {}", fail["violations"]);
@@ -222,14 +331,58 @@ fn global_t_apple_html_contract() {
     );
 }
 
-#[test]
-fn global_t_apple_sheet_cost() {
+fn sheet_cost(preset: &Preset) {
     let started = Instant::now();
     for _ in 0..400 {
-        black_box(compose::sheet("apple").expect("apple sheet"));
+        black_box(compose::sheet(preset.name).expect("sheet"));
     }
     let micros = started.elapsed().as_secs_f64() * 1e6 / 400.0;
     println!("RUST_US_PER_SHEET {micros:.1}");
     println!("RUST_SHEETS_PER_SEC {:.1}", 1e6 / micros);
     assert!(micros < 10000.0, "sheet cost out of range: {micros:.1} us");
+}
+
+#[test]
+fn global_t_apple_sheet_parity() {
+    sheet_parity(&APPLE);
+}
+
+#[test]
+fn global_t_grape_sheet_parity() {
+    sheet_parity(&GRAPE);
+}
+
+#[test]
+fn global_t_pear_sheet_parity() {
+    sheet_parity(&PEAR);
+}
+
+#[test]
+fn global_t_apple_html_contract() {
+    html_contract(&APPLE);
+}
+
+#[test]
+fn global_t_grape_html_contract() {
+    html_contract(&GRAPE);
+}
+
+#[test]
+fn global_t_pear_html_contract() {
+    html_contract(&PEAR);
+}
+
+#[test]
+fn global_t_apple_sheet_cost() {
+    sheet_cost(&APPLE);
+}
+
+#[test]
+fn global_t_grape_sheet_cost() {
+    sheet_cost(&GRAPE);
+}
+
+#[test]
+fn global_t_pear_sheet_cost() {
+    sheet_cost(&PEAR);
 }
