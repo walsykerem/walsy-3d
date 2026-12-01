@@ -22,7 +22,13 @@ Gates (`rust/cli/src/main.rs`): `TESTS: [&str; 28]` = global_a1_cli_contract, gl
 
 Environment overrides: `WALSY_ROOT` (repo root, else parents of `CARGO_MANIFEST_DIR`), `WALSY_CLI`, `WALSY_LINT`, `WALSY_CHROME` (Chrome binary for the gesture harness; else auto-detect), `CARGO_TARGET_DIR` (default `<root>/env/walsy-cli-target`). Helpers resolve env override → source `rust/<crate>/target/release/<bin>` → shipped `env/skill-builds/<crate>/target/release/<bin>`.
 
-Measured on this tree: verify 34329 ms → 300 ms; autopipeline Δ~13 s. Same machine, same inputs; gains are CPU-time deltas, not wall-clock verdicts for other hosts.
+Measured on this tree (same machine, same inputs; μs from the autopipeline report, not wall-clock verdicts for other hosts):
+
+- `[profile.dev] opt-level = 3` in `rust/app/Cargo.toml`: integration tests spawn the product binary through `CARGO_BIN_EXE_views_to_slices`, i.e. the **dev** profile, so the unoptimised carve dominated the gate. 128 apple slices: 15.4 s → 1.9 s, output byte-identical.
+- `render_angle` ran Chrome twice per angle (screenshot, then `--dump-dom`). One launch with both flags: 2.93 s → 1.69 s per angle.
+- Warm `--walsy-pipeline grape` gate: 38.2 s → **20.3 s**. Steps (μs): sheet+carve+preview+viewer 102,191 · render angle 20 1,327,418 · render angle 115 1,225,718 · negative control 455 · tests 12,973,703 · lint check 1,417,962 · lint verify 3,142,332.
+- Remaining `tests` time is 30 real product invocations plus ~17 headless Chrome launches. Chrome starts race on macOS (`code_sign_clone` / `Google Chrome Framework`), which `runner::run_one` retries; raising `run_all`'s worker count past the 4 performance cores inflates both total CPU and flake rate, so the default `available_parallelism()` cap stayed.
+- The carve itself is `serde_json::Value` bound: ~46% of release CPU is dropping the nested pixel tree and ~10% re-walking it in `engine::dimensions`. Moving pixels to flat planes is the next real lever, and it changes engine internals rather than the gate.
 
 ## cli-hub discovery (offline/local only)
 

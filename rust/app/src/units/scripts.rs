@@ -804,8 +804,9 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
     let shot = dir.join(format!("{preset}-angle-{angle}.png"));
     let url = format!("{}?angle={angle}&playing=0", file_url(&html));
     let screenshot = format!("--screenshot={}", shot.display());
+    // One Chrome run yields both the screenshot and the DOM; a second launch cost ~1.2s/angle.
     let command = format!(
-        "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} {url}"
+        "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
     );
     let start = Instant::now();
     let output = Command::new(&chrome)
@@ -818,6 +819,7 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
             "--window-size=720,540",
             "--virtual-time-budget=1500",
             &screenshot,
+            "--dump-dom",
             &url,
         ])
         .output()
@@ -834,20 +836,7 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
     }
     let expected_ready = format!("data-walsy-ready=\"{}\"", ((angle % 360) + 360) % 360);
     let expected_render = "data-walsy-render=\"ok\"";
-    let dom = Command::new(&chrome)
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=720,540",
-            "--virtual-time-budget=1500",
-            "--dump-dom",
-            &url,
-        ])
-        .output()
-        .map_err(|e| format!("chrome dom check spawn failed: {e}"))?;
-    let dom_text = String::from_utf8_lossy(&dom.stdout);
+    let dom_text = String::from_utf8_lossy(&output.stdout);
     if !dom_text.contains(&expected_ready) || !dom_text.contains(expected_render) {
         return Err(format!(
             "chrome angle {angle}: viewer not ready/rendered ({expected_ready}, {expected_render})"
