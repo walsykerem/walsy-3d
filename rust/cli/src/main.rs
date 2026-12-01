@@ -481,8 +481,8 @@ mod tests {
     }
 
     #[test]
-    fn global_test_list_is_unique_sixteen() {
-        assert_eq!(TESTS.len(), 28);
+    fn global_test_list_is_unique() {
+        assert_eq!(TESTS.len(), 26);
         let mut seen = std::collections::BTreeSet::new();
         for test in TESTS {
             assert!(test.starts_with("global_"), "bad name {test}");
