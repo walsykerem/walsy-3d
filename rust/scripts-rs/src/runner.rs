@@ -2,8 +2,9 @@
 //! resulting executables concurrently, capped at the machine's parallelism.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub struct Bin {
     pub name: String,
@@ -78,12 +79,23 @@ pub fn build_tests(manifest: &Path, tests: &[&str]) -> Result<Vec<Bin>, String> 
             });
         }
     }
+    if bins.is_empty() {
+        return Err(format!(
+            "no test binaries built for {} (requested: {})",
+            manifest.display(),
+            tests.join(", ")
+        ));
+    }
     Ok(bins)
 }
 
 /// Run every binary concurrently, capped at `available_parallelism` (fallback 4).
 /// All workers join even after a failure; a panicked worker records a failure.
 pub fn run_all(bins: &[Bin]) -> Vec<Run> {
+    run_all_with(bins, timeout())
+}
+
+fn run_all_with(bins: &[Bin], time_limit: Duration) -> Vec<Run> {
     let cap = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
@@ -104,16 +116,17 @@ pub fn run_all(bins: &[Bin]) -> Vec<Run> {
                         index
                     };
                     let bin = &bins[index];
-                    let run =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(bin)))
-                            .unwrap_or_else(|_| {
-                                (
-                                    bin.name.clone(),
-                                    failed_status(),
-                                    String::new(),
-                                    format!("runner thread panicked for {}", bin.path.display()),
-                                )
-                            });
+                    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_one(bin, time_limit)
+                    }))
+                    .unwrap_or_else(|_| {
+                        (
+                            bin.name.clone(),
+                            failed_status(),
+                            String::new(),
+                            format!("runner thread panicked for {}", bin.path.display()),
+                        )
+                    });
                     slots.lock().unwrap_or_else(|e| e.into_inner())[index] = Some(run);
                 }
             });
@@ -127,19 +140,28 @@ pub fn run_all(bins: &[Bin]) -> Vec<Run> {
         .collect()
 }
 
-/// Aggregate failure: any non-success status fails the batch.
+/// Aggregate failure: any non-success status fails the batch, and an empty batch is
+/// a failure too so a discovery bug cannot pass with zero tests run.
 pub fn failed(runs: &[Run]) -> bool {
-    runs.iter().any(|(_, status, _, _)| !status.success())
+    runs.is_empty() || runs.iter().any(|(_, status, _, _)| !status.success())
 }
 
-fn run_one(bin: &Bin) -> Run {
-    let run = exec(bin);
+fn run_one(bin: &Bin, time_limit: Duration) -> Run {
+    let run = exec(bin, time_limit);
     // macOS races concurrent launches of one app bundle on a shared code-sign clone, so a
     // browser dies before the test runs. Retry that launch failure only; real failures stay.
     if !run.1.success() && chrome_launch_race(&run.2, &run.3) {
-        return exec(bin);
+        return exec(bin, time_limit);
     }
     run
+}
+
+fn timeout() -> Duration {
+    std::env::var("WALSY_TEST_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(300))
 }
 
 fn chrome_launch_race(stdout: &str, stderr: &str) -> bool {
@@ -148,12 +170,57 @@ fn chrome_launch_race(stdout: &str, stderr: &str) -> bool {
         .any(|text| text.contains("code_sign_clone") && text.contains("Google Chrome Framework"))
 }
 
-fn exec(bin: &Bin) -> Run {
+fn exec(bin: &Bin, time_limit: Duration) -> Run {
     let mut command = Command::new(&bin.path);
     // libtest defaults to one test thread per core *per binary*; `cap` binaries at once
     // would oversubscribe the machine N-fold and wreck wall-clock cost assertions.
     command.env("RUST_TEST_THREADS", "1");
-    match command.output() {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return (
+                bin.name.clone(),
+                failed_status(),
+                String::new(),
+                format!("run spawn failed: {e}"),
+            );
+        }
+    };
+    let deadline = Instant::now() + time_limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (
+                    bin.name.clone(),
+                    failed_status(),
+                    String::new(),
+                    format!(
+                        "{} timed out after {}ms; killed",
+                        bin.path.display(),
+                        time_limit.as_millis()
+                    ),
+                );
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (
+                    bin.name.clone(),
+                    failed_status(),
+                    String::new(),
+                    format!("run wait failed: {e}"),
+                );
+            }
+        }
+    }
+    match child.wait_with_output() {
         Ok(output) => (
             bin.name.clone(),
             output.status,
@@ -164,7 +231,7 @@ fn exec(bin: &Bin) -> Run {
             bin.name.clone(),
             failed_status(),
             String::new(),
-            format!("run spawn failed: {e}"),
+            format!("run output failed: {e}"),
         ),
     }
 }
@@ -198,6 +265,36 @@ mod tests {
         assert!(mixed[0].1.success());
         assert!(!mixed[1].1.success());
         assert!(failed(&mixed));
+    }
+
+    #[test]
+    fn empty_batch_is_a_failure() {
+        assert!(failed(&[]), "zero runs must not pass as success");
+    }
+
+    #[test]
+    fn hung_binary_is_killed_at_the_deadline() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("runner-timeout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("hang.sh");
+        // `exec` keeps the sleeping child the direct process, so the kill reaches it.
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        let runs = run_all_with(
+            &[Bin {
+                name: "hang".to_string(),
+                path: script,
+            }],
+            Duration::from_millis(150),
+        );
+        let elapsed = started.elapsed();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(runs.len(), 1);
+        assert!(!runs[0].1.success());
+        assert!(runs[0].3.contains("timed out"), "stderr: {}", runs[0].3);
+        assert!(elapsed < Duration::from_secs(5), "elapsed {elapsed:?}");
     }
 
     #[test]
