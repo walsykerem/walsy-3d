@@ -245,11 +245,11 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
-Fast path: `rust/cli/` builds `walsy-cli` (std-only); use `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
+Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices` and `bin/lint-skill`; `mcp/opencode.json.example` points at them through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, copy the three binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |

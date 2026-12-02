@@ -322,6 +322,14 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         run("global test", command)?;
     }
 
+    let mut command = Command::new("cargo");
+    command
+        .args(["test", "--offline", "-q", "--manifest-path"])
+        .arg(workspace.join("rust/cli/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
+    run("cli unit tests", command)?;
+
     html_harnesses(workspace)?;
 
     let lint = helper(
