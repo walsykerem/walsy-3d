@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::Cursor;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -760,10 +761,6 @@ const PIPELINE_TESTS: [&str; 22] = [
 const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];
 const LINT_PIPELINE_TESTS: [&str; 1] = ["global_t09_lint_negative"];
 
-fn pipeline_test_count() -> usize {
-    PIPELINE_TESTS.len() + MCP_PIPELINE_TESTS.len() + LINT_PIPELINE_TESTS.len()
-}
-
 fn chrome_path() -> Option<String> {
     if let Ok(path) = std::env::var("WALSY_CHROME") {
         if !path.is_empty() {
@@ -806,6 +803,8 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     use std::io::Read;
     use std::process::Stdio;
     scripts_rs::runner::sweep_stale_temps();
+    // Own process group so a deadline kill also takes a grandchild renderer/compiler.
+    command.process_group(0);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command
         .spawn()
@@ -836,13 +835,13 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
                 timed_out = true;
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 break child
                     .wait()
                     .map_err(|e| format!("chrome wait failed: {e}"))?;
             }
             Err(e) => {
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 return Err(format!("chrome wait failed: {e}"));
             }
         }
@@ -1162,6 +1161,29 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
         return Err(format!("cargo test failed; see {}", log_path.display()));
     }
+    // `--test` flags name integration targets only; without this the crates' own
+    // `#[cfg(test)]` suites never run in the pipeline at all.
+    for (manifest, target) in [
+        ("rust/scripts-rs/Cargo.toml", "--lib"),
+        ("rust/app/Cargo.toml", "--bins"),
+        ("rust/mcp/Cargo.toml", "--bins"),
+        ("rust/lint-skill/Cargo.toml", "--bins"),
+    ] {
+        let mut command = Command::new("cargo");
+        command
+            .args(["test", "--offline", "-q", target, "--manifest-path"])
+            .arg(root.join(manifest));
+        let out = chrome_run(command, Duration::from_secs(600))?;
+        log.push_str(&format!(
+            "=== {manifest} {target} ===\nstatus: {}\n{}\n",
+            out.status,
+            String::from_utf8_lossy(&out.stdout)
+        ));
+        if !out.status.success() {
+            fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+            return Err(format!("{manifest} unit tests failed; see {}", log_path.display()));
+        }
+    }
     let controls = match html_harnesses(&root, &mut log) {
         Ok(controls) => controls,
         Err(e) => {
@@ -1174,7 +1196,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     Ok((
         log_path.display().to_string(),
         elapsed_us,
-        pipeline_test_count(),
+        bins.len(),
         controls,
     ))
 }
@@ -1296,7 +1318,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         ),
         status: "PASS",
         spawns: 0,
-        entry: "execute:610",
+        entry: "execute",
     }];
     let mut errors: Vec<String> = Vec::new();
 
@@ -1308,7 +1330,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 command: cmd,
                 elapsed_us: us,
                 spawns: 1,
-                entry: "render_angle:803",
+                entry: "render_angle",
                 unit: "µs/view".into(),
                 evidence,
                 status: "PASS",
@@ -1318,7 +1340,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                     command: command.clone(),
                     spawns: 1,
-                    entry: "render_angle:803",
+                    entry: "render_angle",
                     elapsed_us: started.elapsed().as_micros(),
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
@@ -1335,7 +1357,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             step: "negative control",
             command: "rename back -> rear in viewer payload".into(),
             spawns: 0,
-            entry: "negative_control:868",
+            entry: "negative_control",
             elapsed_us: started.elapsed().as_micros(),
             unit: "µs/check".into(),
             evidence: format!(
@@ -1350,7 +1372,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 step: "negative control",
                 command: "rename back -> rear in viewer payload".into(),
                 spawns: 0,
-                entry: "negative_control:868",
+                entry: "negative_control",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/check".into(),
                 evidence: e.clone(),
@@ -1365,8 +1387,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
             step: "tests",
             command: format!("cargo test --offline -q --test × {count}"),
-            spawns: 3 + pipeline_test_count(),
-            entry: "pipeline_tests:1058",
+            spawns: 3 + count,
+            entry: "pipeline_tests",
             elapsed_us: us,
             unit: "µs/test-binary".into(),
             evidence: format!("{evidence}; A6 negative control: {controls}"),
@@ -1375,12 +1397,10 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Err(e) => {
             rows.push(PipelineRow {
                 step: "tests",
-                command: format!(
-                    "cargo test --offline -q --test × {}",
-                    pipeline_test_count()
-                ),
-                spawns: 3 + pipeline_test_count(),
-                entry: "pipeline_tests:1058",
+                command: "cargo test --offline -q --test".into(),
+                // The failing run never returns a count; 3 is the minimum it spawned.
+                spawns: 3,
+                entry: "pipeline_tests",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
                 evidence: dir.join("tests.log").display().to_string(),
@@ -1405,7 +1425,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 evidence: "skipped: an earlier step failed".into(),
                 status: "SKIPPED",
                 spawns: 0,
-                entry: "lint_gate:1134",
+                entry: "lint_gate",
             });
             continue;
         }
@@ -1415,7 +1435,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 command,
                 elapsed_us: us,
                 spawns: 1,
-                entry: "lint_gate:1134",
+                entry: "lint_gate",
                 unit: "µs/check".into(),
                 evidence,
                 status: "PASS",
@@ -1426,7 +1446,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     command,
                     elapsed_us: started.elapsed().as_micros(),
                     spawns: 1,
-                    entry: "lint_gate:1134",
+                    entry: "lint_gate",
                     unit: "µs/check".into(),
                     evidence: e.clone(),
                     status: "FAIL",
@@ -1442,7 +1462,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         step: "total",
         command: command.clone(),
         spawns: total_spawns,
-        entry: "autopipeline:1203",
+        entry: "autopipeline",
         elapsed_us: total_us,
         unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
         evidence: dir.join("autopipeline-report.md").display().to_string(),

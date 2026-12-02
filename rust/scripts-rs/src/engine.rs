@@ -862,27 +862,6 @@ pub fn one_palette(views: serde_json::Value, n: i64) -> Result<serde_json::Value
     Ok(Value::Array(out))
 }
 
-pub fn fit(v: serde_json::Value, w: i64, h: i64) -> Result<serde_json::Value, String> {
-    let im = plane_from(&v).map_err(|_| interface_error(&v))?;
-    Ok(resize(&im, w, h).json())
-}
-
-pub fn edge_colour(view: serde_json::Value, row: i64, i: i64) -> Result<serde_json::Value, String> {
-    let im = plane_from(&view).map_err(|_| index_error(&view, &row.to_string()))?;
-    if row < 0 || row as usize >= im.rows {
-        return Ok(Value::Null);
-    }
-    let y = row as usize;
-    let edges: Vec<usize> = (0..im.cols).filter(|&x| im.alpha(y, x) != 0).collect();
-    if edges.is_empty() {
-        return Ok(Value::Null);
-    }
-    let x = clamp_to(i, edges[0], *edges.last().unwrap());
-    Ok(Value::Array(
-        (0..3).map(|ch| Value::from(im.get(y, x, ch))).collect(),
-    ))
-}
-
 pub fn match_top(top: serde_json::Value, side: serde_json::Value) -> Result<String, String> {
     let sv = plane_from(&side).map_err(|_| index_error(&side, "Ellipsis"))?;
     let tv = plane_from(&top).map_err(|_| index_error(&top, "Ellipsis"))?;
@@ -1145,6 +1124,17 @@ pub fn carve(
         plane_from(&front)?,
         plane_from(&back)?,
     ];
+    // Every view feeds a resize or a copy, so cap all four: the bound check below
+    // only covers the top face, and a crafted side/front/back width would size the
+    // resize (depth * cols * bands) outside the cell budget.
+    for view in &views {
+        if view.cols > MAX_DIM || view.rows > MAX_DIM {
+            return Err("view dimensions too large".into());
+        }
+        if view.bands > 4 {
+            return Err("view channels too large".into());
+        }
+    }
     // Same caps views_to_slices enforces, checked before the resizes and the
     // depth*length*width grid so a crafted sheet cannot exhaust memory.
     let depth = if slices > 0 {

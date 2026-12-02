@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use std::{
     env,
     io::{self, Read, Write},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -105,6 +106,11 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn handle(request: Value) -> Option<Value> {
+    // A notification has no id and must never get a reply — not even a validation
+    // error, or a pipelining client sees a stray response and desyncs.
+    if request.get("id").is_none() && request.get("method").is_some() {
+        return None;
+    }
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     if !matches!(id, Value::Null | Value::String(_) | Value::Number(_)) {
         return Some(error(Value::Null, -32600, "Invalid Request"));
@@ -342,6 +348,16 @@ fn timeout() -> Duration {
         .unwrap_or(Duration::from_secs(180))
 }
 
+fn kill_tree(child: &mut std::process::Child) {
+    // SAFETY: plain kill(2) on a pid we spawned; the group id is that pid.
+    unsafe { kill(-(child.id() as i32), 9) };
+    let _ = child.kill();
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
 fn helper_error(label: &str, stderr: &str) -> String {
     let detail = stderr.trim();
     if detail.is_empty() {
@@ -352,13 +368,18 @@ fn helper_error(label: &str, stderr: &str) -> String {
 }
 
 fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String> {
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(args)
         // Never inherit the client pipe: a helper that reads stdin would eat the
         // JSON-RPC request that follows this call.
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        // Own process group so a deadline kill reaches the helper's grandchildren,
+        // which otherwise inherit the pipes and keep the drain alive.
+        .process_group(0);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
     // Drain in threads: a helper that streams more than the 64 KiB pipe buffer,
@@ -390,7 +411,7 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
                 return Err(format!(
                     "{} timed out after {}ms",
@@ -401,7 +422,7 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
             Err(e) => {
                 // try_wait failing tells us nothing about the child, so it must not
                 // be abandoned running and unreaped.
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
                 return Err(format!("cannot run {}: {e}", binary.display()));
             }
@@ -573,6 +594,12 @@ mod tests {
     fn notifications_get_no_reply() {
         let n = json!({"jsonrpc":"2.0","method":"notifications/cancelled"});
         assert!(handle(n).is_none());
+        // A malformed notification is still a notification: answering it would put a
+        // stray response on the stream and desync a pipelining client.
+        let malformed = json!({"jsonrpc":"1.0","method":"tools/list"});
+        assert!(handle(malformed).is_none());
+        let idless = json!({"jsonrpc":"2.0"});
+        assert!(handle(idless).is_some(), "an id-less non-request still gets an error");
     }
 
     #[test]

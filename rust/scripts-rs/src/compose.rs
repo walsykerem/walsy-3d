@@ -1026,40 +1026,44 @@ fn rect(px: &mut [Rgb], w: usize, h: usize, x0: i32, y0: i32, x1: i32, y1: i32, 
 
 fn sword_face(px: &mut [Rgb], w: usize, h: usize) {
     let cx = 40.0;
-    let blade = [(cx - 7.0, 45.0), (cx + 7.0, 45.0), (cx + 5.0, 108.0), (cx, 122.0), (cx - 5.0, 108.0)];
+    // Width x length. Every span here reappears in sword_profile (length x depth)
+    // and sword_end (width x depth), so the three projections agree cell for cell.
+    let blade = [(cx - 7.0, 48.0), (cx + 7.0, 48.0), (cx + 2.0, 124.0), (cx, 125.0), (cx - 2.0, 124.0)];
     paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
-    seg(px, w, h, (38, 48), (39, 105), S_STEEL_H);
-    seg(px, w, h, (34, 48), (35, 105), S_STEEL_D);
-    rect(px, w, h, 35, 15, 45, 35, S_GRIP, S_INK);
-    seg(px, w, h, (37, 17), (37, 33), S_GRIP_H);
-    let guard = [(8.0, 35.0), (72.0, 35.0), (72.0, 41.0), (64.0, 46.0), (16.0, 46.0), (8.0, 41.0)];
-    paint(px, w, h, |x, y| in_poly(&guard, x, y), S_GOLD, S_INK);
-    seg(px, w, h, (12, 37), (68, 37), S_GOLD_H);
+    seg(px, w, h, (38, 50), (40, 120), S_STEEL_H);
+    seg(px, w, h, (34, 50), (35, 110), S_STEEL_D);
+    rect(px, w, h, 35, 16, 45, 36, S_GRIP, S_INK);
+    seg(px, w, h, (37, 18), (37, 34), S_GRIP_H);
+    rect(px, w, h, 8, 36, 72, 47, S_GOLD, S_INK);
+    seg(px, w, h, (12, 38), (68, 38), S_GOLD_H);
     paint(px, w, h, |x, y| (x - cx).powi(2) / 81.0 + (y - 10.0).powi(2) / 36.0 <= 1.0, S_GOLD, S_INK);
-    seg(px, w, h, (35, 7), (45, 7), S_GOLD_H);
+    seg(px, w, h, (34, 7), (46, 7), S_GOLD_H);
 }
 
 fn sword_profile(px: &mut [Rgb], w: usize, h: usize) {
     let cy = 20.0;
-    let blade = [(45.0, cy - 3.0), (45.0, cy + 3.0), (108.0, cy + 2.0), (122.0, cy), (108.0, cy - 2.0)];
+    // Length x depth: the guard here is as thin as its end-on bar (12 deep), not a
+    // 36-px wall, so the carve's intersection keeps the crossguard thin.
+    let blade = [(48.0, cy - 3.0), (48.0, cy + 3.0), (124.0, cy + 2.0), (125.0, cy), (124.0, cy - 2.0)];
     paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
-    seg(px, w, h, (48, 19), (105, 19), S_STEEL_H);
-    rect(px, w, h, 15, 15, 35, 25, S_GRIP, S_INK);
-    seg(px, w, h, (17, 17), (33, 17), S_GRIP_H);
-    rect(px, w, h, 35, 2, 45, 38, S_GOLD, S_INK);
-    seg(px, w, h, (37, 5), (37, 35), S_GOLD_H);
-    paint(px, w, h, |x, y| (x - 10.0).powi(2) / 36.0 + (y - cy).powi(2) / 49.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (50, 19), (120, 19), S_STEEL_H);
+    rect(px, w, h, 16, 15, 36, 25, S_GRIP, S_INK);
+    seg(px, w, h, (18, 17), (34, 17), S_GRIP_H);
+    rect(px, w, h, 36, 14, 47, 25, S_GOLD, S_INK);
+    seg(px, w, h, (37, 15), (37, 25), S_GOLD_H);
+    paint(px, w, h, |x, y| (x - 10.0).powi(2) / 36.0 + (y - cy).powi(2) / 81.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (6, 20), (14, 20), S_GOLD_H);
 }
 
 fn sword_end(px: &mut [Rgb], w: usize, h: usize) {
     let cx = 40.0;
-    rect(px, w, h, 8, 12, 72, 28, S_GOLD, S_INK);
-    seg(px, w, h, (12, 14), (68, 14), S_GOLD_H);
-    rect(px, w, h, 32, 14, 48, 26, S_STEEL, S_INK);
-    seg(px, w, h, (39, 16), (39, 24), S_STEEL_H);
-    rect(px, w, h, 35, 16, 45, 24, S_GRIP, S_INK);
-    paint(px, w, h, |x, y| (x - cx).powi(2) / 100.0 + (y - 20.0).powi(2) / 121.0 <= 1.0, S_GOLD, S_INK);
-    seg(px, w, h, (34, 12), (46, 12), S_GOLD_H);
+    // Width x depth, drawn back to front: pommel disc, guard bar, grip, blade tip.
+    paint(px, w, h, |x, y| (x - cx).powi(2) + (y - 20.0).powi(2) <= 81.0, S_GOLD, S_INK);
+    rect(px, w, h, 8, 14, 72, 25, S_GOLD, S_INK);
+    seg(px, w, h, (12, 16), (68, 16), S_GOLD_H);
+    rect(px, w, h, 35, 15, 45, 25, S_GRIP, S_INK);
+    rect(px, w, h, 33, 17, 47, 23, S_STEEL, S_INK);
+    seg(px, w, h, (39, 18), (39, 22), S_STEEL_H);
 }
 
 fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {

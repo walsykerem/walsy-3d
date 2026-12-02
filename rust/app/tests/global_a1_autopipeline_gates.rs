@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -79,7 +81,8 @@ fn autopipeline_records_negative_control_and_tests() {
     let src = source();
     assert!(src.contains("match negative_control("));
     assert!(src.contains("pipeline_tests(&dir)"));
-    assert!(src.contains("pipeline_test_count()"));
+    assert!(src.contains("spawns: 3 + count,"));
+    assert!(!src.contains("pipeline_test_count"));
     assert!(!src.contains("× 12"));
 }
 
@@ -105,6 +108,35 @@ fn every_global_rs_test_is_in_the_chain() {
 }
 
 #[test]
+fn autopipeline_actually_runs_and_writes_artifacts() {
+    let dir = std::env::temp_dir().join(format!("walsy-autopipeline-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_views_to_slices"))
+        .args(["--walsy-autopipeline", "pear", "--walsy-autorun"])
+        .arg(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn views_to_slices");
+    // The chain's tail is cargo tests plus a lint verify; the first artifacts prove
+    // the one-shot really executes, so the child is killed once they land.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut landed = false;
+    while Instant::now() < deadline {
+        if dir.join("slices.png").exists() && dir.join("viewer.html").exists() {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    scripts_rs::runner::kill_tree(&mut child);
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(landed, "autopipeline wrote no slices/viewer within 60s");
+}
+
+#[test]
 fn chain_check_has_negative_control() {
     let names = vec!["present".to_string(), "absent".to_string()];
     assert_eq!(missing_entries("\"present\"", &names), vec!["absent"]);
@@ -114,7 +146,7 @@ fn chain_check_has_negative_control() {
 #[test]
 fn cli_gate_runs_global_tests_before_check() {
     let cli = fs::read_to_string(root().join("rust/cli/src/main.rs")).expect("CLI source");
-    let check = "run(\"lint check\", command)?;";
+    let check = "run(\"lint check\", command";
     assert!(cli.contains(check), "lint check missing from CLI gate");
     for suite in ["run(\"global app tests\", command)?;", "run(\"global test\", command)?;"] {
         assert!(cli.contains(suite), "missing {suite:?}");

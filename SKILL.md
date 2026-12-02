@@ -245,7 +245,7 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
-Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
+Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags` or `--walsy-verify`, and the sibling `bin/lint-skill check`/`verify`; `--walsy-gates` and `--walsy-pipeline <preset> --walsy-autorun <dir>` need the full repo checkout (app `rust/` sources and tests). Modes, env and measured gains in `references/cli.md`.
 
 ## MCP server
 

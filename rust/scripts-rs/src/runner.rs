@@ -2,8 +2,9 @@
 //! resulting executables concurrently, capped at the machine's parallelism.
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -220,9 +221,24 @@ fn timeout() -> Duration {
 }
 
 fn chrome_launch_race(stdout: &str, stderr: &str) -> bool {
-    [stdout, stderr]
-        .iter()
-        .any(|text| text.contains("code_sign_clone") && text.contains("Google Chrome Framework"))
+    // A launch race prints Chrome's clone markers on stderr only; a real failure that
+    // quotes them (a parity test dumping Chrome's stderr) carries them in its stdout.
+    // shortcut: a wrapper that echoes markers to stderr alone still earns one retry.
+    stderr.contains("code_sign_clone")
+        && stderr.contains("Google Chrome Framework")
+        && !stdout.contains("code_sign_clone")
+}
+
+/// Kill the child and its process group: Chrome's renderer grandchildren inherit the
+/// drain pipes, and a lone `Child::kill` leaves them holding the gate open.
+pub fn kill_tree(child: &mut Child) {
+    // SAFETY: plain kill(2) on a pid we spawned; the group id is that pid.
+    unsafe { kill(-(child.id() as i32), 9) };
+    let _ = child.kill();
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
 }
 
 fn exec(bin: &Bin, time_limit: Duration) -> Run {
@@ -230,6 +246,8 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
     // libtest defaults to one test thread per core *per binary*; `cap` binaries at once
     // would oversubscribe the machine N-fold and wreck wall-clock cost assertions.
     command.env("RUST_TEST_THREADS", "1");
+    // Own process group so a deadline kill takes Chrome's renderers with it.
+    command.process_group(0);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -254,7 +272,7 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
                 let (a, b) = (drained(&out), drained(&err));
                 let extra = if a.is_empty() && b.is_empty() {
@@ -274,7 +292,7 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
                 );
             }
             Err(e) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
                 return (
                     bin.name.clone(),
@@ -393,6 +411,15 @@ mod tests {
     #[test]
     fn empty_batch_is_a_failure() {
         assert!(failed(&[]), "zero runs must not pass as success");
+    }
+
+    #[test]
+    fn launch_race_markers_on_stdout_do_not_earn_a_retry() {
+        let markers = "code_sign_clone: ... Google Chrome Framework";
+        assert!(chrome_launch_race("", markers));
+        // A test that dumps Chrome's stderr into its own output must not be retried
+        // into a PASS: only a launch-phase message stays off stdout.
+        assert!(!chrome_launch_race(markers, markers));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -46,6 +47,8 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
     scripts_rs::runner::sweep_stale_temps();
     let mut child = Command::new(chrome)
         .args(args)
+        // Own process group so the deadline kill also takes Chrome's renderer.
+        .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -73,7 +76,7 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
                 break;
             }
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 let _ = child.wait();
                 break;
             }

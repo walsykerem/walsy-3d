@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
@@ -699,8 +700,15 @@ fn check(override_md: Option<&str>) -> i32 {
         }
         // Raw bytes: banned tokens are ASCII, so a lossy decode keeps them
         // searchable while invalid bytes become non-word boundaries. Binary and
-        // non-UTF8 files are audited too.
-        let Ok(bytes) = fs::read(path) else { continue };
+        // non-UTF8 files are audited too. An unreadable file is a failure, never
+        // a silent skip: a banned token behind a permission error must not pass.
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                missing.push(format!("unreadable skill file: {} ({e})", rel.display()));
+                continue;
+            }
+        };
         let content = String::from_utf8_lossy(&bytes);
         if content.to_ascii_lowercase().contains("pyo3") {
             missing.push(format!("forbidden pyo3 in {}", rel.display()));
@@ -819,6 +827,9 @@ fn verify(args: &[String]) -> i32 {
         newest_in(&app.join("."), &mut sources);
         sources.push(app.join("Cargo.toml"));
         newest_in(&root.join("rust/scripts-rs/src"), &mut sources);
+        // `app` path-depends on `scripts-rs`, so its manifest changes the binary too.
+        sources.push(root.join("rust/scripts-rs/Cargo.toml"));
+        sources.push(root.join("rust/scripts-rs/Cargo.lock"));
         newest_in(&root.join("rust/lint-skill"), &mut sources);
         newest_in(&root.join("tests/global"), &mut sources);
         newest_in(&root.join("references"), &mut sources);
@@ -888,7 +899,11 @@ fn verify_temp_dir() -> PathBuf {
 
 /// The compiler's tail is the cause of a failed build; the exit code is not.
 fn build_failure(code: Option<i32>, stderr: &str) -> String {
-    let mut msg = format!("VERIFY FAIL build exit {}", code.unwrap_or(-1));
+    let mut msg = match code {
+        Some(code) => format!("VERIFY FAIL build exit {code}"),
+        // A killed run has no exit code, and its stderr tail is the only diagnosis.
+        None => "VERIFY FAIL build: killed at its deadline, compiler tail:".to_owned(),
+    };
     let lines: Vec<&str> = stderr.lines().collect();
     for line in lines[lines.len().saturating_sub(8)..].iter() {
         msg.push_str("\n- ");
@@ -908,17 +923,17 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         .arg(manifest)
         .env("CARGO_TARGET_DIR", target);
     match run_bounded(build, BUILD_LIMIT) {
+        Some((Some(status), _, _)) if status.success() => println!("VERIFY build OK"),
+        // The compiler's message is the diagnosis; the exit code alone is not.
         Some((status, _, stderr)) => {
-            // The compiler's message is the diagnosis; the exit code alone is not.
-            if !status.success() {
-                println!("{}", build_failure(status.code(), &stderr));
-                return 1;
+            if status.is_none() {
+                println!("VERIFY FAIL build: timed out after {}s", BUILD_LIMIT.as_secs());
             }
-            println!("VERIFY build OK");
+            println!("{}", build_failure(status.and_then(|s| s.code()), &stderr));
+            return 1;
         }
-        // A hung cargo holds the gate open forever, so the deadline kills it.
         None => {
-            println!("VERIFY FAIL build: timed out after {}s", BUILD_LIMIT.as_secs());
+            println!("VERIFY FAIL build: could not start cargo");
             return 1;
         }
     }
@@ -954,12 +969,25 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         .arg(&viewer);
     // A hung carve would wedge the gate; the shipped binary is bounded like the build.
     let Some((status, stdout, stderr)) = run_bounded(carve, CARVE_LIMIT) else {
-        println!("VERIFY FAIL carve: timed out after {}s", CARVE_LIMIT.as_secs());
+        println!("VERIFY FAIL carve: could not start {}", binary.display());
         return 1;
     };
-    if !status.success() {
-        println!("VERIFY FAIL carve exit {}", status.code().unwrap_or(-1));
-        return 1;
+    match status {
+        Some(status) if !status.success() => {
+            println!("VERIFY FAIL carve exit {}", status.code().unwrap_or(-1));
+            if !stderr.trim().is_empty() {
+                println!("{}", stderr.trim());
+            }
+            return 1;
+        }
+        Some(_) => {}
+        None => {
+            println!("VERIFY FAIL carve: killed at {}s", CARVE_LIMIT.as_secs());
+            if !stderr.trim().is_empty() {
+                println!("{}", stderr.trim());
+            }
+            return 1;
+        }
     }
     if !stdout.contains("36 slices of 30 x 65 px") {
         println!("VERIFY FAIL carve stdout missing slice geometry: {stderr}");
@@ -990,8 +1018,8 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
 
     let env_chrome = env::var("WALSY_CHROME").ok();
     let Some(chrome) = chrome_binary(env_chrome.as_deref()) else {
-        println!("SKIP visual");
-        return 0;
+        println!("VERIFY FAIL visual: no Chrome binary found (set WALSY_CHROME)");
+        return 1;
     };
     // Pin two different angles instead of relying on virtual-time rAF cadence;
     // headless Chrome can stop advancing rAF before the screenshot deadline.
@@ -1033,12 +1061,15 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
                         match run_bounded(command, Duration::from_secs(20)) {
                             // Recent Chrome writes the screenshot, then exits 2 from its
                             // teardown watchdog; the frame itself is the evidence.
-                            Some((s, ..)) if s.success() || nonempty(frame) => {
+                            Some((Some(s), ..)) if s.success() || nonempty(frame) => {
                                 ok = true;
                                 break;
                             }
-                            Some((s, ..)) => why = format!("chrome exit {}", s.code().unwrap_or(-1)),
-                            None => why = "chrome timed out".to_owned(),
+                            Some((Some(s), ..)) => {
+                                why = format!("chrome exit {}", s.code().unwrap_or(-1))
+                            }
+                            Some((None, ..)) => why = "chrome timed out".to_owned(),
+                            None => why = "chrome could not start".to_owned(),
                         }
                         // A killed or failing run can still have finished the frame.
                         if nonempty(frame) {
@@ -1078,8 +1109,11 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
 fn run_bounded(
     mut command: Command,
     limit: Duration,
-) -> Option<(std::process::ExitStatus, String, String)> {
+) -> Option<(Option<std::process::ExitStatus>, String, String)> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Own process group: killing the direct child alone leaves cargo->rustc and
+    // chrome->renderer grandchildren alive, holding the pipes open.
+    command.process_group(0);
     let mut child = command.spawn().ok()?;
     let (tx, rx) = mpsc::channel();
     for (index, pipe) in [
@@ -1102,14 +1136,23 @@ fn run_bounded(
                 std::thread::sleep(Duration::from_millis(50));
             }
             _ => {
+                // The group, not just the child: -PID is the process group the
+                // child leads. No libc dependency, /bin/kill exists on macOS and
+                // Linux alike.
+                let _ = Command::new("/bin/kill")
+                    .args(["-KILL", &format!("-{}", child.id())])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
             }
         }
     };
-    let status = status?;
-    // A killed grandchild can inherit the pipe; a clean exit has already written it all.
+    // Drain either way: a killed run's stdout is the only diagnosis, and a
+    // grandchild that still holds the pipe gets a short grace instead of a full
+    // second deadline.
     let mut pipes = [String::new(), String::new()];
     for _ in 0..2 {
         if let Ok((index, text)) = rx.recv_timeout(Duration::from_secs(2)) {
@@ -1121,19 +1164,17 @@ fn run_bounded(
 }
 
 fn chrome_works(name: &str) -> bool {
-    Command::new(name)
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let mut command = Command::new(name);
+    command.arg("--version");
+    // A brokered or wedged `WALSY_CHROME` would otherwise hang the whole gate here.
+    run_bounded(command, Duration::from_secs(5))
+        .is_some_and(|(status, ..)| status.is_some_and(|s| s.success()))
 }
 
 fn chrome_binary(env_chrome: Option<&str>) -> Option<PathBuf> {
     if let Some(name) = env_chrome {
         // Only accept an override that actually launches; a non-browser file
-        // (e.g. /bin/false) must fall through to the SKIP visual path.
+        // (e.g. /bin/false) must fall through to the candidate search.
         if chrome_works(name) {
             return Some(PathBuf::from(name));
         }
@@ -1306,11 +1347,16 @@ early exit; discount gate; cost visibility; trust results\n";
     #[test]
     fn run_bounded_kills_a_hung_command() {
         let ok = run_bounded(Command::new("/usr/bin/true"), Duration::from_secs(5));
-        assert!(ok.is_some_and(|(s, _, _)| s.success()));
+        assert!(ok.is_some_and(|(s, ..)| s.is_some_and(|s| s.success())));
         let mut sleep = Command::new("/bin/sleep");
         sleep.arg("30");
         let hung = run_bounded(sleep, Duration::from_millis(200));
-        assert!(hung.is_none(), "a 30s sleep must be killed at the 200ms limit");
+        // A killed run reports no exit status, but its drained output still goes back
+        // to the caller as the only diagnosis.
+        assert!(
+            hung.is_some_and(|(s, ..)| s.is_none()),
+            "a 30s sleep must be killed at the 200ms limit"
+        );
     }
 
     #[test]

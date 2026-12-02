@@ -104,9 +104,9 @@ fn failure_row_uses_declared_count() {
     let src = source();
     assert!(!src.contains("× 12"), "stale hard-coded test count");
     assert!(!src.lines().any(stale_count), "hard-coded test count in report row");
-    assert!(src.contains("PIPELINE_TESTS.len()"));
     assert!(src.contains("× {count}"));
-    assert!(src.matches("pipeline_test_count()").count() >= 2);
+    assert!(src.contains("spawns: 3 + count,"));
+    assert!(!src.contains("pipeline_test_count"));
 }
 
 #[test]
