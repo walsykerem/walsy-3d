@@ -87,6 +87,7 @@ const qnum = (key, fallback, min, max) => {
   const v = Q.has(key) ? Number(Q.get(key)) : fallback;
   return Number.isFinite(v) ? clampN(v, min, max) : fallback;
 };
+const MAX_CANVAS_SIDE = 16384, MAX_CANVAS_AREA = 16384 * 16384;
 const DEFAULTS = {
   angle: qnum('angle', 35, 0, 360), squash: qnum('squash', 0.75, MIN_SQ, 1), spacing: qnum('spacing', 1, 0, 4), scale: qnum('scale', 6, 2, 14), slices: qnum('slices', 0, 0, 256), // 0 = embedded strip's slice count
   playing: Q.get('playing') !== '0', time: qnum('time', 40, 0, 100), sun: qnum('sun', 315, 0, 360), light: true, shadow: true, outline: true,
@@ -264,7 +265,20 @@ function layout(){
 
 function resize(){
   if (!artData) return;
-  const s = clampN(Math.round(state.scale) || 6, 2, 14);
+  const want = clampN(Math.round(state.scale) || 6, 2, 14);
+  // Chrome blanks a canvas past 16384 px a side or 268 M px total; lower the
+  // backing scale instead of letting the strip render empty.
+  const maxScale = Math.max(1, Math.floor(Math.min(
+    MAX_CANVAS_SIDE / artW,
+    MAX_CANVAS_SIDE / artH,
+    Math.sqrt(MAX_CANVAS_AREA / (artW * artH))
+  )));
+  const s = Math.min(want, maxScale);
+  if (s !== state.scale){
+    state.scale = s;
+    els.scale.value = String(s);
+    els.scaleOut.textContent = s + 'x';
+  }
   // Fit the strip into the stage box; null rect/style stubs (JS harness) skip the fit.
   const rect = typeof els.stage.getBoundingClientRect === 'function' ? els.stage.getBoundingClientRect() : null;
   const boxW = rect ? Math.max(1, els.stage.clientWidth - 18) : 0;
@@ -742,8 +756,8 @@ els.file.addEventListener('change', async () => {
     sheetW = raw.width;
     sliceH = raw.height;
     payloadSlices = Math.max(1, Math.round(raw.width / sliceW));
-    state.slices = payloadSlices;
-    els.slices.value = String(payloadSlices);
+    state.slices = DEFAULTS.slices || payloadSlices;
+    els.slices.value = String(state.slices);
     buildVolume();
     layout();
   } catch (err){
@@ -753,27 +767,37 @@ els.file.addEventListener('change', async () => {
 
 function exportStrip(){
   if (!vol) return;
+  const w = artW * 16;
+  // Chrome blanks a canvas past 16384 px a side or 268 M px total; a blank
+  // toDataURL is the 6-byte string "data:,", so refuse instead of downloading it.
+  if (w > MAX_CANVAS_SIDE || artH > MAX_CANVAS_SIDE || w * artH > MAX_CANVAS_AREA){
+    els.readout.textContent = 'Export too large: ' + w + 'x' + artH + 'px';
+    return;
+  }
   const keepAngle = state.angle, keepPlaying = state.playing;
   state.playing = false;
-  const strip = document.createElement('canvas');
-  strip.width = artW * 16;
-  strip.height = artH;
-  const sc = strip.getContext('2d');
-  for (let i = 0; i < 16; i++){
-    state.angle = i * 22.5;
+  try {
+    const strip = document.createElement('canvas');
+    strip.width = w;
+    strip.height = artH;
+    const sc = strip.getContext('2d');
+    for (let i = 0; i < 16; i++){
+      state.angle = i * 22.5;
+      walsyDrawFrame();
+      sc.putImageData(artCtx.getImageData(0, 0, artW, artH), i * artW, 0);
+    }
+    const name = (EMBEDDED && EMBEDDED.title) || 'walsy-3d-turntable';
+    const a = document.createElement('a');
+    a.download = name + '-16dir.png';
+    a.href = strip.toDataURL('image/png');
+    a.click();
+  } finally {
+    state.angle = keepAngle;
+    state.playing = keepPlaying;
+    state.dirty = true;
+    sync();
     walsyDrawFrame();
-    sc.putImageData(artCtx.getImageData(0, 0, artW, artH), i * artW, 0);
   }
-  const name = (EMBEDDED && EMBEDDED.title) || 'walsy-3d-turntable';
-  const a = document.createElement('a');
-  a.download = name + '-16dir.png';
-  a.href = strip.toDataURL('image/png');
-  a.click();
-  state.angle = keepAngle;
-  state.playing = keepPlaying;
-  state.dirty = true;
-  sync();
-  walsyDrawFrame();
 }
 els.export.addEventListener('click', exportStrip);
 
@@ -809,15 +833,22 @@ view.addEventListener('pointerup', stopDrag);
 view.addEventListener('pointercancel', stopDrag);
 view.addEventListener('lostpointercapture', stopDrag);
 
+const NON_TEXT_INPUTS = ['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'];
 function typing(e){
   const t = e.target;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable);
+  if (!t) return false;
+  if (t.isContentEditable || t.tagName === 'TEXTAREA') return true;
+  return t.tagName === 'INPUT' && !NON_TEXT_INPUTS.includes((t.type || 'text').toLowerCase());
 }
 
 window.addEventListener('resize', () => resize());
 
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
+  const t = e.target;
+  // A focused slider keeps its native arrow/Home/End stepping; Space still pauses.
+  if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'range'
+      && (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Space' || e.key === ' '){
     e.preventDefault();
@@ -861,8 +892,9 @@ async function boot(){
   const title = data.title || 'walsy-3d Turntable';
   els.title.textContent = title;
   document.title = title;
-  state.slices = payloadSlices;
-  els.slices.value = String(payloadSlices);
+  // 0 in DEFAULTS.slices means "use the embedded strip's count"; a ?slices= value wins.
+  state.slices = DEFAULTS.slices || payloadSlices;
+  els.slices.value = String(state.slices);
   buildVolume();
   layout();
   sync();
