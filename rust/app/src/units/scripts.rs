@@ -850,7 +850,11 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
         return Err(format!("chrome timed out after {}ms; killed", limit.as_millis()));
     }
     // A grandchild may keep the pipe open after exit, so never join the readers unbounded.
-    let grace = Duration::from_secs(2);
+    // Use what is left of the caller's horizon instead of a fixed 2 s: a clean exit that
+    // flushed slowly used to come back with an empty stdout and fail the caller.
+    let grace = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(2));
     Ok(Output {
         status,
         stdout: out_rx.recv_timeout(grace).unwrap_or_default(),
@@ -1101,7 +1105,7 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     ))
 }
 
-fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
+fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize, String), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let suites: [(&str, &[&str]); 3] = [
         ("rust/app/Cargo.toml", &PIPELINE_TESTS),
@@ -1109,6 +1113,8 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         ("rust/lint-skill/Cargo.toml", &LINT_PIPELINE_TESTS),
     ];
     let start = Instant::now();
+    // One cargo build per manifest, counted as spawned work even when a build fails.
+    *spawns += suites.len();
     let log_path = dir.join("tests.log");
     let mut log = String::new();
     let mut bins = Vec::new();
@@ -1148,6 +1154,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         }
         groups.push((manifest_rel, begin, bins.len()));
     }
+    *spawns += bins.len();
     let runs = scripts_rs::runner::run_all(&bins);
     for (manifest_rel, begin, end) in groups {
         log.push_str(&format!("=== {manifest_rel} ===\n"));
@@ -1170,6 +1177,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         ("rust/lint-skill/Cargo.toml", "--bins"),
     ];
     for (manifest, target) in unit_suites {
+        *spawns += 1;
         let mut command = Command::new("cargo");
         command
             .args(["test", "--offline", "-q", target, "--manifest-path"])
@@ -1225,7 +1233,7 @@ fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
         .all(|source| newest_mtime(source).is_some_and(|newest| newest <= built))
 }
 
-fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
+fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let crate_dir = root.join("rust/lint-skill");
     let binary = root.join("rust/lint-skill/target/release/lint-skill");
@@ -1233,12 +1241,15 @@ fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
     // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
     // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
     // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
+    // Every spawn is counted so the report never guesses: fresh binary = 1, stale = build + binary.
     let output = if lint_binary_fresh(&crate_dir, &binary) {
+        *spawns += 1;
         Command::new(&binary)
             .arg(mode)
             .output()
             .map_err(|e| format!("lint {mode} spawn failed: {e}"))?
     } else {
+        *spawns += 1;
         let build = Command::new("cargo")
             .arg("build")
             .arg("--offline")
@@ -1250,6 +1261,7 @@ fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
             .output()
             .map_err(|e| format!("cargo lint {mode} spawn failed: {e}"))?;
         if build.status.success() {
+            *spawns += 1;
             Command::new(&binary)
                 .arg(mode)
                 .output()
@@ -1385,11 +1397,12 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 
     let started = Instant::now();
-    match pipeline_tests(&dir) {
+    let mut spawns = 0usize;
+    match pipeline_tests(&dir, &mut spawns) {
         Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
             step: "tests",
             command: format!("cargo test --offline -q --test × {count}"),
-            spawns: 3 + count,
+            spawns,
             entry: "pipeline_tests",
             elapsed_us: us,
             unit: "µs/test-binary".into(),
@@ -1400,8 +1413,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             rows.push(PipelineRow {
                 step: "tests",
                 command: "cargo test --offline -q --test".into(),
-                // The failing run never returns a count; 3 is the minimum it spawned.
-                spawns: 3,
+                // Measured: builds + binaries + unit suites, even when one of them failed.
+                spawns,
                 entry: "pipeline_tests",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
@@ -1431,12 +1444,13 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             });
             continue;
         }
-        match lint_gate(&dir, mode) {
+        let mut spawns = 0usize;
+        match lint_gate(&dir, mode, &mut spawns) {
             Ok((evidence, us)) => rows.push(PipelineRow {
                 step,
                 command,
                 elapsed_us: us,
-                spawns: 1,
+                spawns,
                 entry: "lint_gate",
                 unit: "µs/check".into(),
                 evidence,
@@ -1447,7 +1461,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     step,
                     command,
                     elapsed_us: started.elapsed().as_micros(),
-                    spawns: 1,
+                    spawns,
                     entry: "lint_gate",
                     unit: "µs/check".into(),
                     evidence: e.clone(),

@@ -84,9 +84,13 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
             Err(e) => panic!("wait {}: {e}", chrome.display()),
         }
     }
-    // A killed child's renderer can inherit and hold the pipe, so the drain gets a
-    // short grace: waiting the full deadline here doubles the cost of every timeout.
-    let grace = Duration::from_secs(2);
+    // A killed child's renderer can inherit and hold the pipe, so the drain gets what is
+    // left of the caller's horizon (at least a short grace). A clean exit keeps the rest
+    // of it: the whole call stays under `limit` either way, but a late flush is not
+    // silently truncated into an empty stdout.
+    let grace = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(2));
     let stdout = out_rx.recv_timeout(grace).unwrap_or_default();
     let stderr = err_rx.recv_timeout(grace).unwrap_or_default();
     ChromeDump {

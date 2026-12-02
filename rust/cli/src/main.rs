@@ -477,10 +477,11 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         .current_dir(workspace);
     run("cli unit tests", command)?;
 
-    // Unit suites of the helper crates; --bins because app and lint-skill have no lib target.
+    // Unit suites of the helper crates; --bins because app, mcp and lint-skill have no lib target.
     for (manifest, kind, label) in [
         ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
         ("rust/app/Cargo.toml", "--bins", "app unit tests"),
+        ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
         ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
     ] {
         let mut command = Command::new("cargo");
