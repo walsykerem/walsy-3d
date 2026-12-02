@@ -666,7 +666,7 @@ fn check(override_md: Option<&str>) -> i32 {
         let rel = path.strip_prefix(&root).unwrap_or(path);
         // The linter's own source lists every banned fragment as data. Keyed on the
         // exact relative path, so a copied linter subtree is scanned like any file.
-        if path.file_name() == Some(OsStr::new("SKILL.md"))
+        if rel == Path::new("SKILL.md")
             || rel == Path::new(FRAGMENT_TABLE)
             || NON_CONTENT_FILES.iter().any(|f| rel == Path::new(f))
         {

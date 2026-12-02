@@ -843,9 +843,18 @@ function typing(e){
 
 window.addEventListener('resize', () => resize());
 
+// Focused controls that activate themselves with Space/Enter/arrows keep that key.
+function nativeKeyTarget(t){
+  if (!t) return false;
+  if (t.tagName === 'SELECT' || t.tagName === 'BUTTON') return true;
+  const type = (t.type || 'text').toLowerCase();
+  return t.tagName === 'INPUT' && NON_TEXT_INPUTS.includes(type) && type !== 'range';
+}
+
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
   const t = e.target;
+  if (nativeKeyTarget(t)) return;
   // A focused slider keeps its native arrow/Home/End stepping; Space still pauses.
   if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'range'
       && (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')) return;

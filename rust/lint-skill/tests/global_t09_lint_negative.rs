@@ -428,6 +428,21 @@ fn root_file_banned_token_fails() {
 }
 
 #[test]
+fn nested_skill_md_is_scanned() {
+    // Only the root SKILL.md is exempt from the banned-token scan.
+    let token = format!("pyt{JOIN}hon");
+    let nested = format!("{VALID}\n{token}\n");
+    let out = run_with(VALID, &[("examples/demo/SKILL.md", nested.as_str())]);
+    assert!(!out.status.success());
+    assert_eq!(
+        stdout(&out),
+        format!("CHECK FAIL\n- banned token in examples/demo/SKILL.md: pyt{BAR}hon\n"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
 fn copied_linter_subtree_is_scanned() {
     // Only the exact fragment-table file may hold the banned fragments.
     let token = format!("pyt{JOIN}hon");

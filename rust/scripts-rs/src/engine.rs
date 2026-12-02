@@ -102,10 +102,11 @@ fn round_even(x: f64) -> i64 {
 // Mirror the CLI caps in rust/app/src/units/scripts.rs (MAX_DIM / MAX_SLICES).
 const MAX_DIM: usize = 10_000;
 const MAX_SLICES: usize = 128;
-// Total carved cells (depth*length*width). 4 Mi cells is ~16 MiB of RGBA
-// voxels, far below the 128 * 10_000 * 10_000 the per-axis caps alone admit,
-// so a crafted sheet cannot exhaust memory.
-const MAX_CELLS: u64 = 1 << 22;
+// Total carved cells (depth*length*width). 16 Mi cells is ~64 MiB of RGBA
+// voxels. That admits every documented preset at MAX_SLICES (worst is ~11 Mi),
+// while staying far below the 128 * 10_000 * 10_000 the per-axis caps alone
+// admit, so a crafted sheet cannot exhaust memory.
+const MAX_CELLS: u64 = 1 << 24;
 
 // One cell budget for every carved or canvas allocation, so the paths cannot
 // drift apart.
@@ -2364,6 +2365,11 @@ mod tests {
         assert!(
             super::check_carve_bounds(128, 119, 119).is_ok(),
             "a normal sheet must pass"
+        );
+        // sword at MAX_SLICES: 128 x 394 x 216 aspect-scaled cells (~10.9 Mi).
+        assert!(
+            super::check_carve_bounds(128, 394, 216).is_ok(),
+            "every documented preset at MAX_SLICES must pass"
         );
         assert!(super::check_cells(super::MAX_CELLS + 1, "too large").is_err());
         assert!(super::check_cells(super::MAX_CELLS, "too large").is_ok());
