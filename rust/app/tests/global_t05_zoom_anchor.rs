@@ -114,6 +114,8 @@ fn global_t05_zoom_anchor() {
 
     let tmp = std::env::temp_dir().join(format!("walsy-global-t05-{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);
+    // A panicking assertion must not leave the scratch dir (and its Chrome profiles) behind.
+    let _cleanup = TempDir(tmp.clone());
 
     let positive = run_harness(&harness, &tmp.join("positive"));
     assert_eq!(positive.get("error").and_then(Value::as_str), None);
@@ -154,8 +156,14 @@ fn global_t05_zoom_anchor() {
     assert!(neg_drift > 1.0, "negative control did not drift: {neg_drift}px");
     assert!(!as_bool(&negative, "ok"), "negative control unexpectedly passed");
     eprintln!("negative control max drift: {neg_drift}px (expected failure)");
+}
 
-    let _ = fs::remove_dir_all(&tmp);
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 // --- Source-drift guard for the shipped zoom anchor, folded from
