@@ -416,9 +416,10 @@ fn structural_errors(text: &str) -> Vec<String> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mode = args.get(1).map(String::as_str).unwrap_or("check");
+    let rest = args.get(2..).unwrap_or(&[]);
     let code = match mode {
-        "check" => check(check_path(&args[2..])),
-        "verify" => verify(&args[2..]),
+        "check" => check(check_path(rest)),
+        "verify" => verify(rest),
         other => {
             eprintln!("usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]");
             eprintln!("unknown mode: {other}");
@@ -452,13 +453,48 @@ fn crate_dir() -> PathBuf {
 }
 
 fn skill_dir() -> PathBuf {
+    // An installed copy sits outside the repo layout, so the shipped binary
+    // takes its root from the environment, then from its own path, and only
+    // then from the build tree it was compiled in.
+    if let Some(dir) = env::var_os("WALSY_SKILL_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Some(root) = exe_skill_root() {
+        return root;
+    }
     crate_dir().parent().and_then(Path::parent).unwrap().to_path_buf()
+}
+
+/// The installed layout keeps SKILL.md beside the shipped `bin/` directory.
+fn exe_skill_root() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let start = exe.parent()?;
+    start
+        .ancestors()
+        .find(|dir| dir.join("SKILL.md").is_file())
+        .map(Path::to_path_buf)
+}
+
+fn default_skill_md() -> PathBuf {
+    // The build tree resolves by walking up from the manifest dir; a shipped
+    // binary resolves from its own directory.
+    let exe = env::current_exe().ok();
+    let starts = [Some(crate_dir()), exe.as_deref().and_then(Path::parent).map(Path::to_path_buf)];
+    for start in starts.into_iter().flatten() {
+        for dir in start.ancestors() {
+            let candidate = dir.join("SKILL.md");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(DEFAULT_SKILL_MD)
 }
 
 fn check(override_md: Option<&str>) -> i32 {
     let skill_md = match override_md {
         Some(p) => PathBuf::from(p),
-        None => crate_dir().join(DEFAULT_SKILL_MD),
+        None => default_skill_md(),
     };
     let root = skill_root(&skill_md);
     let mut missing = Vec::new();
@@ -555,13 +591,14 @@ fn check(override_md: Option<&str>) -> i32 {
     }
     missing.extend(html_link_errors(&root, &files));
     for path in &files {
-        // The linter's own source lists every banned fragment as data.
+        let rel = path.strip_prefix(&root).unwrap_or(path);
+        // The linter's own source lists every banned fragment as data. Keyed on the
+        // relative path so a copied/shipped tree skips it the same way the repo does.
         if path.file_name() == Some(OsStr::new("SKILL.md"))
-            || path.starts_with(&crate_dir())
+            || rel.starts_with("rust/lint-skill")
         {
             continue;
         }
-        let rel = path.strip_prefix(&root).unwrap_or(path);
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if ext == "png" || ext == "lock" || rel.to_string_lossy().starts_with("target/") {
             continue;
@@ -809,6 +846,7 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
                     let outarg = format!("--screenshot={}", frame.display());
                     let virt = "--virtual-time-budget=2500";
                     let mut ok = false;
+                    let mut why = String::new();
                     // Fresh profile per attempt: two headless Chromes sharing the default
                     // profile dir serialize on its singleton lock, and a rare hang under load
                     // needs a retry rather than a wedged gate.
@@ -823,13 +861,23 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
                             "--window-size=900,700", &virt, &profile, &outarg, &url,
                         ]);
                         match run_bounded(command, Duration::from_secs(20)) {
-                            Some(s) if s.success() => {
+                            // Recent Chrome writes the screenshot, then exits 2 from its
+                            // teardown watchdog; the frame itself is the evidence.
+                            Some(s) if s.success() || nonempty(frame) => {
                                 ok = true;
                                 break;
                             }
-                            Some(s) => println!("VERIFY FAIL chrome exit {}", s.code().unwrap_or(-1)),
-                            None => println!("VERIFY FAIL chrome timed out"),
+                            Some(s) => why = format!("chrome exit {}", s.code().unwrap_or(-1)),
+                            None => why = "chrome timed out".to_owned(),
                         }
+                        // A killed or failing run can still have finished the frame.
+                        if nonempty(frame) {
+                            ok = true;
+                            break;
+                        }
+                    }
+                    if !ok {
+                        println!("VERIFY FAIL {why}");
                     }
                     if ok { Ok(()) } else { Err(()) }
                 })

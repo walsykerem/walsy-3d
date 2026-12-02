@@ -175,7 +175,7 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     let lines = vec![call(
         1,
         "walsy_carve",
-        json!({"sheet":sheet,"out":out,"side_nose":"right","slices":8}),
+        json!({"sheet":sheet,"out":out,"side_nose":"right","slices":8,"round":true}),
     )];
     let replies = run_with_env(&lines, &[("WALSY_CLI", &cli)]);
     assert_eq!(replies[0]["result"]["isError"], false, "reply {}", replies[0]);
@@ -188,6 +188,7 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             "right",
             "--walsy-slices",
             "8",
+            "--walsy-round",
             "--",
             sheet,
             out.to_str().expect("utf8 out"),
