@@ -1,6 +1,6 @@
 ---
 name: walsy-3d
-description: Build fake-3D rotatable pixel art from four flat views with the walsy-3d Rust toolchain: carve a slice strip, verify it, render a crisp turntable for Canvas, Godot, Unity or Phaser. Use for "walsy-3d", "fake 3D pixel art", "pixel art turntable", "stacked slices", "turn a top-down sprite without drawing every angle".
+description: 'Build fake-3D rotatable pixel art from four flat views with the walsy-3d Rust toolchain: carve a slice strip, verify it, render a crisp turntable for Canvas, Godot, Unity or Phaser. Use for "walsy-3d", "fake 3D pixel art", "pixel art turntable", "stacked slices", "turn a top-down sprite without drawing every angle".'
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, walsy_carve, walsy_lint, walsy_preview, walsy_viewer
 disable-model-invocation: true
 ---
@@ -249,11 +249,11 @@ Fast path: `rust/cli/` builds `walsy-cli` (std-only); use `--walsy-flags`, `--wa
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`. Build `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, set `WALSY_SKILL_DIR` to this skill directory, then copy `mcp/opencode.json.example` into the OpenCode MCP config and restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices` and `bin/lint-skill`; `mcp/opencode.json.example` points at them through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, copy the three binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

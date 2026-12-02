@@ -89,14 +89,16 @@ fn run_harness(root: &Path, control: bool) -> Value {
         .arg(&url)
         .output()
         .expect("run chrome harness");
+    let dom = String::from_utf8_lossy(&output.stdout);
+    let tag = "<pre id=\"t06-result\">";
+    // Recent Chrome writes the DOM and then exits 2 from its teardown watchdog;
+    // the dumped result is the evidence, not the exit code.
     assert!(
-        output.status.success(),
+        output.status.success() || dom.contains(tag),
         "chrome exit {:?}: {}",
         output.status.code(),
         String::from_utf8_lossy(&output.stderr)
     );
-    let dom = String::from_utf8_lossy(&output.stdout);
-    let tag = "<pre id=\"t06-result\">";
     let start = dom.find(tag).expect("t06-result missing").into();
     let rest = &dom[start..];
     let body_start = rest.find('>').expect("t06-result open tag") + 1;

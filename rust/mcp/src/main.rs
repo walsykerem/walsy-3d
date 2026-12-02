@@ -144,6 +144,9 @@ fn validate(schema: &Value, args: &Value) -> Result<(), String> {
             Some("number") if value.as_f64().is_none() => {
                 return Err(format!("not a number: {name}"));
             }
+            Some("boolean") if !value.is_boolean() => {
+                return Err(format!("not a boolean: {name}"));
+            }
             _ => {}
         }
         if let Some(allowed) = spec["enum"].as_array() {
@@ -189,6 +192,7 @@ fn tools() -> Vec<Value> {
                     "side_nose": {"type": "string", "enum": ["left", "right"]},
                     "slices": {"type": "integer", "minimum": 0, "maximum": 128},
                     "shade": {"type": "number"},
+                    "round": {"type": "boolean", "description": "Round the slice ends"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
                     "html": {"type": "string", "description": "Path for the HTML viewer"}
                 },
@@ -253,12 +257,28 @@ fn text_arg(args: &Value, key: &str) -> Result<String, String> {
 }
 
 fn helper(env_key: &str, default_relative: &str) -> Result<PathBuf, String> {
-    if let Ok(path) = env::var(env_key) {
-        if !path.is_empty() {
-            return Ok(PathBuf::from(path));
+    let env_value = env::var(env_key).ok().filter(|value| !value.is_empty());
+    let exe_dir = env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    Ok(resolve_helper(env_value.as_deref(), default_relative, exe_dir.as_deref()))
+}
+
+fn resolve_helper(env_value: Option<&str>, default_relative: &str, exe_dir: Option<&Path>) -> PathBuf {
+    if let Some(path) = env_value {
+        return PathBuf::from(path);
+    }
+    // Installed layout: the helpers ship next to the server in `bin/`.
+    let name = Path::new(default_relative)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    if let Some(dir) = exe_dir {
+        let sibling = dir.join(&name);
+        if sibling.is_file() {
+            return sibling;
         }
     }
-    Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join(default_relative))
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(default_relative)
 }
 
 fn artifact_ok(path: &str) -> Result<u64, String> {
@@ -368,6 +388,9 @@ fn carve(args: &Value) -> Result<String, String> {
     if let Some(shade) = args.get("shade").and_then(Value::as_f64) {
         argv.push("--walsy-shade".to_owned());
         argv.push(shade.to_string());
+    }
+    if args.get("round").and_then(Value::as_bool) == Some(true) {
+        argv.push("--walsy-round".to_owned());
     }
     let preview = args.get("preview").and_then(Value::as_str).map(str::to_owned);
     if let Some(path) = &preview {
@@ -543,6 +566,7 @@ mod tests {
             (json!({"sheet":"in.png","out":"out.png","slices":1.5}), "not an integer: slices"),
             (json!({"sheet":7,"out":"out.png"}), "not a string: sheet"),
             (json!({"sheet":"in.png","out":"out.png","shade":"dark"}), "not a number: shade"),
+            (json!({"sheet":"in.png","out":"out.png","round":"yes"}), "not a boolean: round"),
         ];
         for (args, expected) in cases {
             assert_eq!(validate(&schema, &args).unwrap_err(), expected, "args {args}");
@@ -559,6 +583,29 @@ mod tests {
         let reply = handle(json!({"jsonrpc":"2.0","id":7})).unwrap();
         assert_eq!(reply["error"]["code"], -32600);
         assert_eq!(reply["id"], json!(7));
+    }
+
+    #[test]
+    fn helper_resolves_env_then_sibling_then_build_tree() {
+        let dir = std::env::temp_dir().join(format!("walsy-helper-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let sibling = dir.join("views_to_slices");
+        std::fs::write(&sibling, b"x").expect("seed sibling");
+        assert_eq!(
+            resolve_helper(None, "../app/target/release/views_to_slices", Some(&dir)),
+            sibling
+        );
+        assert_eq!(
+            resolve_helper(Some("/opt/explicit/cli"), "../app/target/release/views_to_slices", Some(&dir)),
+            PathBuf::from("/opt/explicit/cli")
+        );
+        let missing = dir.join("empty");
+        std::fs::create_dir_all(&missing).expect("temp dir");
+        assert_eq!(
+            resolve_helper(None, "../app/target/release/views_to_slices", Some(&missing)),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/target/release/views_to_slices")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
