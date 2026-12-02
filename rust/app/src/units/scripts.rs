@@ -982,6 +982,9 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
             .unwrap_or_default()
             .as_nanos()
     )));
+    // The negative arm writes the mutated harness at the temp root before its
+    // profile dir exists, and the two arms race; create the root first.
+    fs::create_dir_all(&dir.0).map_err(|e| format!("cannot create harness dir: {e}"))?;
     // Each run owns its Chrome profile dir, so the two pairs never share state.
     let (positive, negative) = std::thread::scope(|scope| {
         let positive = scope.spawn(|| a6_chrome(root, false, &dir.0));

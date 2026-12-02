@@ -59,10 +59,13 @@ fn root() -> PathBuf {
 
 fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<PathBuf, String> {
     if let Some(value) = env::var_os(key) {
+        // A set-but-wrong path must fail loudly; falling back to the build tree
+        // would run a binary the operator never selected.
         let path = PathBuf::from(value);
         if path.is_file() {
             return Ok(path);
         }
+        return Err(format!("{key} is set but is not a file: {}", path.display()));
     }
     for relative in [source, shipped] {
         let path = workspace.join(relative);
@@ -428,6 +431,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_fails_loudly_on_a_set_but_wrong_path() {
+        // The env override is validated, not silently ignored: a typo must not
+        // fall back to a binary the operator never selected.
+        unsafe { env::set_var("WALSY_TEST_HELPER", "/nonexistent/helper") };
+        let workspace = PathBuf::from("/tmp");
+        assert_eq!(
+            helper(&workspace, "WALSY_TEST_HELPER", "shipped", "source").unwrap_err(),
+            "WALSY_TEST_HELPER is set but is not a file: /nonexistent/helper"
+        );
+        unsafe { env::remove_var("WALSY_TEST_HELPER") };
+        assert_eq!(
+            helper(&workspace, "WALSY_TEST_HELPER", "shipped", "source").unwrap_err(),
+            "missing helper WALSY_TEST_HELPER: source"
+        );
+    }
 
     #[test]
     fn reference_lists_every_mode() {
