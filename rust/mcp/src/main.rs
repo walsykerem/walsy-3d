@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{
     env,
-    io::{self, BufRead, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -20,16 +20,30 @@ fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     let mut input = stdin.lock();
+    // A pipelined client can put several requests in one write, so bytes read
+    // past a line boundary are the start of the next message, not garbage.
+    let mut pending = Vec::new();
     loop {
         // Non-UTF-8 input must not kill the server: report it and keep reading.
         // A hard I/O error is fatal for the stdin pipe, so stop instead of spinning.
-        let reply = match read_message(&mut input) {
+        let reply = match read_message(&mut input, &mut pending) {
             Message::Eof => break,
             Message::TooLong => Some(error(Value::Null, -32700, "Parse error")),
             Message::Bytes(bytes) => match std::str::from_utf8(&bytes) {
                 Err(_) => Some(error(Value::Null, -32700, "Parse error")),
                 Ok(line) if line.trim().is_empty() => continue,
+                // A batch is answered element-wise, as JSON-RPC 2.0 requires; a
+                // single object answering a batch would desync a pipelining client.
                 Ok(line) => match serde_json::from_str::<Value>(line) {
+                    Ok(Value::Array(batch)) => {
+                        let replies: Vec<Value> =
+                            batch.into_iter().filter_map(handle).collect();
+                        if replies.is_empty() {
+                            Some(error(Value::Null, -32600, "Invalid Request"))
+                        } else {
+                            Some(Value::Array(replies))
+                        }
+                    }
                     Ok(request) => handle(request),
                     Err(_) => Some(error(Value::Null, -32700, "Parse error")),
                 },
@@ -44,28 +58,40 @@ fn main() {
     }
 }
 
-/// One line, but never more than `MAX_LINE` bytes in memory.
-fn read_message(input: &mut impl BufRead) -> Message {
-    let mut buf = Vec::new();
-    if (&mut *input).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf).is_err() {
-        return Message::Eof;
-    }
-    if buf.is_empty() {
-        return Message::Eof;
-    }
-    if buf.len() > MAX_LINE {
-        // Discard the rest of the oversized line in bounded chunks.
-        let mut chunk = [0u8; 4096];
-        loop {
-            match input.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) if chunk[..n].contains(&b'\n') => break,
-                Ok(_) => {}
-            }
+/// One newline-delimited message, never more than `MAX_LINE` bytes in memory.
+/// `pending` keeps the bytes of the next message that arrived in the same read.
+fn read_message(input: &mut impl Read, pending: &mut Vec<u8>) -> Message {
+    let mut oversized = false;
+    loop {
+        if let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+            let rest = pending.split_off(pos + 1);
+            let mut line = std::mem::replace(pending, rest);
+            line.truncate(pos);
+            return if oversized {
+                Message::TooLong
+            } else {
+                Message::Bytes(line)
+            };
         }
+        // Drop the oversized prefix but keep reading until its newline, so the
+        // messages after it stay aligned.
+        if pending.len() > MAX_LINE {
+            oversized = true;
+            pending.clear();
+        }
+        let mut chunk = [0u8; 4096];
+        match (&mut *input).read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => pending.extend_from_slice(&chunk[..n]),
+        }
+    }
+    if oversized || pending.len() > MAX_LINE {
         return Message::TooLong;
     }
-    Message::Bytes(buf)
+    if pending.is_empty() {
+        return Message::Eof;
+    }
+    Message::Bytes(std::mem::take(pending))
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -132,6 +158,15 @@ fn validate(schema: &Value, args: &Value) -> Result<(), String> {
     let Some(properties) = schema["properties"].as_object() else {
         return Ok(());
     };
+    // A misspelled key used to be dropped silently, so the caller saw success
+    // while its intent never reached the helper.
+    if let Some(args) = args.as_object() {
+        for name in args.keys() {
+            if !properties.contains_key(name) {
+                return Err(format!("unknown argument: {name}"));
+            }
+        }
+    }
     for (name, spec) in properties {
         let Some(value) = args.get(name).filter(|value| !value.is_null()) else {
             continue;
@@ -359,6 +394,13 @@ fn carve(args: &Value) -> Result<String, String> {
     let compose = args.get("compose").and_then(Value::as_str).map(str::to_owned);
     let sheet = text_arg(args, "sheet")?;
     let out = text_arg(args, "out")?;
+    // A compose preset replaces the sheet, so a real sheet path would be dropped
+    // without a word; the CLI rejects that combination, so reject it too.
+    if compose.is_some() && sheet != "-" {
+        return Err(format!(
+            "sheet must be \"-\" with compose (the preset replaces it): {sheet}"
+        ));
+    }
     if let Some(slices) = args.get("slices") {
         let n = slices.as_i64().ok_or_else(|| format!("invalid slices: {slices}"))?;
         if !(0..=128).contains(&n) {
@@ -567,10 +609,23 @@ mod tests {
             (json!({"sheet":7,"out":"out.png"}), "not a string: sheet"),
             (json!({"sheet":"in.png","out":"out.png","shade":"dark"}), "not a number: shade"),
             (json!({"sheet":"in.png","out":"out.png","round":"yes"}), "not a boolean: round"),
+            (
+                json!({"sheet":"in.png","out":"out.png","mod":"check"}),
+                "unknown argument: mod",
+            ),
         ];
         for (args, expected) in cases {
             assert_eq!(validate(&schema, &args).unwrap_err(), expected, "args {args}");
         }
+    }
+
+    #[test]
+    fn carve_refuses_a_sheet_that_compose_would_drop() {
+        let args = json!({"sheet":"sheet.png","out":"out.png","compose":"apple"});
+        assert_eq!(
+            carve(&args).unwrap_err(),
+            "sheet must be \"-\" with compose (the preset replaces it): sheet.png"
+        );
     }
 
     #[test]

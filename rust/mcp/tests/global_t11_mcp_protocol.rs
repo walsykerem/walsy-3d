@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_walsy-mcp");
@@ -224,4 +224,77 @@ fn global_t11_helper_stderr_and_timeout_are_surfaced_as_tool_errors() {
     assert_eq!(reply[0]["result"]["isError"], true);
     assert!(text(&reply[0]).contains("timed out"), "{}", text(&reply[0]));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_oversized_line_only_costs_itself() {
+    // A 1 MiB+ write used to throw away the requests that followed the newline.
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn mcp server");
+    {
+        let mut stdin = child.stdin.take().expect("stdin pipe");
+        let mut payload = vec![b'a'; (1 << 20) + 5];
+        payload.push(b'\n');
+        for id in 1..=3 {
+            payload.extend_from_slice(
+                format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}\n").as_bytes(),
+            );
+        }
+        stdin.write_all(&payload).expect("write payload");
+    }
+    let mut stdout = child.stdout.take().expect("stdout pipe");
+    let mut text = String::new();
+    stdout.read_to_string(&mut text).expect("read replies");
+    drop(stdout);
+    assert!(child.wait().expect("wait").success());
+    let replies: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("bad server reply"))
+        .collect();
+    let ids: Vec<&Value> = replies.iter().map(|reply| &reply["id"]).collect();
+    assert_eq!(ids, [&Value::Null, &json!(1), &json!(2), &json!(3)], "{replies:?}");
+    assert_eq!(replies[0]["error"]["code"], -32700);
+}
+
+#[test]
+fn global_t11_answers_batches_elementwise() {
+    let line = json!([
+        {"jsonrpc":"2.0","id":1,"method":"initialize"},
+        {"jsonrpc":"2.0","method":"notifications/cancelled"},
+        {"jsonrpc":"2.0","id":2,"method":"tools/list"},
+    ])
+    .to_string();
+    let replies = run(&[line]);
+    assert_eq!(replies.len(), 1, "one batch reply: {replies:?}");
+    let batch = replies[0].as_array().expect("batch array");
+    assert_eq!(batch.len(), 2, "notifications get no element: {batch:?}");
+    assert_eq!(batch[0]["id"], json!(1));
+    assert_eq!(batch[1]["id"], json!(2));
+}
+
+#[test]
+fn global_t11_echoes_ids_beyond_f64_precision() {
+    let id = "123456789012345678901";
+    let line = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}");
+    let replies = run(&[line]);
+    let echoed = serde_json::to_string(&replies[0]["id"]).expect("id");
+    assert_eq!(echoed, id, "id must come back byte-exact: {replies:?}");
+}
+
+#[test]
+fn global_t11_rejects_unknown_arguments_and_preset_with_sheet() {
+    let lines = vec![
+        call(1, "walsy_lint", json!({"mode":"check","mod":"check"})),
+        call(2, "walsy_carve", json!({"sheet":"in.png","out":"out.png","compose":"apple"})),
+    ];
+    let replies = run_with_env(&lines, &[("WALSY_CLI", "/nonexistent/walsy"), ("WALSY_LINT", "/nonexistent/walsy")]);
+    assert_eq!(replies[0]["error"]["code"], -32602, "{}", replies[0]);
+    assert!(replies[0]["error"]["message"].as_str().unwrap().contains("unknown argument: mod"));
+    assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
+    assert!(text(&replies[1]).contains("must be \"-\" with compose"));
 }
