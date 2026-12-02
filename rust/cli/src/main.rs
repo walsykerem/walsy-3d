@@ -1,8 +1,10 @@
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
 
@@ -86,23 +88,85 @@ fn target_dir(workspace: &Path) -> PathBuf {
     workspace.join("env/walsy-cli-target")
 }
 
-fn run(label: &str, mut command: Command) -> Result<u128, String> {
+fn run(label: &str, command: Command) -> Result<u128, String> {
     let started = Instant::now();
-    let output = command.output().map_err(|e| format!("{label}: {e}"))?;
+    let limit = step_timeout();
+    let (status, out, err) = bounded(command, limit).map_err(|e| format!("{label}: {e}"))?;
     let elapsed = started.elapsed().as_micros();
-    if !output.status.success() {
-        let out = String::from_utf8_lossy(&output.stdout);
-        let err = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
         let tail = |text: &str| text.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
         return Err(format!(
             "{label}: exit {}; out={} err={}",
-            output.status.code().unwrap_or(-1),
+            status.code().unwrap_or(-1),
             tail(&out),
             tail(&err)
         ));
     }
     println!("{label}: PASS {elapsed} µs");
     Ok(elapsed)
+}
+
+/// One step may build a cold crate, so the default leaves room for that; the point is
+/// that a wedged child cannot hold the gate open forever.
+fn step_timeout() -> Duration {
+    env::var("WALSY_STEP_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(1800))
+}
+
+/// Spawn and reap under a deadline. Pipes are drained by threads so a child that
+/// writes more than the 64 KiB buffer cannot stall into a bogus timeout, and a
+/// grandchild that keeps the pipe open only costs a short grace on teardown.
+fn bounded(mut command: Command, limit: Duration) -> Result<(ExitStatus, String, String), String> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let (out_tx, out_rx) = mpsc::channel();
+    let stdout = child.stdout.take().expect("stdout piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stdout).read_to_end(&mut buf);
+        let _ = out_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let (err_tx, err_rx) = mpsc::channel();
+    let stderr = child.stderr.take().expect("stderr piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stderr).read_to_end(&mut buf);
+        let _ = err_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let deadline = Instant::now() + limit;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                timed_out = true;
+                let _ = child.kill();
+                break child.wait().map_err(|e| format!("wait failed: {e}"))?;
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    };
+    let grace = Duration::from_secs(2);
+    let out = out_rx.recv_timeout(grace).unwrap_or_default();
+    let err = err_rx.recv_timeout(grace).unwrap_or_default();
+    if timed_out {
+        return Err(format!(
+            "timed out after {}ms; killed\nstdout:\n{out}\nstderr:\n{err}",
+            limit.as_millis()
+        ));
+    }
+    Ok((status, out, err))
 }
 
 const A6_LINKEDIN: &str = "my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/";
@@ -210,7 +274,8 @@ fn a6_chrome(
     };
     fs::create_dir_all(&profile)
         .map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
-    let output = Command::new(chrome)
+    let mut command = Command::new(chrome);
+    command
         .args([
             "--headless=new",
             "--no-sandbox",
@@ -223,36 +288,35 @@ fn a6_chrome(
             "--dump-dom",
         ])
         .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(a6_file_url(&harness))
-        .output()
-        .map_err(|e| format!("chrome spawn failed: {e}"))?;
-    let dom = String::from_utf8_lossy(&output.stdout);
+        .arg(a6_file_url(&harness));
+    // Nothing may hang the gate: a stalled renderer is killed at Chrome's limit.
+    let (_, dom, err) =
+        bounded(command, CHROME_LIMIT).map_err(|e| format!("chrome spawn failed: {e}"))?;
     dom.split_once("<pre id=\"result\">")
         .and_then(|(_, rest)| rest.split_once("</pre>"))
         .map(|(json, _)| json.to_string())
-        .ok_or_else(|| {
-            format!(
-                "gesture harness did not emit result: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        })
+        .ok_or_else(|| format!("gesture harness did not emit result: {err}"))
 }
+
+/// A headless Chrome run gets its own, much shorter budget than a build step.
+const CHROME_LIMIT: Duration = Duration::from_secs(60);
 
 fn html_harnesses(workspace: &Path) -> Result<(), String> {
     a6_contract(workspace)?;
-    let dir = env::temp_dir().join(format!(
+    let dir = TempDir(env::temp_dir().join(format!(
         "walsy-a6-cli-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos()
-    ));
+    )));
     let chrome = a6_chrome_bin()?;
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir.0)
+        .map_err(|e| format!("cannot create {}: {e}", dir.0.display()))?;
     let (positive, negative) = std::thread::scope(|scope| {
-        let positive = scope.spawn(|| a6_chrome(workspace, &chrome, false, &dir));
-        let negative = scope.spawn(|| a6_chrome(workspace, &chrome, true, &dir));
+        let positive = scope.spawn(|| a6_chrome(workspace, &chrome, false, &dir.0));
+        let negative = scope.spawn(|| a6_chrome(workspace, &chrome, true, &dir.0));
         (
             positive
                 .join()
@@ -289,10 +353,19 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     if drift <= 1.0 {
         return Err(format!("gesture negative control did not drift: {drift}px"));
     }
-    let _ = fs::remove_dir_all(&dir);
     println!("global_a6_gesture: PASS {positive}");
     println!("global_a6: negative control PASS (gesture NEGATIVE=true -> ok=false, drift {drift}px)");
     Ok(())
+}
+
+/// Removes its directory on drop, so a failing harness cannot leak the copy and the
+/// two Chrome profiles inside it.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
@@ -306,45 +379,55 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
     command
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
-    run("global app tests", command)?;
+    // The app binaries and the smaller suites do not share state, so the long app run
+    // gets company: this hides the mcp/lint/cli/gesture work behind it instead of
+    // paying for each step one after the other.
+    std::thread::scope(|scope| {
+        let app = scope.spawn(|| {
+            run("global app tests", command)?;
+            Ok(())
+        });
 
-    for (manifest, test) in [
-        ("rust/mcp/Cargo.toml", "global_t11_mcp_protocol"),
-        ("rust/lint-skill/Cargo.toml", "global_t09_lint_negative"),
-    ] {
+        for (manifest, test) in [
+            ("rust/mcp/Cargo.toml", "global_t11_mcp_protocol"),
+            ("rust/lint-skill/Cargo.toml", "global_t09_lint_negative"),
+        ] {
+            let mut command = Command::new("cargo");
+            command
+                .args(["test", "--offline", "-q", "--manifest-path"])
+                .arg(workspace.join(manifest))
+                .args(["--test", test])
+                .env("CARGO_TARGET_DIR", target)
+                .current_dir(workspace);
+            run("global test", command)?;
+        }
+
         let mut command = Command::new("cargo");
         command
             .args(["test", "--offline", "-q", "--manifest-path"])
-            .arg(workspace.join(manifest))
-            .args(["--test", test])
+            .arg(workspace.join("rust/cli/Cargo.toml"))
             .env("CARGO_TARGET_DIR", target)
             .current_dir(workspace);
-        run("global test", command)?;
-    }
+        run("cli unit tests", command)?;
 
-    let mut command = Command::new("cargo");
-    command
-        .args(["test", "--offline", "-q", "--manifest-path"])
-        .arg(workspace.join("rust/cli/Cargo.toml"))
-        .env("CARGO_TARGET_DIR", target)
-        .current_dir(workspace);
-    run("cli unit tests", command)?;
+        html_harnesses(workspace)?;
 
-    html_harnesses(workspace)?;
-
-    let lint = helper(
-        workspace,
-        "WALSY_LINT",
-        "env/skill-builds/lint-skill/target/release/lint-skill",
-        "rust/lint-skill/target/release/lint-skill",
-    )?;
-    let mut command = Command::new(lint);
-    command
-        .arg("check")
-        .env("CARGO_TARGET_DIR", target)
-        .current_dir(workspace);
-    run("lint check", command)?;
-    Ok(())
+        let lint = helper(
+            workspace,
+            "WALSY_LINT",
+            "env/skill-builds/lint-skill/target/release/lint-skill",
+            "rust/lint-skill/target/release/lint-skill",
+        )?;
+        let mut command = Command::new(lint);
+        command
+            .arg("check")
+            .env("CARGO_TARGET_DIR", target)
+            .current_dir(workspace);
+        run("lint check", command)?;
+        app.join()
+            .unwrap_or_else(|_| Err("global app tests: thread panicked".into()))
+            .map(|_| ())
+    })
 }
 
 fn verify(workspace: &Path, target: &Path) -> Result<(), String> {

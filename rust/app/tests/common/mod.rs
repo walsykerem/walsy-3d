@@ -81,8 +81,11 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
             Err(e) => panic!("wait {}: {e}", chrome.display()),
         }
     }
-    let stdout = out_rx.recv_timeout(limit).unwrap_or_default();
-    let stderr = err_rx.recv_timeout(limit).unwrap_or_default();
+    // A killed child's renderer can inherit and hold the pipe, so the drain gets a
+    // short grace: waiting the full deadline here doubles the cost of every timeout.
+    let grace = Duration::from_secs(2);
+    let stdout = out_rx.recv_timeout(grace).unwrap_or_default();
+    let stderr = err_rx.recv_timeout(grace).unwrap_or_default();
     ChromeDump {
         code,
         stdout,

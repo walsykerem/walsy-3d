@@ -4,7 +4,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 const USAGE: &str = "usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]";
@@ -895,26 +897,28 @@ fn build_failure(code: Option<i32>, stderr: &str) -> String {
     msg
 }
 
+/// A build or carve that hangs holds the gate open forever, so each step gets a budget.
+const BUILD_LIMIT: Duration = Duration::from_secs(900);
+const CARVE_LIMIT: Duration = Duration::from_secs(300);
+
 fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32 {
-    let build = Command::new("cargo")
+    let mut build = Command::new("cargo");
+    build
         .args(["build", "--offline", "--release", "--manifest-path"])
         .arg(manifest)
-        .env("CARGO_TARGET_DIR", target)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output();
-    match build {
-        Ok(s) if s.status.success() => println!("VERIFY build OK"),
-        Ok(s) => {
+        .env("CARGO_TARGET_DIR", target);
+    match run_bounded(build, BUILD_LIMIT) {
+        Some((status, _, stderr)) => {
             // The compiler's message is the diagnosis; the exit code alone is not.
-            println!(
-                "{}",
-                build_failure(s.status.code(), &String::from_utf8_lossy(&s.stderr))
-            );
-            return 1;
+            if !status.success() {
+                println!("{}", build_failure(status.code(), &stderr));
+                return 1;
+            }
+            println!("VERIFY build OK");
         }
-        Err(e) => {
-            println!("VERIFY FAIL build: {e}");
+        // A hung cargo holds the gate open forever, so the deadline kills it.
+        None => {
+            println!("VERIFY FAIL build: timed out after {}s", BUILD_LIMIT.as_secs());
             return 1;
         }
     }
@@ -935,7 +939,8 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     let out = tmp.join("slices.png");
     let sheet = root.join("examples/dancing-dog/sheet.png");
 
-    let carved = Command::new(binary)
+    let mut carve = Command::new(binary);
+    carve
         .arg(&sheet)
         .arg(&out)
         .args([
@@ -946,22 +951,18 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         ])
         .arg(&preview)
         .args(["--walsy-html"])
-        .arg(&viewer)
-        .output();
-    let carved = match carved {
-        Ok(o) => o,
-        Err(e) => {
-            println!("VERIFY FAIL carve: {e}");
-            return 1;
-        }
+        .arg(&viewer);
+    // A hung carve would wedge the gate; the shipped binary is bounded like the build.
+    let Some((status, stdout, stderr)) = run_bounded(carve, CARVE_LIMIT) else {
+        println!("VERIFY FAIL carve: timed out after {}s", CARVE_LIMIT.as_secs());
+        return 1;
     };
-    let stdout = String::from_utf8_lossy(&carved.stdout);
-    if !carved.status.success() {
-        println!("VERIFY FAIL carve exit {}", carved.status.code().unwrap_or(-1));
+    if !status.success() {
+        println!("VERIFY FAIL carve exit {}", status.code().unwrap_or(-1));
         return 1;
     }
     if !stdout.contains("36 slices of 30 x 65 px") {
-        println!("VERIFY FAIL carve stdout missing slice geometry");
+        println!("VERIFY FAIL carve stdout missing slice geometry: {stderr}");
         return 1;
     }
     println!("VERIFY carve OK: 36 slices of 30 x 65 px");
@@ -1032,11 +1033,11 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
                         match run_bounded(command, Duration::from_secs(20)) {
                             // Recent Chrome writes the screenshot, then exits 2 from its
                             // teardown watchdog; the frame itself is the evidence.
-                            Some(s) if s.success() || nonempty(frame) => {
+                            Some((s, ..)) if s.success() || nonempty(frame) => {
                                 ok = true;
                                 break;
                             }
-                            Some(s) => why = format!("chrome exit {}", s.code().unwrap_or(-1)),
+                            Some((s, ..)) => why = format!("chrome exit {}", s.code().unwrap_or(-1)),
                             None => why = "chrome timed out".to_owned(),
                         }
                         // A killed or failing run can still have finished the frame.
@@ -1072,27 +1073,51 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
 }
 
 /// Headless Chrome can park at 0% CPU when the machine is loaded, which wedges the gate for
-/// ever. Bound the wait and kill it; a killed shot already failed (it never wrote its frame).
-fn run_bounded(mut command: Command, limit: Duration) -> Option<std::process::ExitStatus> {
-    let mut child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+/// ever. Bound the wait, kill it, and return what the child wrote: a killed run is a failure,
+/// and its stdout is the only diagnosis.
+fn run_bounded(
+    mut command: Command,
+    limit: Duration,
+) -> Option<(std::process::ExitStatus, String, String)> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().ok()?;
+    let (tx, rx) = mpsc::channel();
+    for (index, pipe) in [
+        (0usize, child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
+        (1usize, child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)),
+    ] {
+        let Some(mut pipe) = pipe else { continue };
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            let _ = tx.send((index, String::from_utf8_lossy(&buf).into_owned()));
+        });
+    }
     let deadline = Instant::now() + limit;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
+            Ok(Some(exit)) => break Some(exit),
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                break None;
             }
         }
+    };
+    let status = status?;
+    // A killed grandchild can inherit the pipe; a clean exit has already written it all.
+    let mut pipes = [String::new(), String::new()];
+    for _ in 0..2 {
+        if let Ok((index, text)) = rx.recv_timeout(Duration::from_secs(2)) {
+            pipes[index] = text;
+        }
     }
+    let [stdout, stderr] = pipes;
+    Some((status, stdout, stderr))
 }
 
 fn chrome_works(name: &str) -> bool {
@@ -1281,7 +1306,7 @@ early exit; discount gate; cost visibility; trust results\n";
     #[test]
     fn run_bounded_kills_a_hung_command() {
         let ok = run_bounded(Command::new("/usr/bin/true"), Duration::from_secs(5));
-        assert!(ok.is_some_and(|s| s.success()));
+        assert!(ok.is_some_and(|(s, _, _)| s.success()));
         let mut sleep = Command::new("/bin/sleep");
         sleep.arg("30");
         let hung = run_bounded(sleep, Duration::from_millis(200));

@@ -73,7 +73,7 @@ fn read_message(input: &mut impl Read, pending: &mut Vec<u8>) -> Message {
             let rest = pending.split_off(pos + 1);
             let mut line = std::mem::replace(pending, rest);
             line.truncate(pos);
-            return if oversized {
+            return if oversized || pos > MAX_LINE {
                 Message::TooLong
             } else {
                 Message::Bytes(line)
@@ -361,10 +361,31 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
+    // Drain in threads: a helper that streams more than the 64 KiB pipe buffer,
+    // or a grandchild that inherits the pipe, must not block the JSON-RPC loop.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (index, pipe) in [
+        (
+            0usize,
+            child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
+        ),
+        (
+            1usize,
+            child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
+        ),
+    ] {
+        let Some(mut pipe) = pipe else { continue };
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            let _ = tx.send((index, String::from_utf8_lossy(&buf).into_owned()));
+        });
+    }
     let deadline = Instant::now() + timeout();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(exit)) => break Some(exit),
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -377,20 +398,26 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
                     timeout().as_millis()
                 ));
             }
-            Err(e) => return Err(format!("cannot run {}: {e}", binary.display())),
+            Err(e) => {
+                // try_wait failing tells us nothing about the child, so it must not
+                // be abandoned running and unreaped.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("cannot run {}: {e}", binary.display()));
+            }
+        }
+    };
+    let status = status.expect("a break after try_wait sets the status");
+    // A killed grandchild can inherit the pipe; a clean exit has already written it.
+    let grace = Duration::from_secs(2);
+    let mut pipes = [String::new(), String::new()];
+    for _ in 0..2 {
+        if let Ok((index, text)) = rx.recv_timeout(grace) {
+            pipes[index] = text;
         }
     }
-    // shortcut: helpers print a few lines, well under the 64 KiB pipe buffer,
-    // so a helper that floods stdout would stall until the deadline. Upgrade to a
-    // reader thread only if a helper ever streams large output.
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
-    Ok((
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    ))
+    let [stdout, stderr] = pipes;
+    Ok((status.success(), stdout, stderr))
 }
 
 fn summary(stdout: &str) -> String {

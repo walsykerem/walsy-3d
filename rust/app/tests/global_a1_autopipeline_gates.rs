@@ -151,8 +151,8 @@ fn a6_harnesses_are_wired_into_gate_paths() {
             "rust/cli/src/main.rs",
             "cli gate",
             [
-                "a6_chrome(workspace, &chrome, false, &dir)",
-                "a6_chrome(workspace, &chrome, true, &dir)",
+                "a6_chrome(workspace, &chrome, false, &dir.0)",
+                "a6_chrome(workspace, &chrome, true, &dir.0)",
             ],
         ),
     ] {

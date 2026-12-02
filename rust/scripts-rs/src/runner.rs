@@ -28,11 +28,11 @@ pub fn sweep_stale_temps() {
         if !name.starts_with("walsy-") {
             continue;
         }
-        let stale = ent
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t < cutoff);
-        if !stale {
+        // Chrome writes deep inside its profile, which never bumps the top dir's
+        // mtime, so the whole tree has to be old before a live run is considered dead.
+        // shortcut: a tree too big to scan within the budget is kept (never delete
+        // what we did not read); raise the budget if stale profiles start piling up.
+        if recent(&ent.path(), 6, &mut 20_000u32, cutoff) {
             continue;
         }
         let path = ent.path();
@@ -42,6 +42,30 @@ pub fn sweep_stale_temps() {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// True when any file in the tree was touched at or after `cutoff`. Stops at the
+/// first recent entry, so a live run costs a few stats; an unreadable or oversized
+/// tree also reports `true` (keep it) rather than risk deleting live data.
+fn recent(path: &Path, depth: u8, budget: &mut u32, cutoff: std::time::SystemTime) -> bool {
+    if *budget == 0 {
+        return true;
+    }
+    *budget -= 1;
+    if std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t >= cutoff)
+    {
+        return true;
+    }
+    if depth == 0 || !path.is_dir() {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return true;
+    };
+    rd.flatten()
+        .any(|ent| recent(&ent.path(), depth - 1, budget, cutoff))
 }
 
 /// Build the requested test targets for `manifest` and return their executables.
@@ -321,20 +345,32 @@ mod tests {
         let base = std::env::temp_dir();
         let stale = base.join(format!("walsy-sweep-stale-{}", std::process::id()));
         let live = base.join(format!("walsy-sweep-live-{}", std::process::id()));
+        let nested_live = base.join(format!("walsy-sweep-nested-{}", std::process::id()));
         let foreign = base.join(format!("other-sweep-{}", std::process::id()));
-        for dir in [&stale, &live, &foreign] {
-            std::fs::create_dir_all(dir).unwrap();
+        for dir in [&stale, &live, &nested_live, &foreign] {
+            std::fs::create_dir_all(dir.join("profile")).unwrap();
         }
-        // Backdate the stale dir past the one-hour cutoff without a new dependency.
+        std::fs::write(stale.join("profile/Preferences"), "old").unwrap();
+        std::fs::write(nested_live.join("profile/Preferences"), "live").unwrap();
+        // Backdate the stale tree past the one-hour cutoff without a new dependency.
+        // The old top dir mtime alone must not matter: a live run writes deeper.
         let _ = Command::new("/usr/bin/touch")
             .args(["-t", "200001010000"])
             .arg(&stale)
+            .arg(stale.join("profile"))
+            .arg(stale.join("profile/Preferences"))
+            .arg(&nested_live)
+            .arg(nested_live.join("profile"))
             .status();
         sweep_stale_temps();
         assert!(!stale.exists(), "stale walsy dir must be swept");
         assert!(live.exists(), "a fresh walsy dir may still be in use");
+        assert!(
+            nested_live.exists(),
+            "a fresh file under an old dir proves the run is alive"
+        );
         assert!(foreign.exists(), "only our walsy-* namespace is swept");
-        for dir in [&live, &foreign] {
+        for dir in [&live, &nested_live, &foreign] {
             std::fs::remove_dir_all(dir).ok();
         }
     }
