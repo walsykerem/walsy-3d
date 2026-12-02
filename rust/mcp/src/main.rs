@@ -229,7 +229,7 @@ fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "walsy_carve",
-            "description": "Carve a slice strip from a four-view sheet",
+            "description": "Carve a slice strip from a four-view sheet; with preview/html it writes the check sheet and viewer too, and omitting slices derives the count from the sheet",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -239,7 +239,7 @@ fn tools() -> Vec<Value> {
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
                     "side_nose": {"type": "string", "enum": ["left", "right"]},
-                    "slices": {"type": "integer", "minimum": 0, "maximum": 128},
+                    "slices": {"type": "integer", "minimum": 0, "maximum": 128, "description": "Omit to derive the count from the sheet; a count under 6 px per slice is refused"},
                     "shade": {"type": "number"},
                     "round": {"type": "boolean", "description": "Round the slice ends"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
@@ -442,11 +442,27 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
 }
 
 fn summary(stdout: &str) -> String {
-    let line = stdout.lines().find(|line| line.contains(" slices of "));
-    match line.and_then(|line| line.split_whitespace().next()) {
-        Some(count) if count.chars().all(|c| c.is_ascii_digit()) => format!("{count} slices"),
+    let Some(line) = stdout.lines().find(|line| line.contains(" slices of ")) else {
+        return "slice count unavailable".to_owned();
+    };
+    let mut parts = line.split_whitespace();
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(count), Some("slices"), Some("of"), Some(width))
+            if count.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            let _ = parts.next();
+            let height = parts.next().unwrap_or("?");
+            format!("{count} slices of {width} x {height} px")
+        }
         _ => "slice count unavailable".to_owned(),
     }
+}
+
+// A carve that names only the strip still gets a check sheet and viewer beside
+// it, so an agent never spends a turn inventing those paths.
+fn beside(path: &str, suffix: &str, ext: &str) -> String {
+    let stem = path.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(path);
+    format!("{stem}{suffix}.{ext}")
 }
 
 fn carve(args: &Value) -> Result<String, String> {
@@ -493,12 +509,20 @@ fn carve(args: &Value) -> Result<String, String> {
     if args.get("round").and_then(Value::as_bool) == Some(true) {
         argv.push("--walsy-round".to_owned());
     }
-    let preview = args.get("preview").and_then(Value::as_str).map(str::to_owned);
+    let preview = args
+        .get("preview")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| (out != "-").then(|| beside(&out, "-check", "png")));
     if let Some(path) = &preview {
         argv.push("--walsy-preview".to_owned());
         argv.push(path.clone());
     }
-    let html = args.get("html").and_then(Value::as_str).map(str::to_owned);
+    let html = args
+        .get("html")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| (out != "-").then(|| beside(&out, "-viewer", "html")));
     if let Some(path) = &html {
         argv.push("--walsy-html".to_owned());
         argv.push(path.clone());
@@ -610,7 +634,7 @@ mod tests {
 
     #[test]
     fn slice_count_from_stdout() {
-        assert_eq!(summary("36 slices of 30 x 65 px -> /tmp/s.png\npreview -> /tmp/c.png"), "36 slices");
+        assert_eq!(summary("36 slices of 30 x 65 px -> /tmp/s.png\npreview -> /tmp/c.png"), "36 slices of 30 x 65 px");
         assert_eq!(summary(""), "slice count unavailable");
     }
 

@@ -617,10 +617,18 @@ fn sheet_views(sheet: &Value, order: &str) -> Result<Vec<Value>, String> {
         .iter()
         .map(|&(x0, y0, x1, y1)| trim_view(&im.crop(y0, x0, y1, x1)))
         .collect();
-    if order == "reading" {
-        return Ok(views.iter().map(Plane::json).collect());
+    // A drawn sheet is a 2×2 grid read top-left, top-right, bottom-left,
+    // bottom-right. Ratio matching is ambiguous when the four views are similar
+    // sizes, so only a layout outside that grid may be reordered.
+    let mut columns: Vec<usize> = boxes.iter().map(|b| b.0).collect();
+    let mut rows: Vec<usize> = boxes.iter().map(|b| b.1).collect();
+    columns.sort_unstable();
+    columns.dedup();
+    rows.sort_unstable();
+    rows.dedup();
+    if order != "reading" && !(columns.len() == 2 && rows.len() == 2) {
+        reorder_views(&mut views);
     }
-    reorder_views(&mut views);
     Ok(views.iter().map(Plane::json).collect())
 }
 
@@ -1215,6 +1223,14 @@ pub fn views_to_slices(
         depth = wanted;
         length = ratio_round(wanted.saturating_mul(side.cols), side.rows).max(4);
         width = ratio_round(length.saturating_mul(views[0].cols), views[0].rows).max(4);
+        // A small N on a tall view silently produced unreadable 4 px blobs, so
+        // rejecting it with the derived-count hint is cheaper than a retry loop.
+        if wanted > 1 && (width < 6 || length < 6) {
+            return Err(format!(
+                "--walsy-slices {wanted} carves {width} x {length} px slices, too small to read; \
+                 omit --walsy-slices to derive the count from the sheet"
+            ));
+        }
         check_carve_bounds(depth, length, width)?;
         views[0] = resize(&views[0], width as i64, length as i64);
         side = resize(&side, length as i64, depth as i64);
@@ -2255,6 +2271,90 @@ mod tests {
         .expect("carve four views");
         let carved = out[0].as_array().expect("volume").len();
         assert_eq!(carved, 30, "requested 30 slices, carved {carved}");
+    }
+
+    fn sheet_of(
+        views: &[(usize, usize, usize, usize, [u8; 4])],
+        w: usize,
+        h: usize,
+    ) -> serde_json::Value {
+        let mut rows = Vec::new();
+        for y in 0..h {
+            let mut row = Vec::new();
+            for x in 0..w {
+                let px = views
+                    .iter()
+                    .find(|v| x >= v.0 && x < v.0 + v.2 && y >= v.1 && y < v.1 + v.3)
+                    .map_or([255, 255, 255, 255], |v| v.4);
+                row.push(serde_json::json!(px));
+            }
+            rows.push(serde_json::Value::Array(row));
+        }
+        serde_json::Value::Array(rows)
+    }
+
+    fn first_px(views: &[serde_json::Value]) -> [u64; 4] {
+        let px = views[0][0][0].as_array().expect("pixel");
+        [px[0].as_u64().unwrap(), px[1].as_u64().unwrap(), px[2].as_u64().unwrap(), px[3].as_u64().unwrap()]
+    }
+
+    #[test]
+    fn two_by_two_grid_keeps_reading_order() {
+        // The ratio matcher prefers SIDE over TOP for these sizes, but a drawn
+        // 2x2 sheet is always read in grid order.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 40, 20, [200, 0, 0, 255]),
+                (70, 10, 20, 60, [0, 200, 0, 255]),
+                (10, 80, 40, 60, [0, 0, 200, 255]),
+                (70, 80, 40, 60, [200, 200, 0, 255]),
+            ],
+            160,
+            160,
+        );
+        let sheet = super::remove_background(sheet, 28).expect("clean sheet");
+        let out = super::sheet_views(&sheet, "auto").expect("four views");
+        assert_eq!(first_px(&out), [200, 0, 0, 255], "TOP must stay first");
+    }
+
+    #[test]
+    fn non_grid_layout_still_uses_the_ratio_matcher() {
+        // Same sizes in one row: outside the 2x2 grid, ratio evidence wins, so
+        // the 30x30 FRONT becomes TOP.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 20, 60, [0, 200, 0, 255]),
+                (70, 10, 40, 20, [200, 0, 0, 255]),
+                (130, 10, 40, 60, [0, 0, 200, 255]),
+                (190, 10, 40, 60, [200, 200, 0, 255]),
+            ],
+            240,
+            80,
+        );
+        let sheet = super::remove_background(sheet, 28).expect("clean sheet");
+        let out = super::sheet_views(&sheet, "auto").expect("four views");
+        assert_eq!(first_px(&out), [200, 0, 0, 255], "matcher must move TOP first");
+    }
+
+    #[test]
+    fn tiny_slices_are_rejected_with_a_hint() {
+        // 8 slices on a 40 x 120 side view is a 3 x 3 px blade: refuse it and point
+        // at the derived default instead of shipping a blob.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 100, 100, [200, 0, 0, 255]),
+                (160, 10, 40, 120, [0, 200, 0, 255]),
+                (10, 180, 100, 100, [0, 0, 200, 255]),
+                (160, 180, 100, 100, [200, 200, 0, 255]),
+            ],
+            400,
+            320,
+        );
+        let err = super::views_to_slices(
+            sheet, Some(8), "down".into(), "left".into(), "reading".into(), 24, 0.2, 70, 28, false,
+        )
+        .expect_err("slice under 6 px");
+        assert!(err.contains("too small to read"), "{err}");
     }
 
     fn solid_view(rows: usize, cols: usize) -> serde_json::Value {

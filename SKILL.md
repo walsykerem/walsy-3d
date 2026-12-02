@@ -149,7 +149,7 @@ cd rust/app && cargo build --offline --release
 target/release/views_to_slices <sheet> <out> [flags]
 
 target/release/views_to_slices views.png slices.png \
-  --walsy-slices 36 --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html
+  --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html
 
 target/release/views_to_slices --walsy-compose apple slices.png \
   --walsy-preview check.png --walsy-html viewer.html
@@ -159,8 +159,8 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 
 | Flag | Default | When to change it |
 | --- | --- | --- |
-| `--walsy-slices` | auto (36 if SIDE taller than 64 px, else native) | 15–20 chunky, 32–48 detailed, native height for drawn sheets, `0` keeps raw pixels |
-| `--walsy-order` | `auto` | `auto` matches size ratios (TOP length = SIDE length, TOP width = FRONT width, SIDE height = FRONT height), reading order wins ties; `reading` forces TOP, SIDE, FRONT, BACK |
+| `--walsy-slices` | auto (36 if SIDE taller than 64 px, else native) | Omit it unless you need an exact count: a small count on a tall view carves unreadable blobs and is refused (a multi-slice count under 6 px both ways); 15–20 chunky, 32–48 detailed, native height for drawn sheets, `0` keeps raw pixels |
+| `--walsy-order` | `auto` | `auto` matches size ratios (TOP length = SIDE length, TOP width = FRONT width, SIDE height = FRONT height) and keeps reading order for a drawn 2×2 grid, where similar sizes make ratios ambiguous; `reading` forces TOP, SIDE, FRONT, BACK |
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
@@ -253,7 +253,7 @@ Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt 
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","shade":0.2,"preview":"check.png","html":"viewer.html"}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |
