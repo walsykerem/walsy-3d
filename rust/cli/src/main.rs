@@ -59,10 +59,13 @@ fn root() -> PathBuf {
 
 fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<PathBuf, String> {
     if let Some(value) = env::var_os(key) {
+        // A set-but-wrong path must fail loudly; falling back to the build tree
+        // would run a binary the operator never selected.
         let path = PathBuf::from(value);
         if path.is_file() {
             return Ok(path);
         }
+        return Err(format!("{key} is set but is not a file: {}", path.display()));
     }
     for relative in [source, shipped] {
         let path = workspace.join(relative);
@@ -319,6 +322,14 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         run("global test", command)?;
     }
 
+    let mut command = Command::new("cargo");
+    command
+        .args(["test", "--offline", "-q", "--manifest-path"])
+        .arg(workspace.join("rust/cli/Cargo.toml"))
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
+    run("cli unit tests", command)?;
+
     html_harnesses(workspace)?;
 
     let lint = helper(
@@ -430,6 +441,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn helper_fails_loudly_on_a_set_but_wrong_path() {
+        // The env override is validated, not silently ignored: a typo must not
+        // fall back to a binary the operator never selected.
+        unsafe { env::set_var("WALSY_TEST_HELPER", "/nonexistent/helper") };
+        let workspace = PathBuf::from("/tmp");
+        assert_eq!(
+            helper(&workspace, "WALSY_TEST_HELPER", "shipped", "source").unwrap_err(),
+            "WALSY_TEST_HELPER is set but is not a file: /nonexistent/helper"
+        );
+        unsafe { env::remove_var("WALSY_TEST_HELPER") };
+        assert_eq!(
+            helper(&workspace, "WALSY_TEST_HELPER", "shipped", "source").unwrap_err(),
+            "missing helper WALSY_TEST_HELPER: source"
+        );
+    }
+
+    #[test]
     fn reference_lists_every_mode() {
         for mode in [
             "--walsy-flags",
@@ -444,13 +472,24 @@ mod tests {
     }
 
     #[test]
-    fn global_test_list_is_unique_sixteen() {
-        assert_eq!(TESTS.len(), 22);
-        let mut seen = std::collections::BTreeSet::new();
+    fn global_test_list_matches_the_app_targets() {
+        // A stale name is a silent skip: `--test <missing>` fails only because the
+        // gate names it, so the list must equal the real files in rust/app/tests.
+        let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/tests");
+        let mut on_disk = std::collections::BTreeSet::new();
+        for entry in fs::read_dir(&tests_dir).expect("app tests dir") {
+            let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
+            if let Some(stem) = name.strip_suffix(".rs") {
+                on_disk.insert(stem.to_owned());
+            }
+        }
+        let listed: std::collections::BTreeSet<String> =
+            TESTS.iter().map(|test| (*test).to_owned()).collect();
+        assert_eq!(listed.len(), TESTS.len(), "duplicate in TESTS");
         for test in TESTS {
             assert!(test.starts_with("global_"), "bad name {test}");
-            assert!(seen.insert(test), "duplicate {test}");
         }
+        assert_eq!(listed, on_disk, "TESTS drifted from rust/app/tests");
     }
 
     #[test]

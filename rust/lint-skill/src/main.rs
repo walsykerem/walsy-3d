@@ -1,15 +1,25 @@
 use std::collections::HashSet;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
+
+const USAGE: &str = "usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]";
 
 const DEFAULT_SKILL_MD: &str = "../../SKILL.md";
 
-// Only these directories ship with the skill; scratch dirs in the workspace are not skill files.
+// The one file that must carry the banned fragments as data; nothing else in the tree may.
+const FRAGMENT_TABLE: &str = "rust/lint-skill/src/main.rs";
+
+// Only directories ship skill; scratch dirs in workspace not skill files.
 const SKILL_TREE_DIRS: &[&str] = &["examples", "mcp", "references", "rust", "tests"];
+
+// Repo tooling that is not skill content: the packaging script names the
+// banned tooling on purpose, so it is exempt from the content scan.
+const NON_CONTENT_FILES: &[&str] = &["package.sh"];
 
 const TOOL_SURFACE: &[&[&str]] = &[
     &["walsy", "_carve"],
@@ -121,20 +131,17 @@ fn assembled(parts: &[&str]) -> String {
     parts.concat()
 }
 
-// Contract: only the `p|ort` family of banned tokens is word-bounded; every
-// other contract alternative matches as a plain case-insensitive substring.
-// Split forms of the substring-family needles, assembled at runtime so the
-// source never carries the whole token (repo-wide banned-regex invariant).
+// Contract: the glued family matches as a plain case-insensitive substring
+// (pyo3, cpython, the stacked-sprite family); every other banned token must sit
+// on word boundaries, so prose like "before playing" or "retry cmd" is not a hit.
+// Split forms of the glued needles, assembled at runtime so the source never
+// carries the whole token (repo-wide banned-regex invariant).
 const SUBSTRING_FRAGMENTS: &[&[&str]] = &[
     &["pyt", "hon"],
-    &["re", "play"],
     &["rust", "-anything"],
-    &["try", "cmd"],
     &["sprite", "stack"],
     &["sprite", "-stacks"],
     &["sprite", "-stacking"],
-    &["cred", "it"],
-    &["attri", "bution"],
 ];
 
 fn substring_needles() -> &'static [String] {
@@ -219,6 +226,49 @@ fn line_offset(text: &str, line: usize) -> usize {
     text.split_inclusive('\n').take(line).map(str::len).sum()
 }
 
+/// 0-based line of an ATX level-2 heading whose text is `want` (case-insensitive).
+fn h2_line(text: &str, want: &str) -> Option<usize> {
+    text.lines()
+        .position(|line| h2_text(line).is_some_and(|t| t.eq_ignore_ascii_case(want)))
+}
+
+fn h2_text(line: &str) -> Option<&str> {
+    let rest = line.trim_end_matches('\r').strip_prefix("##")?;
+    let rest = rest.strip_prefix(' ')?;
+    Some(rest.trim_end_matches('#').trim())
+}
+
+/// Setup-first is a violation only when a real `## Setup` heading comes before
+/// the `## Gate` heading; prose and `### Setup notes` are not sections.
+fn setup_before_gate(text: &str) -> bool {
+    // The shipped title is `## Goal and Gate`, so accept any H2 whose last word
+    // is "gate" as the gate heading; a bare `## Gate` still matches.
+    let gate = h2_line(text, "gate").or_else(|| {
+        text.lines().position(|line| {
+            h2_text(line).is_some_and(|t| {
+                t.split_whitespace()
+                    .last()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("gate"))
+            })
+        })
+    });
+    match (h2_line(text, "setup"), gate) {
+        (Some(setup), Some(gate)) => setup < gate,
+        _ => false,
+    }
+}
+
+/// The key must be an uncommented YAML line: a commented-out line does not
+/// disable the invocation.
+fn frontmatter_disables_invocation(front: &str) -> bool {
+    front.lines().any(|l| {
+        let l = l.trim();
+        !l.starts_with('#')
+            && l.strip_prefix("disable-model-invocation:")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    })
+}
+
 fn artifact_chain_errors(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let sec = section_bounds(text, "### Artifact chain")
@@ -250,6 +300,8 @@ fn delivery_checklist_errors(text: &str) -> Vec<String> {
         return vec!["section missing: ## Delivery checklist".to_string()];
     };
     let sec = &text[s..e];
+    // Targets must live in the body: a checklist cell must not satisfy its own target.
+    let body = format!("{}{}", &text[..s], &text[e..]);
     let mut out = Vec::new();
     for (num, label, target) in DELIVERY_CHECKLIST {
         if !sec.lines().any(|line| line.starts_with(&format!("| {num} |"))) {
@@ -259,7 +311,7 @@ fn delivery_checklist_errors(text: &str) -> Vec<String> {
         if !sec.contains(label) {
             out.push(format!("Delivery checklist row {num} label missing: {label}"));
         }
-        if !text.contains(target) {
+        if !body.contains(target) {
             out.push(format!("Delivery checklist row {num} target missing: {target}"));
         }
     }
@@ -414,14 +466,29 @@ fn structural_errors(text: &str) -> Vec<String> {
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    // args_os: a non-UTF8 argument must be a usage error, never a panic.
+    let args: Vec<String> = match utf8_args(env::args_os().collect()) {
+        Ok(args) => args,
+        Err(bad) => {
+            eprintln!("{USAGE}");
+            eprintln!("argument is not valid UTF-8: {bad}");
+            std::process::exit(1);
+        }
+    };
     let mode = args.get(1).map(String::as_str).unwrap_or("check");
     let rest = args.get(2..).unwrap_or(&[]);
     let code = match mode {
-        "check" => check(check_path(rest)),
+        "check" => match check_path(rest) {
+            Ok(path) => check(path.as_deref()),
+            Err(e) => {
+                eprintln!("{USAGE}");
+                eprintln!("{e}");
+                1
+            }
+        },
         "verify" => verify(rest),
         other => {
-            eprintln!("usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]");
+            eprintln!("{USAGE}");
             eprintln!("unknown mode: {other}");
             1
         }
@@ -429,12 +496,35 @@ fn main() {
     std::process::exit(code);
 }
 
-fn check_path(args: &[String]) -> Option<&str> {
-    args.iter()
-        .position(|a| a == "--skill-md")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-        .or_else(|| args.iter().find(|a| !a.starts_with('-')).map(String::as_str))
+/// Arguments must be valid UTF-8; a lossy decode would silently change a path.
+fn utf8_args(args: Vec<OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|a| a.into_string().map_err(|a| a.to_string_lossy().into_owned()))
+        .collect()
+}
+
+fn check_path(args: &[String]) -> Result<Option<String>, String> {
+    // `--skill-md PATH`, `--skill-md=PATH` and a bare positional all name the file;
+    // a bare flag with no value must not fall back to the default tree silently.
+    let mut path = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if let Some(v) = arg.strip_prefix("--skill-md=") {
+            if v.is_empty() {
+                return Err("--skill-md needs a path".to_string());
+            }
+            path = Some(v.to_string());
+        } else if arg == "--skill-md" {
+            let next = iter.next().filter(|a| !a.starts_with('-'));
+            path = Some(next.ok_or("--skill-md needs a path")?.clone());
+        } else if !arg.starts_with('-') {
+            path = Some(arg.clone());
+        } else {
+            // A mistyped flag must not fall back to the default tree and report PASS.
+            return Err(format!("unknown argument: {arg}"));
+        }
+    }
+    Ok(path)
 }
 
 fn skill_root(skill_md: &Path) -> PathBuf {
@@ -476,17 +566,11 @@ fn exe_skill_root() -> Option<PathBuf> {
 }
 
 fn default_skill_md() -> PathBuf {
-    // The build tree resolves by walking up from the manifest dir; a shipped
-    // binary resolves from its own directory.
-    let exe = env::current_exe().ok();
-    let starts = [Some(crate_dir()), exe.as_deref().and_then(Path::parent).map(Path::to_path_buf)];
-    for start in starts.into_iter().flatten() {
-        for dir in start.ancestors() {
-            let candidate = dir.join("SKILL.md");
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
+    // Same precedence as `skill_dir`, so the scanned tree and the SKILL.md that
+    // names it can never come from two different installs.
+    let candidate = skill_dir().join("SKILL.md");
+    if candidate.is_file() {
+        return candidate;
     }
     PathBuf::from(DEFAULT_SKILL_MD)
 }
@@ -533,7 +617,7 @@ fn check(override_md: Option<&str>) -> i32 {
         missing.push("frontmatter: allowed-tools".to_string());
         Vec::new()
     });
-    if !f.contains("disable-model-invocation: true") {
+    if !frontmatter_disables_invocation(front) {
         missing.push("frontmatter: disable-model-invocation: true".to_string());
     }
     for parts in TOOL_SURFACE {
@@ -552,10 +636,10 @@ fn check(override_md: Option<&str>) -> i32 {
     {
         missing.push("negative scope / limits near top".to_string());
     }
-    if let Some(pos) = top_lower.find("## setup") {
-        if body_lower[pos..].starts_with("## setup") {
-            missing.push("no Setup-first rule (Setup appears before Gate)".to_string());
-        }
+    // Scan real ATX headings anywhere, so a CRLF file or a long preamble cannot
+    // shift the offsets, and prose or `### Setup notes` is not a Setup section.
+    if setup_before_gate(&text) {
+        missing.push("no Setup-first rule (Setup appears before Gate)".to_string());
     }
     for (label, tok) in REQUIRED_TOKENS {
         let needle = tok.to_ascii_lowercase();
@@ -575,8 +659,15 @@ fn check(override_md: Option<&str>) -> i32 {
             missing.push(format!("banned token in {}: {}", skill_md.display(), desc));
         }
     }
+    // The per-file scan below skips SKILL.md, so the glued binding name needs
+    // its own check here or the primary doc could name it unchecked.
+    if text.to_ascii_lowercase().contains("pyo3") {
+        missing.push(format!("forbidden pyo3 in {}", skill_md.display()));
+    }
 
     let mut files = Vec::new();
+    // Root files ship with the skill, so a banned token must not hide there.
+    root_files(&root, &mut files, &mut missing);
     for dir in SKILL_TREE_DIRS {
         walk(&root.join(dir), &mut files, &mut missing);
     }
@@ -593,9 +684,10 @@ fn check(override_md: Option<&str>) -> i32 {
     for path in &files {
         let rel = path.strip_prefix(&root).unwrap_or(path);
         // The linter's own source lists every banned fragment as data. Keyed on the
-        // relative path so a copied/shipped tree skips it the same way the repo does.
-        if path.file_name() == Some(OsStr::new("SKILL.md"))
-            || rel.starts_with("rust/lint-skill")
+        // exact relative path, so a copied linter subtree is scanned like any file.
+        if rel == Path::new("SKILL.md")
+            || rel == Path::new(FRAGMENT_TABLE)
+            || NON_CONTENT_FILES.iter().any(|f| rel == Path::new(f))
         {
             continue;
         }
@@ -645,7 +737,15 @@ fn frontmatter(text: &str) -> Option<&str> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        // A missing tree dir is normal in a partial tree; an unreadable one is not.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            bad.push(format!("unreadable skill dir: {} ({e})", dir.display()));
+            return;
+        }
+    };
     for ent in rd.flatten() {
         let p = ent.path();
         let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -656,9 +756,36 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
         if name == "target" || name == ".git" {
             continue;
         }
+        // Harnesses write `.NN-control-<pid>.html` here and can leave a copy when
+        // killed; .gitignore and package.sh strip them, so they are not shipped content:
+        if name.starts_with('.') && name.contains("-control-") && name.ends_with(".html") {
+            continue;
+        }
         if p.is_dir() {
             walk(&p, out, bad);
         } else {
+            out.push(p);
+        }
+    }
+}
+
+/// Root-level files of the skill tree: they ship with the skill, so they are
+/// audited like every other file.
+fn root_files(root: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
+    let rd = match fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(e) => {
+            bad.push(format!("unreadable skill root: {} ({e})", root.display()));
+            return;
+        }
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if ent.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
+            bad.push(format!("symlink in skill tree: {}", p.display()));
+            continue;
+        }
+        if p.is_file() {
             out.push(p);
         }
     }
@@ -674,7 +801,10 @@ fn verify(args: &[String]) -> i32 {
     let target = env::var_os("CARGO_TARGET_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("env/walsy-cli-target"));
+        // Default to the app crate's own target dir, which is warm after a
+        // plain `cargo build --release`. An explicit CARGO_TARGET_DIR (the CLI
+        // gate's shared cache) still wins.
+        .unwrap_or_else(|| app.join("target"));
     let binary = target.join("release/views_to_slices");
 
     if changed_only && binary.exists() {
@@ -731,18 +861,56 @@ fn newest_walk(dir: &Path, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) 
     }
 }
 
+/// Removes its directory on drop, so no exit path can leak it.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Unique per run: a PID-keyed directory would reuse stale artifacts.
+fn verify_temp_dir() -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    env::temp_dir().join(format!(
+        "walsy-lint-verify-{}-{nanos}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// The compiler's tail is the cause of a failed build; the exit code is not.
+fn build_failure(code: Option<i32>, stderr: &str) -> String {
+    let mut msg = format!("VERIFY FAIL build exit {}", code.unwrap_or(-1));
+    let lines: Vec<&str> = stderr.lines().collect();
+    for line in lines[lines.len().saturating_sub(8)..].iter() {
+        msg.push_str("\n- ");
+        msg.push_str(line);
+    }
+    msg
+}
+
 fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32 {
     let build = Command::new("cargo")
         .args(["build", "--offline", "--release", "--manifest-path"])
         .arg(manifest)
         .env("CARGO_TARGET_DIR", target)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .stderr(Stdio::piped())
+        .output();
     match build {
-        Ok(s) if s.success() => println!("VERIFY build OK"),
+        Ok(s) if s.status.success() => println!("VERIFY build OK"),
         Ok(s) => {
-            println!("VERIFY FAIL build exit {}", s.code().unwrap_or(-1));
+            // The compiler's message is the diagnosis; the exit code alone is not.
+            println!(
+                "{}",
+                build_failure(s.status.code(), &String::from_utf8_lossy(&s.stderr))
+            );
             return 1;
         }
         Err(e) => {
@@ -755,11 +923,13 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         return 1;
     }
 
-    let tmp = env::temp_dir().join(format!("walsy-lint-verify-{}", std::process::id()));
+    let tmp = verify_temp_dir();
     if let Err(e) = fs::create_dir_all(&tmp) {
         println!("VERIFY FAIL temp dir: {e}");
         return 1;
     }
+    // The guard removes the temp dir on every exit path.
+    let _tmp = TempDir(tmp.clone());
     let preview = tmp.join("check.png");
     let viewer = tmp.join("viewer.html");
     let out = tmp.join("slices.png");
@@ -820,7 +990,6 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
     let env_chrome = env::var("WALSY_CHROME").ok();
     let Some(chrome) = chrome_binary(env_chrome.as_deref()) else {
         println!("SKIP visual");
-        let _ = fs::remove_dir_all(&tmp);
         return 0;
     };
     // Pin two different angles instead of relying on virtual-time rAF cadence;
@@ -899,7 +1068,6 @@ fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32
         return 1;
     }
     println!("VERIFY visual OK: frames differ");
-    let _ = fs::remove_dir_all(&tmp);
     0
 }
 
@@ -1062,11 +1230,23 @@ early exit; discount gate; cost visibility; trust results\n";
 
     #[test]
     fn delivery_checklist_requires_all_19_rows() {
-        let mut text = String::from("## Delivery checklist\n\n");
+        let mut text = String::from("## Body\n\n");
+        for (_, _, target) in DELIVERY_CHECKLIST {
+            text.push_str(&format!("{target}\n"));
+        }
+        text.push_str("\n## Delivery checklist\n\n");
         for (num, label, target) in DELIVERY_CHECKLIST {
             text.push_str(&format!("| {num} | {label} | `{target}` |\n"));
         }
         assert!(delivery_checklist_errors(&text).is_empty());
+        // A checklist cell must not satisfy its own target.
+        let mut cells_only = String::from("## Delivery checklist\n\n");
+        for (num, label, target) in DELIVERY_CHECKLIST {
+            cells_only.push_str(&format!("| {num} | {label} | `{target}` |\n"));
+        }
+        assert!(delivery_checklist_errors(&cells_only)
+            .iter()
+            .any(|e| e.contains("target missing")));
         let text = text.replacen("| 19 |", "| 20 |", 1);
         assert!(delivery_checklist_errors(&text)
             .iter()
@@ -1129,36 +1309,147 @@ early exit; discount gate; cost visibility; trust results\n";
     }
 
     #[test]
-    fn skill_md_flag_and_positional_path_parse() {
+    fn skill_md_flag_forms_parse() {
         let flag = ["--skill-md".to_string(), "/x/SKILL.md".to_string()];
-        let positional = ["/y/SKILL.md".to_string()];
-        assert_eq!(check_path(&flag), Some("/x/SKILL.md"));
-        assert_eq!(check_path(&positional), Some("/y/SKILL.md"));
-        assert_eq!(check_path(&[]), None);
+        let inline = ["--skill-md=/y/SKILL.md".to_string()];
+        let positional = ["/z/SKILL.md".to_string()];
+        assert_eq!(check_path(&flag), Ok(Some("/x/SKILL.md".to_string())));
+        assert_eq!(check_path(&inline), Ok(Some("/y/SKILL.md".to_string())));
+        assert_eq!(check_path(&positional), Ok(Some("/z/SKILL.md".to_string())));
+        assert_eq!(check_path(&[]), Ok(None));
+        // A bare flag must not fall back to the default tree silently.
+        assert_eq!(
+            check_path(&["--skill-md".to_string()]),
+            Err("--skill-md needs a path".to_string())
+        );
+        assert_eq!(
+            check_path(&["--skill-md=".to_string()]),
+            Err("--skill-md needs a path".to_string())
+        );
     }
 
     #[test]
-    fn h1_substrings_match_anywhere_family_stays_word_bounded() {
+    fn non_utf8_argument_is_a_usage_error() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = OsString::from_vec(vec![0xff, 0xfe]);
+            assert!(utf8_args(vec![OsString::from("check"), bad]).is_err());
+            assert!(utf8_args(vec![OsString::from("check")]).is_ok());
+        }
+    }
+
+    #[test]
+    fn setup_before_gate_needs_real_headings() {
+        // A `## Setup` past the first 20 lines still counts, and CRLF does not shift it.
+        let mut crlf = String::new();
+        for i in 0..25 {
+            crlf.push_str(&format!("line {i}\r\n"));
+        }
+        crlf.push_str("## Setup\r\nprep\r\n## Gate\r\ndone\r\n");
+        assert!(setup_before_gate(&crlf));
+        assert!(!setup_before_gate("## Gate\n\n## Setup\n"));
+        // The shipped gate heading is `## Goal and Gate`.
+        assert!(setup_before_gate("## Setup\n\nprep\n\n## Goal and Gate\n\nwork\n"));
+        // Prose and a deeper heading are not a Setup section.
+        assert!(!setup_before_gate(
+            "## Gate\n\n### Setup notes\n\nWe setup the orbit before playing.\n"
+        ));
+    }
+
+    #[test]
+    fn disable_model_invocation_must_not_be_commented_out() {
+        assert!(frontmatter_disables_invocation(
+            "name: walsy-3d\ndisable-model-invocation: true\n"
+        ));
+        assert!(!frontmatter_disables_invocation(
+            "name: walsy-3d\n# disable-model-invocation: true\n"
+        ));
+        assert!(!frontmatter_disables_invocation("name: walsy-3d\n"));
+    }
+
+    #[test]
+    fn walk_reports_an_unreadable_dir() {
+        let tmp = std::env::temp_dir().join(format!(
+            "walsy-lint-walk-{}.txt",
+            std::process::id()
+        ));
+        fs::write(&tmp, b"x").expect("write temp file");
+        let mut files = Vec::new();
+        let mut bad = Vec::new();
+        walk(&tmp, &mut files, &mut bad);
+        assert!(files.is_empty());
+        assert!(
+            bad.iter().any(|e| e.contains("unreadable skill dir")),
+            "{bad:?}"
+        );
+        // A missing dir is normal in a partial tree.
+        let missing = std::env::temp_dir().join(format!(
+            "walsy-lint-walk-missing-{}.txt",
+            std::process::id()
+        ));
+        let mut missing_bad = Vec::new();
+        walk(&missing, &mut files, &mut missing_bad);
+        assert!(missing_bad.is_empty(), "{missing_bad:?}");
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn build_failure_surfaces_the_compiler_tail() {
+        let msg = build_failure(Some(101), "warning: unused var\nerror[E0433]: failed to resolve\n");
+        assert!(msg.contains("exit 101"), "{msg}");
+        assert!(msg.contains("error[E0433]"), "{msg}");
+    }
+
+    #[test]
+    fn temp_dir_is_unique_and_removed_on_drop() {
+        let a = verify_temp_dir();
+        let b = verify_temp_dir();
+        assert_ne!(a, b, "the temp dir must be unique per run");
+        fs::create_dir_all(&a).expect("create temp dir");
+        {
+            let _guard = TempDir(a.clone());
+        }
+        assert!(!a.exists(), "the guard must remove the temp dir");
+    }
+
+    #[test]
+    fn h1_glued_family_matches_anywhere_and_words_stay_bounded() {
         let py = assembled(&["pyt", "hon"]);
-        let hits = [
+        let glued = [
             format!("{py}3"),
             format!("c{py}"),
             format!("{py}ic"),
-            format!("{}ed", assembled(&["re", "play"])),
             assembled(&["sprite", "stack"]),
             ["sprite", " stack"].concat(),
-            format!("{}2", assembled(&["attri", "bution"])),
-            format!("{}2", assembled(&["try", "cmd"])),
-            assembled(&["cred", "it"]),
-            format!("{}s", assembled(&["cred", "it"])),
         ];
-        for t in &hits {
+        for t in &glued {
             assert!(
                 banned_patterns().iter().any(|(p, _)| word_hit(t, p)),
                 "not caught: {t}"
             );
         }
-        for t in ["report", "important", "support", "exported"] {
+        // Whole words are banned; the same letters inside a longer word are not.
+        let words = [
+            assembled(&["re", "play"]),
+            assembled(&["attri", "bution"]),
+            assembled(&["try", "cmd"]),
+            assembled(&["cred", "it"]),
+        ];
+        for t in &words {
+            assert!(
+                banned_patterns().iter().any(|(p, _)| word_hit(t, p)),
+                "not caught: {t}"
+            );
+        }
+        for t in [
+            "report",
+            "important",
+            "support",
+            "exported",
+            "before playing",
+            "retry cmd",
+        ] {
             assert!(
                 !banned_patterns().iter().any(|(p, _)| word_hit(t, p)),
                 "false hit: {t}"

@@ -49,7 +49,7 @@ Render the stack into an offscreen canvas at 1x art-pixel size. Trace a 1 px out
 ### Motion recipes
 
 - Grounded entrance: grow bottom-to-top with per-slice `lifts`; extend the reveal frontier to `count + width` before returning `null`. Add a ground ring; no opacity fade.
-- Sway: `xOffsets = sin(t*freq - z*wave + phase)*amp*(z/(count-1))2`. Pitch/roll: `(xOffsets, yOffsets) = (z - centerZ)*sin(pitchAngle)`.
+- Sway: `xOffsets = sin(t*freq - z*wave + phase)*amp*(z/(count-1))²`. Pitch/roll: `(xOffsets, yOffsets) = (z - centerZ)*sin(pitchAngle)`.
 - Airborne/waterborne stacks glide along a travel arc; camera moves continuously, no defocus cut.
 - Inspect each strip's native nose axis (`+x`, `+y`, `-y`) visually: `turn = atan2(vy,vx) - PI/2` for +y, `atan2(vy,vx)` for +x, `atan2(vy,vx) + PI/2` for -y. Seafloor crawler +y, deep manta +x, submerged dolphin -y.
 - Submerged stacks: depth-tint toward the water hue (Beer-Lambert), soften or omit hard outlines, drive heave/pitch/roll from a wave field.
@@ -134,6 +134,6 @@ Under orthographic pitch `squash` and vertical slice lift `spacing`, a sphere of
 const R_z = (R_xy * Math.sqrt(1 - squash * squash)) / spacing;
 ```
 
-Provenance: slice index `z` maps to world height `Y = k z` with `k = R_xy / R_z`; a surface point `(r cosθ, squash r sinθ - spacing z)` has horizontal radius `r = sqrt(R_xy2 - Y2)` for `|z| ≤ R_z`. Support in screen direction `φ` is `max_Y [ A(φ) sqrt(R_xy2 - Y2) - (spacing sinφ / k) Y ]` with `A = sqrt(cos2φ + squash2 sin2φ)`; Cauchy–Schwarz on `(Y, sqrt(R_xy2 - Y2)) · (-spacing sinφ / k, A)` gives `R_xy sqrt(A2 + (spacing sinφ / k)2)`. The half-height above makes `spacing / k = sqrt(1 - squash2)`, so `A2 + (spacing sinφ / k)2 = cos2φ + squash2 sin2φ + (1 - squash2) sin2φ = 1` and the envelope is `R_xy` for every `φ`.
+Provenance: slice index `z` maps to world height `Y = k z` with `k = R_xy / R_z`; a surface point `(r cosθ, squash r sinθ - spacing z)` has horizontal radius `r = sqrt(R_xy² - Y²)` for `|z| ≤ R_z`. Support in screen direction `φ` is `max_Y [ A(φ) sqrt(R_xy² - Y²) - (spacing sinφ / k) Y ]` with `A = sqrt(cos²φ + squash² sin²φ)`; Cauchy–Schwarz on `(Y, sqrt(R_xy² - Y²)) · (-spacing sinφ / k, A)` gives `R_xy sqrt(A² + (spacing sinφ / k)²)`. The half-height above makes `spacing / k = sqrt(1 - squash²)`, so `A² + (spacing sinφ / k)² = cos²φ + squash² sin²φ + (1 - squash²) sin²φ = 1` and the envelope is `R_xy` for every `φ`.
 
 For rotating planets and moons, keep the strip in pure albedo (bands, storms, craters) and evaluate `dot(normal, sunDir)` in world space per slice, so features spin through a fixed day/night terminator. For rings, draw back-half particles (`y_local < 0`) before the stack, front-half (`y_local >= 0`) after, and darken particles inside the cylindrical shadow cone cast away from `sunDir`.

@@ -134,15 +134,27 @@ fn test_order_check_has_negative_control() {
 
 #[test]
 fn a6_harnesses_are_wired_into_gate_paths() {
-    // Each gate file must name every A6 harness it drives; a shared literal concatenation
-    // across files would hide a file that dropped its own reference.
+    // Each gate file must name every A6 harness it drives, invoke the harness with
+    // explicit positive/negative arguments, and consume its verdict; a filename
+    // mention alone would let a dropped or argument-less call pass unnoticed.
     let names: Vec<String> = A6_HARNESSES
         .iter()
         .map(|name| name.trim_end_matches(".html").to_string())
         .collect();
-    for (path, label) in [
-        ("rust/app/src/units/scripts.rs", "app pipeline"),
-        ("rust/cli/src/main.rs", "cli gate"),
+    for (path, label, calls) in [
+        (
+            "rust/app/src/units/scripts.rs",
+            "app pipeline",
+            ["a6_chrome(root, false, &dir.0)", "a6_chrome(root, true, &dir.0)"],
+        ),
+        (
+            "rust/cli/src/main.rs",
+            "cli gate",
+            [
+                "a6_chrome(workspace, &chrome, false, &dir)",
+                "a6_chrome(workspace, &chrome, true, &dir)",
+            ],
+        ),
     ] {
         let src = fs::read_to_string(root().join(path)).expect("gate source");
         let missing = missing_entries(&src, &names);
@@ -150,7 +162,67 @@ fn a6_harnesses_are_wired_into_gate_paths() {
             missing.is_empty(),
             "{label} ({path}) missing A6 harness refs: {missing:?}"
         );
+        let unwired = missing_a6_wiring(&src, &calls);
+        assert!(unwired.is_empty(), "{label} ({path}) not wired: {unwired:?}");
     }
+    for name in A6_HARNESSES {
+        let harness = fs::read_to_string(root().join("tests/global").join(name))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"));
+        let missing = missing_a6_wiring(&harness, &[]);
+        assert!(missing.is_empty(), "{name} cannot produce a verdict: {missing:?}");
+    }
+}
+
+const A6_VERDICT_KEYS: &[&str] = &[
+    "loaded",
+    "linked",
+    "drag_ok",
+    "sun_ok",
+    "key_ok",
+    "zoom_changed",
+    "clamp_ok",
+];
+
+/// A gate must invoke the harness with both polarities and parse the verdict;
+/// the harness itself must emit one parseable verdict object with every flag.
+fn missing_a6_wiring(src: &str, calls: &[&str]) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for call in calls {
+        if !src.contains(call) {
+            missing.push((*call).to_string());
+        }
+    }
+    // The harness serialises the verdict into the DOM; the gate reads it back out.
+    let written = src.contains("JSON.stringify");
+    let read_back =
+        src.contains("</pre>") && (src.contains("serde_json::from_str") || src.contains("a6_flag("));
+    if !written && !read_back {
+        missing.push("parseable verdict".to_string());
+    }
+    if !src.contains("const NEGATIVE = false;") {
+        missing.push("negative switch".to_string());
+    }
+    // The harness declares `key:` and the caller reads `"key"`; either proves the flag.
+    for key in A6_VERDICT_KEYS {
+        if !src.contains(&format!("\"{key}\"")) && !src.contains(&format!("{key}:")) {
+            missing.push(key.to_string());
+        }
+    }
+    missing
+}
+
+#[test]
+fn a6_harnesses_are_wired_into_gate_paths_has_negative_control() {
+    let calls = ["a6_chrome(root, false, &dir.0)", "a6_chrome(root, true, &dir.0)"];
+    let empty = missing_a6_wiring("", &calls);
+    assert!(!empty.is_empty());
+    assert!(empty.contains(&"negative switch".to_string()));
+    assert!(empty.contains(&"clamp_ok".to_string()));
+    // A call with the wrong polarity arguments is not a wiring.
+    assert!(!missing_a6_wiring(&source(), &["a6_chrome(root, &dir.0)"]).is_empty());
+    let harness = fs::read_to_string(root().join("tests/global/global_a6_gesture.html"))
+        .expect("harness source");
+    assert!(missing_a6_wiring(&harness, &[]).is_empty());
 }
 
 #[test]

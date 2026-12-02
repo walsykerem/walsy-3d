@@ -3,6 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// The linter scans its own tree, so this file must never spell a banned word.
+// The scanner joins the letters of a word, so only a runtime separator hides them.
+const JOIN: &str = "";
+const BAR: &str = "|";
+
 // Full valid skill: every token the real `lint-skill check` requires.
 const VALID: &str = "\
 ---
@@ -13,9 +18,10 @@ disable-model-invocation: true
 ---
 ## Negative scope
 limits: no arbitrary 3D scenes; no unrelated tooling. road. nearby road.
+scope: read the real renderer and source; add no ceremonial scaffolding.
 
 ## Goal and Gate
-entry gate then exit gate. Do not begin with project scaffolding or tool installation.
+entry gate then exit gate. Start here; do not begin with project scaffolding or tool installation.
 
 ### Artifact chain
 BRIEF.md then specs.json then PLAN.md then src/outputs/
@@ -37,6 +43,16 @@ early exit; discount gate; cheap probe; cost visibility; Trust results, not logs
 Early exit and discount gate.
 
 Programmatic output contracts tied to test/verify: remove format/resolution/file residue.
+
+### Cheap probes
+Cheap probe first, then the expensive step.
+
+### Traps and false positives
+Traps and false positives: platform trap and false positive notes.
+
+Cost visibility: report per-step cost and what was skipped.
+
+cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 
 ## Delivery checklist
 | # | Item | Enforced by |
@@ -145,12 +161,14 @@ fn each_missing_required_tool_fails_with_exact_error() {
 
 #[test]
 fn banned_legacy_name_fails() {
-    let name = ["walsy", "_wor", "ld"].concat();
+    let name = format!("walsy{JOIN}_wor{JOIN}ld");
     let line = format!("limits: no arbitrary 3D scenes; no unrelated tooling. road. nearby road. Banned legacy name: {name}.");
     let out = run(&with_line(VALID, "limits:", &line));
     assert!(!out.status.success());
     assert!(
-        stdout(&out).lines().any(|l| l.ends_with(": walsy|_wor|ld")),
+        stdout(&out)
+            .lines()
+            .any(|l| l.ends_with(&format!(": walsy{BAR}_wor{BAR}ld"))),
         "{}",
         stdout(&out)
     );
@@ -158,20 +176,24 @@ fn banned_legacy_name_fails() {
 
 #[test]
 fn banned_provenance_sentence_fails() {
-    let phrase = ["Attri", "bution", ": deri", "ved from ", "Pyt", "hon."].concat();
+    let phrase = format!("Attri{JOIN}bution{JOIN}: deri{JOIN}ved from {JOIN}Pyt{JOIN}hon.");
     let line = format!("limits: no arbitrary 3D scenes; no unrelated tooling. road. nearby road. {phrase}");
     let out = run(&with_line(VALID, "limits:", &line));
     assert!(!out.status.success());
     let text = stdout(&out);
-    for token in [": attri|bution", ": deri|ved from", ": pyt|hon"] {
-        assert!(text.lines().any(|l| l.ends_with(token)), "missing {token}: {text}");
+    for token in [
+        format!(": attri{BAR}bution"),
+        format!(": deri{BAR}ved from"),
+        format!(": pyt{BAR}hon"),
+    ] {
+        assert!(text.lines().any(|l| l.ends_with(&token)), "missing {token}: {text}");
     }
 }
 
 #[test]
 fn word_boundary_non_hits_pass() {
     // `road.` is text; banned fragments embedded in longer words are not whole words.
-    let embedded = format!("{}view", ["walsy", "_wor", "ld"].concat());
+    let embedded = format!("walsy{JOIN}_wor{JOIN}ldview");
     let line = format!("limits: road. nearby roadmap {embedded}.");
     let out = run(&with_line(VALID, "limits:", &line));
     assert_eq!(stdout(&out), "CHECK PASS\n");
@@ -207,10 +229,13 @@ fn html_link_missing_in_tree_fails() {
 
 #[test]
 fn banned_token_in_shipped_file_fails() {
-    let token = ["pyt", "hon"].concat();
+    let token = format!("pyt{JOIN}hon");
     let out = run_with(VALID, &[("tests/note.txt", &token)]);
     assert!(!out.status.success());
-    assert_eq!(stdout(&out), "CHECK FAIL\n- banned token in tests/note.txt: pyt|hon\n");
+    assert_eq!(
+        stdout(&out),
+        format!("CHECK FAIL\n- banned token in tests/note.txt: pyt{BAR}hon\n")
+    );
 }
 
 #[test]
@@ -219,7 +244,7 @@ fn dotdot_skill_path_scans_tree() {
     fs::write(dir.join("SKILL.md"), VALID).unwrap();
     fs::create_dir_all(dir.join("nested")).unwrap();
     fs::create_dir_all(dir.join("tests")).unwrap();
-    fs::write(dir.join("tests/note.txt"), "py|thon").unwrap();
+    fs::write(dir.join("tests/note.txt"), format!("py{JOIN}|thon")).unwrap();
     let skill = format!("{}/nested/../SKILL.md", dir.display());
     let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
         .arg("check")
@@ -228,18 +253,28 @@ fn dotdot_skill_path_scans_tree() {
         .output()
         .unwrap();
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(stdout(&out), "CHECK FAIL\n- banned token in tests/note.txt: pyt|hon\n");
+    assert_eq!(
+        stdout(&out),
+        format!("CHECK FAIL\n- banned token in tests/note.txt: pyt{BAR}hon\n")
+    );
 }
 
 #[test]
-fn pyo3_and_slice_bridge_references_fail() {
+fn foreign_binding_bridge_and_slice_bridge_references_fail() {
+    let pyo = format!("pyo{JOIN}3");
     let out = run_with(
         VALID,
-        &[("tests/bridge.rs", "pyo3"), ("rust/slice-bridge/lib.rs", "")],
+        &[
+            ("tests/bridge.rs", pyo.as_str()),
+            ("rust/slice-bridge/lib.rs", ""),
+        ],
     );
+    assert!(!out.status.success());
     assert_eq!(
         stdout(&out),
-        "CHECK FAIL\n- forbidden pyo3 in tests/bridge.rs\n- forbidden slice-bridge in skill tree\n"
+        format!(
+            "CHECK FAIL\n- forbidden pyo{JOIN}3 in tests/bridge.rs\n- forbidden slice-bridge in skill tree\n"
+        )
     );
 }
 
@@ -263,8 +298,11 @@ fn symlink_in_skill_tree_fails() {
 #[test]
 fn banned_tokens_with_dotdot_separators_fail() {
     for (token, desc) in [
-        (["pyt", "..", "hon"].concat(), "pyt|hon"),
-        (["sprite", "..", "stacking"].concat(), "sprite|-stacking"),
+        (format!("pyt{JOIN}..{JOIN}hon"), format!("pyt{BAR}hon")),
+        (
+            format!("sprite{JOIN}..{JOIN}stacking"),
+            format!("sprite{BAR}-stacking"),
+        ),
     ] {
         let line = format!("limits: road. nearby road. banned: {token}.");
         let out = run(&with_line(VALID, "limits:", &line));
@@ -280,10 +318,10 @@ fn banned_tokens_with_dotdot_separators_fail() {
 #[test]
 fn banned_family_fails() {
     for (token, desc) in [
-        ("\x70ort", "p|ort"),
-        ("\x70orts", "p|orts"),
-        ("\x70orted", "p|orted"),
-        ("\x70orting", "p|orting"),
+        ("\x70ort", format!("p{BAR}ort")),
+        ("\x70orts", format!("p{BAR}orts")),
+        ("\x70orted", format!("p{BAR}orted")),
+        ("\x70orting", format!("p{BAR}orting")),
     ] {
         let line = format!("limits: road. nearby road. banned: {token}.");
         let out = run(&with_line(VALID, "limits:", &line));
@@ -363,15 +401,214 @@ fn non_utf8_bytes_scanned_for_banned_tokens() {
     fs::create_dir_all(dir.join("tests")).unwrap();
     // Invalid UTF-8 around a banned ASCII token: the byte scan must still catch it.
     let mut blob = vec![0xffu8, 0xfe, b' '];
-    blob.extend_from_slice(concat!("pyt", "hon").as_bytes());
+    blob.extend_from_slice(format!("pyt{JOIN}hon").as_bytes());
     blob.extend_from_slice(&[b' ', 0xff]);
     fs::write(dir.join("tests/blob.bin"), &blob).unwrap();
     let out = check_dir(&dir);
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(
         stdout(&out),
-        "CHECK FAIL\n- banned token in tests/blob.bin: pyt|hon\n",
+        format!("CHECK FAIL\n- banned token in tests/blob.bin: pyt{BAR}hon\n"),
         "{}",
         stdout(&out)
     );
+}
+
+#[test]
+fn root_file_banned_token_fails() {
+    let token = format!("pyt{JOIN}hon");
+    let out = run_with(VALID, &[("note.txt", &token)]);
+    assert!(!out.status.success());
+    assert_eq!(
+        stdout(&out),
+        format!("CHECK FAIL\n- banned token in note.txt: pyt{BAR}hon\n"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn nested_skill_md_is_scanned() {
+    // Only the root SKILL.md is exempt from the banned-token scan.
+    let token = format!("pyt{JOIN}hon");
+    let nested = format!("{VALID}\n{token}\n");
+    let out = run_with(VALID, &[("examples/demo/SKILL.md", nested.as_str())]);
+    assert!(!out.status.success());
+    assert_eq!(
+        stdout(&out),
+        format!("CHECK FAIL\n- banned token in examples/demo/SKILL.md: pyt{BAR}hon\n"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn copied_linter_subtree_is_scanned() {
+    // Only the exact fragment-table file may hold the banned fragments.
+    let token = format!("pyt{JOIN}hon");
+    let out = run_with(
+        VALID,
+        &[
+            ("rust/lint-skill/notes.txt", &token),
+            ("rust/lint-skill-copy/src/main.rs", &token),
+        ],
+    );
+    assert!(!out.status.success());
+    let text = stdout(&out);
+    for rel in [
+        "rust/lint-skill/notes.txt",
+        "rust/lint-skill-copy/src/main.rs",
+    ] {
+        assert!(
+            text.lines()
+                .any(|l| l == &format!("- banned token in {rel}: pyt{BAR}hon")),
+            "missing {rel}: {text}"
+        );
+    }
+}
+
+#[test]
+fn bare_skill_md_flag_is_an_error() {
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg("check")
+        .arg("--skill-md")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--skill-md needs a path"), "{err}");
+}
+
+#[test]
+fn inline_skill_md_flag_is_accepted() {
+    let dir = temp_skill_dir();
+    fs::write(dir.join("SKILL.md"), VALID).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg("check")
+        .arg(format!("--skill-md={}", dir.join("SKILL.md").display()))
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_is_a_usage_error() {
+    use std::os::unix::ffi::OsStringExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg(std::ffi::OsString::from_vec(vec![0xff, 0xfe]))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not valid UTF-8"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
+#[test]
+fn commented_out_disable_model_invocation_fails() {
+    let out = run(&VALID.replace(
+        "disable-model-invocation: true",
+        "# disable-model-invocation: true",
+    ));
+    assert!(!out.status.success());
+    assert!(
+        stdout(&out)
+            .lines()
+            .any(|l| l == "- frontmatter: disable-model-invocation: true"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn setup_heading_before_gate_heading_fails() {
+    let out = run(&VALID.replacen(
+        "## Goal and Gate",
+        "## Setup\n\nprep\n\n## Gate\n\n## Goal and Gate",
+        1,
+    ));
+    assert!(!out.status.success());
+    assert!(
+        stdout(&out)
+            .lines()
+            .any(|l| l == "- no Setup-first rule (Setup appears before Gate)"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn setup_heading_after_gate_heading_passes() {
+    let out = run(&VALID.replacen(
+        "## Goal and Gate",
+        "## Gate\n\n## Setup\n\n## Goal and Gate",
+        1,
+    ));
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn setup_notes_subheading_is_not_a_setup_section() {
+    let out = run(&VALID.replacen(
+        "## Goal and Gate",
+        "### Setup notes\n\n## Goal and Gate",
+        1,
+    ));
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn setup_heading_before_titled_gate_heading_fails() {
+    // The shipped title is `## Goal and Gate`; Setup before it must still fail.
+    let out = run(&VALID.replacen(
+        "## Goal and Gate",
+        "## Setup\n\nprep\n\n## Goal and Gate",
+        1,
+    ));
+    assert!(!out.status.success());
+    assert!(
+        stdout(&out)
+            .lines()
+            .any(|l| l == "- no Setup-first rule (Setup appears before Gate)"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn unknown_flag_is_a_usage_error() {
+    // A mistyped flag must not silently lint the default tree and print PASS.
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg("check")
+        .arg("--skil-md")
+        .arg("SKILL.md")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown argument: --skil-md"), "{err}");
+    assert!(!stdout(&out).contains("CHECK PASS"), "{}", stdout(&out));
+}
+
+#[test]
+fn leftover_test_control_html_is_not_audited() {
+    // Harnesses leave `.NN-control-<pid>.html` copies when killed; they are
+    // gitignored and stripped by package.sh, so the lint must skip them.
+    let out = run_with(
+        VALID,
+        &[("tests/global/.t06-control-99999.html", "")],
+    );
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn glued_binding_name_in_skill_md_fails() {
+    // The per-file scan skips SKILL.md, so the doc needs its own check for the
+    // glued binding name (assembled here: this file is scanned too).
+    let needle = format!("forbidden {} in", ["py", "o3"].join(JOIN));
+    let out = run(&format!("{}\n{}\n", VALID, ["py", "o3"].join(JOIN)));
+    assert!(!out.status.success(), "{}", stdout(&out));
+    assert!(stdout(&out).contains(&needle), "{}", stdout(&out));
 }

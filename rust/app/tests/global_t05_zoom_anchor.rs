@@ -1,8 +1,7 @@
 use serde_json::Value;
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 mod common;
 use common::file_url;
@@ -56,44 +55,39 @@ fn run_harness(html_path: &Path, profile: &Path) -> Value {
     // Chrome occasionally dumps nothing when the machine is loaded; one retry, fresh profile.
     let mut dumped = None;
     for attempt in 0..2 {
-        let mut child = Command::new(chrome_path())
-            .args([
-                "--headless=new",
-                "--no-sandbox",
-                "--disable-gpu",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--allow-file-access-from-files",
-                "--virtual-time-budget=4000",
-                "--window-size=900,700",
-                "--dump-dom",
-            ])
-            .arg(format!("--user-data-dir={}-{attempt}", profile.display()))
-            .arg(file_url(html_path))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn Chrome");
-        if let Some(stdout) = child.stdout.take() {
-            let open = "<pre id=\"result\">";
-            for line in BufReader::new(stdout).lines() {
-                let line = line.expect("read Chrome stdout");
-                if let Some(i) = line.find(open) {
-                    let tail = &line[i + open.len()..];
-                    let end = tail.find("</pre>").expect("result end tag");
-                    dumped = Some(tail[..end].to_string());
-                    break;
-                }
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+        let mut args: Vec<String> = [
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--allow-file-access-from-files",
+            "--virtual-time-budget=4000",
+            "--window-size=900,700",
+            "--dump-dom",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.push(format!("--user-data-dir={}-{attempt}", profile.display()));
+        args.push(file_url(html_path));
+        let dump = common::chrome_dump(&chrome_path(), &args, common::CHROME_DEADLINE);
+        dumped = result_json(&dump.stdout);
         if dumped.is_some() {
             break;
         }
     }
     let text = dumped.expect("harness did not emit <pre id=\"result\">");
     serde_json::from_str(&text).expect("harness result is not JSON")
+}
+
+// A loaded machine can leave headless Chrome alive with no output; without a deadline
+// the pipe read hangs until the runner's global 300 s cap.
+fn result_json(dom: &str) -> Option<String> {
+    let open = "<pre id=\"result\">";
+    let rest = &dom[dom.find(open)? + open.len()..];
+    let end = rest.find("</pre>")?;
+    Some(rest[..end].to_string())
 }
 
 #[test]

@@ -209,10 +209,10 @@ Do not guess these:
 - **Heading:** sheet front points down (+y), so `turn = atan2(vy, vx) - PI / 2`. Other native axes: `+x` → `atan2(vy, vx)`; `-y` → `atan2(vy, vx) + PI / 2`. Seafloor crawler nose +y; deep manta nose +x; submerged dolphin nose -y. Verify each strip's axis visually before binding.
 - **Y-sort whole stacks by ground point.** Never interleave slices of two objects. Bake static stacks at load: 200 trees × 30 slices is 6,000 draws a frame.
 - **Entrances** animate slices, not opacity fades: slice-bloom bottom-to-top with a ground ring; extend the reveal frontier to `count + width` before returning `null`, or top slices snap in. Glide airborne/waterborne stacks along a travel arc. Use continuous camera moves, not defocus cuts.
-- **Sway/tilt:** anchored props offset each slice by `sin(t*freq - z*wave + phase)*amp*(z/(count-1))2`; leaping creatures and rolling hulls offset `(xOffsets, yOffsets)` by `(z - centerZ)*sin(pitchAngle)`.
+- **Sway/tilt:** anchored props offset each slice by `sin(t*freq - z*wave + phase)*amp*(z/(count-1))²`; leaping creatures and rolling hulls offset `(xOffsets, yOffsets)` by `(z - centerZ)*sin(pitchAngle)`.
 - **Underwater:** Beer-Lambert desaturation toward the water hue; soften or omit hard outlines; heave/pitch/roll from a damped spring-mass response to the wave field.
 - **Articulated strips:** dolphin fluke, manta wings, fish tail, bird wings; frames `f0..fN-1` with identical `(w, h, count)`, same pivot `(w - 1) * 0.5, (h - 1) * 0.5`, Z headroom 18–20 where 12–16 clips, frame chosen by deterministic physical phase.
-- **Spheres:** `R_z = R_xy * sqrt(1 - squash2) / spacing` for an exact circle; store albedo only, apply a world-space terminator at blit; draw ring particles with `y_local < 0` before the stack, `y_local >= 0` after, eclipsing those in the shadow cone.
+- **Spheres:** `R_z = R_xy * sqrt(1 - squash²) / spacing` for an exact circle; store albedo only, apply a world-space terminator at blit; draw ring particles with `y_local < 0` before the stack, `y_local >= 0` after, eclipsing those in the shadow cone.
 
 `references/engines.md` has Canvas, React, Godot, Unity and Phaser recipes. `rust/scripts-rs/src/viewer.html` is the web reference.
 
@@ -245,11 +245,11 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
-Fast path: `rust/cli/` builds `walsy-cli` (std-only); use `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
+Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices` and `bin/lint-skill`; `mcp/opencode.json.example` points at them through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app` and `rust/lint-skill` with `--offline --release`, copy the three binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
