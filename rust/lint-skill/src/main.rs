@@ -476,11 +476,18 @@ fn exe_skill_root() -> Option<PathBuf> {
 }
 
 fn default_skill_md() -> PathBuf {
-    // The build tree resolves by walking up from the manifest dir; a shipped
-    // binary resolves from its own directory.
-    let exe = env::current_exe().ok();
-    let starts = [Some(crate_dir()), exe.as_deref().and_then(Path::parent).map(Path::to_path_buf)];
-    for start in starts.into_iter().flatten() {
+    // Same precedence as `skill_dir`: environment, then the installed layout,
+    // and only then the build tree the binary was compiled in.
+    if let Some(dir) = env::var_os("WALSY_SKILL_DIR").filter(|v| !v.is_empty()) {
+        let candidate = PathBuf::from(dir).join("SKILL.md");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    if let Some(root) = exe_skill_root() {
+        return root.join("SKILL.md");
+    }
+    for start in [crate_dir()] {
         for dir in start.ancestors() {
             let candidate = dir.join("SKILL.md");
             if candidate.is_file() {
