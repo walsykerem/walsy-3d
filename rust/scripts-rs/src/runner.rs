@@ -1,6 +1,7 @@
 //! Parallel test-binary runner: build every requested `--test` target once, then run the
 //! resulting executables concurrently, capped at the machine's parallelism.
 
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
@@ -188,15 +189,21 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
         }
     };
     let deadline = Instant::now() + time_limit;
-    loop {
+    // Drain both pipes while polling: a piped child blocks at the 64 KiB pipe buffer
+    // and the run then dies as a bogus timeout, losing the real output.
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out.join();
+                let _ = err.join();
                 return (
                     bin.name.clone(),
                     failed_status(),
@@ -211,6 +218,8 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out.join();
+                let _ = err.join();
                 return (
                     bin.name.clone(),
                     failed_status(),
@@ -219,21 +228,23 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
                 );
             }
         }
-    }
-    match child.wait_with_output() {
-        Ok(output) => (
-            bin.name.clone(),
-            output.status,
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ),
-        Err(e) => (
-            bin.name.clone(),
-            failed_status(),
-            String::new(),
-            format!("run output failed: {e}"),
-        ),
-    }
+    };
+    (
+        bin.name.clone(),
+        status,
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    )
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(pipe) = pipe {
+            let _ = BufReader::new(pipe).read_to_string(&mut text);
+        }
+        text
+    })
 }
 
 // macOS-only tree; `from_raw(1 << 8)` is a plain exit code 1 for synthetic failures.
