@@ -1110,7 +1110,12 @@ fn run_bounded(
     mut command: Command,
     limit: Duration,
 ) -> Option<(Option<std::process::ExitStatus>, String, String)> {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // stdin null: a child that prompts must not take the operator's terminal for
+    // the whole limit.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     // Own process group: killing the direct child alone leaves cargo->rustc and
     // chrome->renderer grandchildren alive, holding the pipes open.
     command.process_group(0);
@@ -1135,32 +1140,56 @@ fn run_bounded(
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            _ => {
-                // The group, not just the child: -PID is the process group the
-                // child leads. No libc dependency, /bin/kill exists on macOS and
-                // Linux alike.
-                let _ = Command::new("/bin/kill")
-                    .args(["-KILL", &format!("-{}", child.id())])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                let _ = child.kill();
-                let _ = child.wait();
+            // Deadline passed: the run is killed, and no exit status exists.
+            Ok(None) => {
+                kill_group(&mut child);
+                break None;
+            }
+            // A failed wait is not a timeout. Say so, so the caller's "timed out"
+            // line is never a lie about the child's real fate.
+            Err(e) => {
+                kill_group(&mut child);
+                eprintln!("run_bounded: wait failed: {e}");
                 break None;
             }
         }
     };
-    // Drain either way: a killed run's stdout is the only diagnosis, and a
-    // grandchild that still holds the pipe gets a short grace instead of a full
-    // second deadline.
+    // Drain either way: a killed run's stdout is the only diagnosis. One shared
+    // grace for both pipes, and a pipe that never arrives is named instead of
+    // silently costing another full grace.
+    let grace = Instant::now() + Duration::from_secs(2);
     let mut pipes = [String::new(), String::new()];
-    for _ in 0..2 {
-        if let Ok((index, text)) = rx.recv_timeout(Duration::from_secs(2)) {
-            pipes[index] = text;
+    let mut got = [false, false];
+    while !(got[0] && got[1]) {
+        let Some(left) = grace.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let Ok((index, text)) = rx.recv_timeout(left) else {
+            break;
+        };
+        pipes[index] = text;
+        got[index] = true;
+    }
+    for (index, name) in ["stdout", "stderr"].into_iter().enumerate() {
+        if !got[index] {
+            eprintln!("run_bounded: {name} still held open by a grandchild; output truncated");
         }
     }
     let [stdout, stderr] = pipes;
     Some((status, stdout, stderr))
+}
+
+/// Kill the child and its group: cargo->rustc and chrome->renderer grandchildren
+/// inherit the pipes and would otherwise outlive the limit. -PID is the group the
+/// child leads; /bin/kill exists on macOS and Linux alike, no libc dependency.
+fn kill_group(child: &mut std::process::Child) {
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &format!("-{}", child.id())])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn chrome_works(name: &str) -> bool {

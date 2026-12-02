@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
@@ -76,9 +77,12 @@ fn exe_skill_root() -> Option<PathBuf> {
 }
 
 /// A shipped tree keeps its helpers in the same `bin/` as the running binary.
+/// The exec bit is the only cheap proof of "this is a program", and it is what
+/// keeps a stray file dropped into `bin/` from being run as the gate.
 fn sibling_helper(exe: &Path, shipped: &str) -> Option<PathBuf> {
     let path = exe.parent()?.join(Path::new(shipped).file_name()?);
-    path.is_file().then_some(path)
+    let ok = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    ok.then_some(path)
 }
 
 fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<PathBuf, String> {
@@ -91,17 +95,19 @@ fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<Pa
         }
         return Err(format!("{key} is set but is not a file: {}", path.display()));
     }
-    if let Some(path) = env::current_exe()
-        .ok()
-        .and_then(|exe| sibling_helper(&exe, shipped))
-    {
-        return Ok(path);
-    }
+    // Source build before the shipped sibling: on a checkout the sibling is
+    // whatever was last installed, which can be older than the tree under test.
     for relative in [source, shipped] {
         let path = workspace.join(relative);
         if path.is_file() {
             return Ok(path);
         }
+    }
+    if let Some(path) = env::current_exe()
+        .ok()
+        .and_then(|exe| sibling_helper(&exe, shipped))
+    {
+        return Ok(path);
     }
     Err(format!("missing helper {key}: {source}"))
 }
@@ -437,9 +443,14 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         let app = app
             .join()
             .unwrap_or_else(|_| Err("global app tests: thread panicked".into()));
-        // The app failure wins, but neither half is dropped: an early `?` in the small
-        // suites used to skip the join and hide a failing app run.
-        app.and(small)
+        // Report every half: with `and` the small-suite error vanished whenever the
+        // app suite failed too, so a broken gate looked single-cause.
+        let failures: Vec<String> = [app, small].into_iter().filter_map(Result::err).collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n"))
+        }
     })
 }
 
@@ -633,12 +644,17 @@ mod tests {
         let dir = env::temp_dir().join(format!("walsy-cli-sibling-{}", std::process::id()));
         let bin = dir.join("bin");
         fs::create_dir_all(&bin).expect("temp bin");
-        fs::write(bin.join("lint-skill"), b"").expect("helper file");
+        let helper = bin.join("lint-skill");
+        fs::write(&helper, b"").expect("helper file");
         let exe = bin.join("walsy-cli");
+        // A stray file in bin/ must not become the gate: the exec bit decides.
         assert_eq!(
             sibling_helper(&exe, "env/skill-builds/lint-skill/target/release/lint-skill"),
-            Some(bin.join("lint-skill"))
+            None
         );
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("exec bit");
+        let shipped = "env/skill-builds/lint-skill/target/release/lint-skill";
+        assert_eq!(sibling_helper(&exe, shipped), Some(helper));
         assert_eq!(sibling_helper(&exe, "shipped"), None);
         let _ = fs::remove_dir_all(&dir);
     }

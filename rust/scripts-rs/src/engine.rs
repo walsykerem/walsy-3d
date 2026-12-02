@@ -265,6 +265,32 @@ impl Plane {
     }
 }
 
+/// Cap the shape before `Plane::new` allocates: four legal-looking 10000x10000
+/// views would still reserve ~1.2 GB, and each view feeds a resize or a copy, so
+/// the per-dimension cap alone does not bound the memory.
+fn check_view_dims(d: &[usize]) -> Result<(), String> {
+    let (rows, cols, bands) = match d {
+        [r, c, b, ..] => (*r, *c, *b),
+        _ => return Err("view must be rows x cols x channels".into()),
+    };
+    if rows > MAX_DIM || cols > MAX_DIM {
+        return Err("view dimensions too large".into());
+    }
+    if bands > 4 {
+        return Err("view channels too large".into());
+    }
+    check_cells(rows as u64 * cols as u64 * bands as u64, "view too large")
+}
+
+fn capped_plane(v: &Value) -> Result<Plane, String> {
+    let d = dims_of(v).ok_or_else(|| shape_error(v))?;
+    if d.len() != 3 || d[2] < 3 || d[0] == 0 || d[1] == 0 {
+        return Err(shape_error(v));
+    }
+    check_view_dims(&d)?;
+    plane_from(v)
+}
+
 fn plane_from(v: &Value) -> Result<Plane, String> {
     let d = dims_of(v).ok_or_else(|| shape_error(v))?;
     if d.len() != 3 || d[2] < 3 || d[0] == 0 || d[1] == 0 {
@@ -1119,22 +1145,11 @@ pub fn carve(
     round: bool,
 ) -> Result<serde_json::Value, String> {
     let mut views = [
-        plane_from(&top)?,
-        plane_from(&side)?,
-        plane_from(&front)?,
-        plane_from(&back)?,
+        capped_plane(&top)?,
+        capped_plane(&side)?,
+        capped_plane(&front)?,
+        capped_plane(&back)?,
     ];
-    // Every view feeds a resize or a copy, so cap all four: the bound check below
-    // only covers the top face, and a crafted side/front/back width would size the
-    // resize (depth * cols * bands) outside the cell budget.
-    for view in &views {
-        if view.cols > MAX_DIM || view.rows > MAX_DIM {
-            return Err("view dimensions too large".into());
-        }
-        if view.bands > 4 {
-            return Err("view channels too large".into());
-        }
-    }
     // Same caps views_to_slices enforces, checked before the resizes and the
     // depth*length*width grid so a crafted sheet cannot exhaust memory.
     let depth = if slices > 0 {

@@ -1163,21 +1163,23 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     }
     // `--test` flags name integration targets only; without this the crates' own
     // `#[cfg(test)]` suites never run in the pipeline at all.
-    for (manifest, target) in [
+    let unit_suites = [
         ("rust/scripts-rs/Cargo.toml", "--lib"),
         ("rust/app/Cargo.toml", "--bins"),
         ("rust/mcp/Cargo.toml", "--bins"),
         ("rust/lint-skill/Cargo.toml", "--bins"),
-    ] {
+    ];
+    for (manifest, target) in unit_suites {
         let mut command = Command::new("cargo");
         command
             .args(["test", "--offline", "-q", target, "--manifest-path"])
             .arg(root.join(manifest));
         let out = chrome_run(command, Duration::from_secs(600))?;
         log.push_str(&format!(
-            "=== {manifest} {target} ===\nstatus: {}\n{}\n",
+            "=== {manifest} {target} ===\nstatus: {}\nstdout:\n{}\nstderr:\n{}\n",
             out.status,
-            String::from_utf8_lossy(&out.stdout)
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
         ));
         if !out.status.success() {
             fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
@@ -1196,7 +1198,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     Ok((
         log_path.display().to_string(),
         elapsed_us,
-        bins.len(),
+        bins.len() + unit_suites.len(),
         controls,
     ))
 }
