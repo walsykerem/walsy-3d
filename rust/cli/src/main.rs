@@ -472,13 +472,24 @@ mod tests {
     }
 
     #[test]
-    fn global_test_list_is_unique_sixteen() {
-        assert_eq!(TESTS.len(), 22);
-        let mut seen = std::collections::BTreeSet::new();
+    fn global_test_list_matches_the_app_targets() {
+        // A stale name is a silent skip: `--test <missing>` fails only because the
+        // gate names it, so the list must equal the real files in rust/app/tests.
+        let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/tests");
+        let mut on_disk = std::collections::BTreeSet::new();
+        for entry in fs::read_dir(&tests_dir).expect("app tests dir") {
+            let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
+            if let Some(stem) = name.strip_suffix(".rs") {
+                on_disk.insert(stem.to_owned());
+            }
+        }
+        let listed: std::collections::BTreeSet<String> =
+            TESTS.iter().map(|test| (*test).to_owned()).collect();
+        assert_eq!(listed.len(), TESTS.len(), "duplicate in TESTS");
         for test in TESTS {
             assert!(test.starts_with("global_"), "bad name {test}");
-            assert!(seen.insert(test), "duplicate {test}");
         }
+        assert_eq!(listed, on_disk, "TESTS drifted from rust/app/tests");
     }
 
     #[test]

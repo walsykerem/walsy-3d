@@ -964,6 +964,9 @@ const S_GRIP: Rgb = [122, 76, 42, 255];
 const S_GRIP_H: Rgb = [168, 112, 64, 255];
 
 fn in_poly(pts: &[(f64, f64)], x: f64, y: f64) -> bool {
+    if pts.is_empty() {
+        return false;
+    }
     let mut inside = false;
     let mut j = pts.len() - 1;
     for i in 0..pts.len() {

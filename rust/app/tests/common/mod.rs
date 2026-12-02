@@ -1,4 +1,8 @@
+use std::io::Read;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Headless Chrome truncates file URLs at '#'/'?' and misreads '%', so a checkout path
 /// containing those bytes would silently fail to load the harness page.
@@ -15,6 +19,75 @@ pub fn file_url(path: &Path) -> String {
         }
     }
     url
+}
+
+pub struct ChromeDump {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Cap for one Chrome run. `--virtual-time-budget` is a page budget, not a process one:
+/// a stuck renderer still holds the pipe open, so the wall clock needs its own limit.
+pub const CHROME_DEADLINE: Duration = Duration::from_secs(30);
+
+impl ChromeDump {
+    /// Chrome sometimes writes the whole DOM and still exits 2 from its teardown
+    /// watchdog, so a dumped result counts as evidence when `evidence` holds.
+    pub fn exited_cleanly(&self, evidence: bool) -> bool {
+        self.code == Some(0) || evidence
+    }
+}
+
+/// Run Chrome and never block past `limit`: a loaded machine can leave headless Chrome
+/// alive with no output, and an unbounded pipe read would then hang the test forever.
+/// On deadline the child is killed and the dump comes back empty.
+pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDump {
+    scripts_rs::runner::sweep_stale_temps();
+    let mut child = Command::new(chrome)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn {}: {e}", chrome.display()));
+    let (out_tx, out_rx) = mpsc::channel();
+    let stdout = child.stdout.take().expect("stdout piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stdout).read_to_end(&mut buf);
+        let _ = out_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let (err_tx, err_rx) = mpsc::channel();
+    let stderr = child.stderr.take().expect("stderr piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stderr).read_to_end(&mut buf);
+        let _ = err_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let deadline = Instant::now() + limit;
+    let mut code = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                code = status.code();
+                break;
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => panic!("wait {}: {e}", chrome.display()),
+        }
+    }
+    let stdout = out_rx.recv_timeout(limit).unwrap_or_default();
+    let stderr = err_rx.recv_timeout(limit).unwrap_or_default();
+    ChromeDump {
+        code,
+        stdout,
+        stderr,
+    }
 }
 
 #[test]

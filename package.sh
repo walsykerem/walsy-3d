@@ -71,8 +71,24 @@ junk=$(find "$stage" \( -name '*.py' -o -name target -o -type l -o -name __pycac
 
 WALSY_SKILL_DIR="$stage" "$stage/bin/lint-skill" check
 
-# Replace the old package only now that the staged tree is verified.
-rm -rf "$dest_abs"
-mv "$stage" "$dest_abs"
+# Replace the old package only now that the staged tree is verified. Move the
+# old tree aside first so a failed swap leaves the previous package in place.
+old=
+if [ -d "$dest_abs" ]; then
+  old="$dest_abs.old.$$"
+  mv "$dest_abs" "$old"
+fi
+if mv "$stage" "$dest_abs"; then
+  [ -z "$old" ] || rm -rf "$old"
+else
+  if [ -n "$old" ]; then
+    if [ -e "$dest_abs" ]; then
+      echo "swap failed; previous package kept at $old" >&2
+    else
+      mv "$old" "$dest_abs"
+    fi
+  fi
+  exit 1
+fi
 trap - EXIT INT TERM
 echo "packaged $dest_abs ($(du -sh "$dest_abs" | cut -f1))"

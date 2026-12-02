@@ -196,6 +196,7 @@ fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
     let stem = preset.name;
     let source = root.join("tests/global").join(preset.html);
     let temp = source.with_file_name(format!(".{stem}-sheet-control-{}.html", std::process::id()));
+    let mut cleanup = TempFile(None);
     let path = if control {
         let original = fs::read_to_string(&source).expect("harness source");
         let injected = original.replacen(
@@ -204,6 +205,7 @@ fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
             1,
         );
         fs::write(&temp, injected).expect("control copy");
+        cleanup = TempFile(Some(temp.clone()));
         temp.clone()
     } else {
         source
@@ -218,32 +220,34 @@ fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
             "walsy-{stem}-{}-{control}-{attempt}",
             std::process::id()
         ));
-        let output = Command::new(&chrome)
-            .args([
-                "--headless",
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--allow-file-access-from-files",
-                "--hide-scrollbars",
-                "--window-size=900,700",
-                "--virtual-time-budget=8000",
-                "--dump-dom",
-            ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(&url)
-            .output()
-            .expect("run chrome harness");
-        dom = String::from_utf8_lossy(&output.stdout).into_owned();
+        let output = common::chrome_dump(
+            &chrome,
+            &[
+                "--headless".into(),
+                "--disable-gpu".into(),
+                "--no-sandbox".into(),
+                "--no-first-run".into(),
+                "--no-default-browser-check".into(),
+                "--allow-file-access-from-files".into(),
+                "--hide-scrollbars".into(),
+                "--window-size=900,700".into(),
+                "--virtual-time-budget=8000".into(),
+                "--dump-dom".into(),
+                format!("--user-data-dir={}", profile.display()),
+                url.clone(),
+            ],
+            common::CHROME_DEADLINE,
+        );
+        let _ = fs::remove_dir_all(&profile);
         // Recent Chrome writes the DOM and then exits 2 from its teardown watchdog;
         // the dumped result is the evidence, not the exit code.
         assert!(
-            output.status.success() || dom.contains(&tag),
+            output.exited_cleanly(output.stdout.contains(&tag)),
             "chrome exit {:?}: {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr)
+            output.code,
+            output.stderr
         );
+        dom = output.stdout;
         if dom.contains(&tag) || attempt == 1 {
             break;
         }
@@ -253,10 +257,19 @@ fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
     let json = dom[start..end].to_string();
     let value: Value = serde_json::from_str(&json)
         .unwrap_or_else(|error| panic!("bad {stem} JSON {json}: {error}"));
-    if control {
-        let _ = fs::remove_file(&temp);
-    }
+    drop(cleanup);
     (value, json)
+}
+
+// A panicking assertion must not leave the injected control copy inside tests/global.
+struct TempFile(Option<PathBuf>);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn sheet_parity(preset: &Preset) {

@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, ExitCode, Output};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::ArgMatches;
 use png::{ColorType, Decoder, Transformations};
@@ -799,6 +799,66 @@ fn file_url(path: &Path) -> String {
     url
 }
 
+// shortcut: Chrome has no internal watchdog; a stalled renderer would hang the CLI forever. Raise only with a real renderer that can exceed a minute.
+const CHROME_LIMIT: Duration = Duration::from_secs(60);
+
+fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    scripts_rs::runner::sweep_stale_temps();
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("chrome spawn failed: {e}"))?;
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    let mut out_pipe = child.stdout.take();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = out_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = out_tx.send(buf);
+    });
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    let mut err_pipe = child.stderr.take();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = err_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = err_tx.send(buf);
+    });
+    let deadline = Instant::now() + limit;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                timed_out = true;
+                let _ = child.kill();
+                break child
+                    .wait()
+                    .map_err(|e| format!("chrome wait failed: {e}"))?;
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("chrome wait failed: {e}"));
+            }
+        }
+    };
+    if timed_out {
+        return Err(format!("chrome timed out after {}ms; killed", limit.as_millis()));
+    }
+    // A grandchild may keep the pipe open after exit, so never join the readers unbounded.
+    let grace = Duration::from_secs(2);
+    Ok(Output {
+        status,
+        stdout: out_rx.recv_timeout(grace).unwrap_or_default(),
+        stderr: err_rx.recv_timeout(grace).unwrap_or_default(),
+    })
+}
+
 fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
     let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
@@ -811,21 +871,26 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
         "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
     );
     let start = Instant::now();
-    let output = Command::new(&chrome)
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=720,540",
-            "--virtual-time-budget=1500",
-            &screenshot,
-            "--dump-dom",
-            &url,
-        ])
-        .output()
-        .map_err(|e| format!("chrome spawn failed: {e}"))?;
+    let mut runner = Command::new(&chrome);
+    runner.args([
+        "--headless=new",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--window-size=720,540",
+        "--virtual-time-budget=1500",
+        &screenshot,
+        "--dump-dom",
+        &url,
+    ]);
+    // A shared default profile makes concurrent pipelines kill each other's Chrome.
+    let profile = TempDir(std::env::temp_dir().join(format!(
+        "walsy-render-{}-{angle}",
+        std::process::id()
+    )));
+    runner.arg(format!("--user-data-dir={}", profile.0.display()));
+    let output = chrome_run(runner, CHROME_LIMIT)?;
     let elapsed_us = start.elapsed().as_micros();
     let size = fs::metadata(&shot).map(|m| m.len()).unwrap_or(0);
     if !output.status.success() || size == 0 {
@@ -940,7 +1005,8 @@ fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
         )
     };
     fs::create_dir_all(&profile).map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
-    let output = Command::new(&chrome)
+    let mut runner = Command::new(&chrome);
+    runner
         .args([
             "--headless=new",
             "--no-sandbox",
@@ -953,9 +1019,8 @@ fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
             "--dump-dom",
         ])
         .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(file_url(&harness))
-        .output()
-        .map_err(|e| format!("chrome spawn failed: {e}"))?;
+        .arg(file_url(&harness));
+    let output = chrome_run(runner, CHROME_LIMIT)?;
     let dom = String::from_utf8_lossy(&output.stdout);
     let json = dom
         .split_once("<pre id=\"result\">")
@@ -1049,10 +1114,33 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     let mut log = String::new();
     let mut bins = Vec::new();
     let mut groups: Vec<(&str, usize, usize)> = Vec::new();
-    for (manifest_rel, tests) in suites {
+    // Manifestler ayrı target dizinlerine derlenir; eşzamanlı cargo build üç seri derlemeyi bire indirir.
+    let built: Vec<(&str, Result<Vec<scripts_rs::runner::Bin>, String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = suites
+            .iter()
+            .map(|(manifest_rel, tests)| {
+                let root = &root;
+                scope.spawn(move || {
+                    (
+                        *manifest_rel,
+                        scripts_rs::runner::build_tests(&root.join(manifest_rel), tests),
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or(("", Err("build thread panicked".into())))
+            })
+            .collect()
+    });
+    for (manifest_rel, build) in built {
         let begin = bins.len();
-        match scripts_rs::runner::build_tests(&root.join(manifest_rel), tests) {
-            Ok(mut built) => bins.append(&mut built),
+        match build {
+            Ok(mut ok) => bins.append(&mut ok),
             Err(e) => {
                 log.push_str(&format!("=== {manifest_rel} ===\n{e}\n"));
                 fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
@@ -1601,6 +1689,18 @@ mod tests {
             file_url(Path::new("/tmp/walsy auto #1/viewer.html")),
             "file:///tmp/walsy%20auto%20%231/viewer.html"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn chrome_run_kills_a_hung_child_at_the_deadline() {
+        let start = Instant::now();
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let result = chrome_run(command, Duration::from_millis(300));
+        let error = result.expect_err("hung chrome must not return Ok");
+        assert!(error.contains("timed out"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(5), "deadline not enforced");
     }
 
     #[test]

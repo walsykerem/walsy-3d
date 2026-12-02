@@ -241,7 +241,18 @@ fn h2_text(line: &str) -> Option<&str> {
 /// Setup-first is a violation only when a real `## Setup` heading comes before
 /// the `## Gate` heading; prose and `### Setup notes` are not sections.
 fn setup_before_gate(text: &str) -> bool {
-    match (h2_line(text, "setup"), h2_line(text, "gate")) {
+    // The shipped title is `## Goal and Gate`, so accept any H2 whose last word
+    // is "gate" as the gate heading; a bare `## Gate` still matches.
+    let gate = h2_line(text, "gate").or_else(|| {
+        text.lines().position(|line| {
+            h2_text(line).is_some_and(|t| {
+                t.split_whitespace()
+                    .last()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("gate"))
+            })
+        })
+    });
+    match (h2_line(text, "setup"), gate) {
         (Some(setup), Some(gate)) => setup < gate,
         _ => false,
     }
@@ -508,6 +519,9 @@ fn check_path(args: &[String]) -> Result<Option<String>, String> {
             path = Some(next.ok_or("--skill-md needs a path")?.clone());
         } else if !arg.starts_with('-') {
             path = Some(arg.clone());
+        } else {
+            // A mistyped flag must not fall back to the default tree and report PASS.
+            return Err(format!("unknown argument: {arg}"));
         }
     }
     Ok(path)
@@ -645,6 +659,11 @@ fn check(override_md: Option<&str>) -> i32 {
             missing.push(format!("banned token in {}: {}", skill_md.display(), desc));
         }
     }
+    // The per-file scan below skips SKILL.md, so the glued binding name needs
+    // its own check here or the primary doc could name it unchecked.
+    if text.to_ascii_lowercase().contains("pyo3") {
+        missing.push(format!("forbidden pyo3 in {}", skill_md.display()));
+    }
 
     let mut files = Vec::new();
     // Root files ship with the skill, so a banned token must not hide there.
@@ -737,6 +756,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
         if name == "target" || name == ".git" {
             continue;
         }
+        // Harnesses write `.NN-control-<pid>.html` here and can leave a copy when
+        // killed; .gitignore and package.sh strip them, so they are not shipped content:
+        if name.starts_with('.') && name.contains("-control-") && name.ends_with(".html") {
+            continue;
+        }
         if p.is_dir() {
             walk(&p, out, bad);
         } else {
@@ -777,7 +801,10 @@ fn verify(args: &[String]) -> i32 {
     let target = env::var_os("CARGO_TARGET_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("env/walsy-cli-target"));
+        // Default to the app crate's own target dir, which is warm after a
+        // plain `cargo build --release`. An explicit CARGO_TARGET_DIR (the CLI
+        // gate's shared cache) still wins.
+        .unwrap_or_else(|| app.join("target"));
     let binary = target.join("release/views_to_slices");
 
     if changed_only && binary.exists() {
@@ -1322,6 +1349,8 @@ early exit; discount gate; cost visibility; trust results\n";
         crlf.push_str("## Setup\r\nprep\r\n## Gate\r\ndone\r\n");
         assert!(setup_before_gate(&crlf));
         assert!(!setup_before_gate("## Gate\n\n## Setup\n"));
+        // The shipped gate heading is `## Goal and Gate`.
+        assert!(setup_before_gate("## Setup\n\nprep\n\n## Goal and Gate\n\nwork\n"));
         // Prose and a deeper heading are not a Setup section.
         assert!(!setup_before_gate(
             "## Gate\n\n### Setup notes\n\nWe setup the orbit before playing.\n"

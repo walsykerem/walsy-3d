@@ -35,11 +35,17 @@ fn main() {
                 // A batch is answered element-wise, as JSON-RPC 2.0 requires; a
                 // single object answering a batch would desync a pipelining client.
                 Ok(line) => match serde_json::from_str::<Value>(line) {
+                    // An empty batch is invalid, but a batch of only notifications
+                    // must stay silent: inventing an error reply desyncs clients
+                    // that pipeline notifications.
+                    Ok(Value::Array(batch)) if batch.is_empty() => {
+                        Some(error(Value::Null, -32600, "Invalid Request"))
+                    }
                     Ok(Value::Array(batch)) => {
                         let replies: Vec<Value> =
                             batch.into_iter().filter_map(handle).collect();
                         if replies.is_empty() {
-                            Some(error(Value::Null, -32600, "Invalid Request"))
+                            None
                         } else {
                             Some(Value::Array(replies))
                         }
@@ -114,6 +120,8 @@ fn handle(request: Value) -> Option<Value> {
         return None;
     }
     let result = match method {
+        // The protocol-level health check expects an empty result, not -32601.
+        "ping" => json!({}),
         "initialize" => json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"tools": {}},
@@ -346,6 +354,9 @@ fn helper_error(label: &str, stderr: &str) -> String {
 fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String> {
     let mut child = Command::new(binary)
         .args(args)
+        // Never inherit the client pipe: a helper that reads stdin would eat the
+        // JSON-RPC request that follows this call.
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

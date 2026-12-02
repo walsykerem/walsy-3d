@@ -717,8 +717,8 @@ els.stage.addEventListener('wheel', (e) => {
   panX += offX + ax * (r.width / artW - r2.width / artW);
   panY += offY + ay * (r.height / artH - r2.height / artH);
   view.style.transform = 'translate(' + panX + 'px,' + panY + 'px)';
-  els.scale.value = String(after);
-  els.scaleOut.textContent = after + 'x';
+  els.scale.value = String(state.scale);
+  els.scaleOut.textContent = state.scale + 'x';
 }, { passive: false });
 for (const type of ['gesturestart', 'gesturechange']) els.stage.addEventListener(type, e => e.preventDefault(), { passive: false });
 els.slices.addEventListener('change', () => {

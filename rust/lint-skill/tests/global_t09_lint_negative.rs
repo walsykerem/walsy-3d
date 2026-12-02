@@ -558,3 +558,57 @@ fn setup_notes_subheading_is_not_a_setup_section() {
     ));
     assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
 }
+
+#[test]
+fn setup_heading_before_titled_gate_heading_fails() {
+    // The shipped title is `## Goal and Gate`; Setup before it must still fail.
+    let out = run(&VALID.replacen(
+        "## Goal and Gate",
+        "## Setup\n\nprep\n\n## Goal and Gate",
+        1,
+    ));
+    assert!(!out.status.success());
+    assert!(
+        stdout(&out)
+            .lines()
+            .any(|l| l == "- no Setup-first rule (Setup appears before Gate)"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn unknown_flag_is_a_usage_error() {
+    // A mistyped flag must not silently lint the default tree and print PASS.
+    let out = Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .arg("check")
+        .arg("--skil-md")
+        .arg("SKILL.md")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown argument: --skil-md"), "{err}");
+    assert!(!stdout(&out).contains("CHECK PASS"), "{}", stdout(&out));
+}
+
+#[test]
+fn leftover_test_control_html_is_not_audited() {
+    // Harnesses leave `.NN-control-<pid>.html` copies when killed; they are
+    // gitignored and stripped by package.sh, so the lint must skip them.
+    let out = run_with(
+        VALID,
+        &[("tests/global/.t06-control-99999.html", "")],
+    );
+    assert_eq!(stdout(&out), "CHECK PASS\n", "{}", stdout(&out));
+}
+
+#[test]
+fn glued_binding_name_in_skill_md_fails() {
+    // The per-file scan skips SKILL.md, so the doc needs its own check for the
+    // glued binding name (assembled here: this file is scanned too).
+    let needle = format!("forbidden {} in", ["py", "o3"].join(JOIN));
+    let out = run(&format!("{}\n{}\n", VALID, ["py", "o3"].join(JOIN)));
+    assert!(!out.status.success(), "{}", stdout(&out));
+    assert!(stdout(&out).contains(&needle), "{}", stdout(&out));
+}

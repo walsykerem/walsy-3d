@@ -1,10 +1,10 @@
 //! Parallel test-binary runner: build every requested `--test` target once, then run the
 //! resulting executables concurrently, capped at the machine's parallelism.
 
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub struct Bin {
@@ -13,6 +13,36 @@ pub struct Bin {
 }
 
 pub type Run = (String, ExitStatus, String, String);
+
+/// Killed runs (runner deadline, Ctrl-C) never reach their `Drop`, so their Chrome
+/// profiles and scratch dirs stay in the temp dir and pile up. Each browser launch
+/// sweeps our own `walsy-*` leftovers older than an hour; a live run's dirs are
+/// minutes old, so they survive.
+pub fn sweep_stale_temps() {
+    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if !name.starts_with("walsy-") {
+            continue;
+        }
+        let stale = ent
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < cutoff);
+        if !stale {
+            continue;
+        }
+        let path = ent.path();
+        if ent.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            let _ = std::fs::remove_dir_all(path);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 /// Build the requested test targets for `manifest` and return their executables.
 /// The authoritative path comes from cargo's JSON `executable` field, so a custom
@@ -202,14 +232,18 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out.join();
-                let _ = err.join();
+                let (a, b) = (drained(&out), drained(&err));
+                let extra = if a.is_empty() && b.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nstdout:\n{a}\nstderr:\n{b}")
+                };
                 return (
                     bin.name.clone(),
                     failed_status(),
-                    String::new(),
+                    a,
                     format!(
-                        "{} timed out after {}ms; killed",
+                        "{} timed out after {}ms; killed{extra}",
                         bin.path.display(),
                         time_limit.as_millis()
                     ),
@@ -218,33 +252,52 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out.join();
-                let _ = err.join();
                 return (
                     bin.name.clone(),
                     failed_status(),
-                    String::new(),
+                    drained(&out),
                     format!("run wait failed: {e}"),
                 );
             }
         }
     };
-    (
-        bin.name.clone(),
-        status,
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
-    )
+    (bin.name.clone(), status, drained(&out), drained(&err))
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(pipe) = pipe {
-            let _ = BufReader::new(pipe).read_to_string(&mut text);
+/// A test binary can leak a grandchild (Chrome) that inherited the stdout/stderr
+/// pipes, so the drain thread may never see EOF and a plain `join()` would hang
+/// the whole run past the deadline. Wait a short grace, then take whatever
+/// arrived and let the thread detach.
+fn drained(pipe: &Drain) -> String {
+    let grace = Instant::now() + Duration::from_secs(2);
+    while !pipe.0.is_finished() && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pipe.1
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+type Drain = (std::thread::JoinHandle<()>, Arc<Mutex<String>>);
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> Drain {
+    let text = Arc::new(Mutex::new(String::new()));
+    let sink = Arc::clone(&text);
+    let handle = std::thread::spawn(move || {
+        let mut pipe = pipe;
+        let mut chunk = [0u8; 8192];
+        while let Some(reader) = pipe.as_mut() {
+            match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let piece = String::from_utf8_lossy(&chunk[..n]);
+                    sink.lock().unwrap_or_else(|e| e.into_inner()).push_str(&piece);
+                }
+            }
         }
-        text
-    })
+    });
+    (handle, text)
 }
 
 // macOS-only tree; `from_raw(1 << 8)` is a plain exit code 1 for synthetic failures.
@@ -260,6 +313,29 @@ mod tests {
         Bin {
             name: path.to_string(),
             path: PathBuf::from(path),
+        }
+    }
+
+    #[test]
+    fn stale_temp_dirs_are_swept_and_live_ones_kept() {
+        let base = std::env::temp_dir();
+        let stale = base.join(format!("walsy-sweep-stale-{}", std::process::id()));
+        let live = base.join(format!("walsy-sweep-live-{}", std::process::id()));
+        let foreign = base.join(format!("other-sweep-{}", std::process::id()));
+        for dir in [&stale, &live, &foreign] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // Backdate the stale dir past the one-hour cutoff without a new dependency.
+        let _ = Command::new("/usr/bin/touch")
+            .args(["-t", "200001010000"])
+            .arg(&stale)
+            .status();
+        sweep_stale_temps();
+        assert!(!stale.exists(), "stale walsy dir must be swept");
+        assert!(live.exists(), "a fresh walsy dir may still be in use");
+        assert!(foreign.exists(), "only our walsy-* namespace is swept");
+        for dir in [&live, &foreign] {
+            std::fs::remove_dir_all(dir).ok();
         }
     }
 
@@ -306,6 +382,28 @@ mod tests {
         assert!(!runs[0].1.success());
         assert!(runs[0].3.contains("timed out"), "stderr: {}", runs[0].3);
         assert!(elapsed < Duration::from_secs(5), "elapsed {elapsed:?}");
+    }
+
+    #[test]
+    fn leaked_grandchild_does_not_hang_the_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("runner-leak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("leak.sh");
+        // The shell exits at once, but its background child keeps the inherited
+        // stdout/stderr pipes open, so the drain threads never see EOF.
+        std::fs::write(&script, "#!/bin/sh\nsleep 5 &\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        let runs = run_all(&[Bin {
+            name: "leak".to_string(),
+            path: script,
+        }]);
+        let elapsed = started.elapsed();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].1.success(), "exit 0 must stay a success");
+        assert!(elapsed < Duration::from_secs(5), "drain joined forever: {elapsed:?}");
     }
 
     #[test]

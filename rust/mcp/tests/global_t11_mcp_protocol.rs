@@ -278,6 +278,22 @@ fn global_t11_answers_batches_elementwise() {
 }
 
 #[test]
+fn global_t11_ping_and_notification_only_batches() {
+    // A notification-only batch used to earn a fabricated Invalid Request, and
+    // ping used to be answered as an unknown method; both desync a strict client.
+    let replies = run(&[
+        json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string(),
+        json!([{"jsonrpc":"2.0","method":"notifications/initialized"}]).to_string(),
+        "[]".to_owned(),
+    ]);
+    assert_eq!(replies.len(), 2, "two replies: {replies:?}");
+    assert_eq!(replies[0]["id"], json!(1));
+    assert_eq!(replies[0]["result"], json!({}), "ping result: {}", replies[0]);
+    assert_eq!(replies[1]["error"]["code"], -32600);
+    assert_eq!(replies[1]["id"], Value::Null);
+}
+
+#[test]
 fn global_t11_echoes_ids_beyond_f64_precision() {
     let id = "123456789012345678901";
     let line = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}");

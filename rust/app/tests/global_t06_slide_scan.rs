@@ -67,38 +67,47 @@ fn run_harness(root: &Path, control: bool) -> Value {
         source
     };
     let url = common::file_url(&html);
-    // Parallel binaries share the default Chrome profile and kill each other on it.
-    let profile = std::env::temp_dir().join(format!(
-        "walsy-t06-{}-{control}",
-        std::process::id()
-    ));
-    let output = Command::new(chrome())
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--allow-file-access-from-files",
-            "--hide-scrollbars",
-            "--window-size=900,700",
-            "--virtual-time-budget=8000",
-            "--dump-dom",
-        ])
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(&url)
-        .output()
-        .expect("run chrome harness");
-    let dom = String::from_utf8_lossy(&output.stdout);
     let tag = "<pre id=\"t06-result\">";
-    // Recent Chrome writes the DOM and then exits 2 from its teardown watchdog;
-    // the dumped result is the evidence, not the exit code.
-    assert!(
-        output.status.success() || dom.contains(tag),
-        "chrome exit {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    // A loaded machine can leave headless Chrome with a truncated DOM; one retry.
+    let mut dom = String::new();
+    for attempt in 0..2 {
+        // Parallel binaries share the default Chrome profile and kill each other on it.
+        let profile = std::env::temp_dir().join(format!(
+            "walsy-t06-{}-{control}-{attempt}",
+            std::process::id()
+        ));
+        let output = common::chrome_dump(
+            &chrome(),
+            &[
+                "--headless".into(),
+                "--disable-gpu".into(),
+                "--no-sandbox".into(),
+                "--no-first-run".into(),
+                "--no-default-browser-check".into(),
+                "--allow-file-access-from-files".into(),
+                "--hide-scrollbars".into(),
+                "--window-size=900,700".into(),
+                "--virtual-time-budget=8000".into(),
+                "--dump-dom".into(),
+                format!("--user-data-dir={}", profile.display()),
+                url.clone(),
+            ],
+            common::CHROME_DEADLINE,
+        );
+        let _ = fs::remove_dir_all(&profile);
+        // Recent Chrome writes the DOM and then exits 2 from its teardown watchdog;
+        // the dumped result is the evidence, not the exit code.
+        assert!(
+            output.exited_cleanly(output.stdout.contains(tag)),
+            "chrome exit {:?}: {}",
+            output.code,
+            output.stderr
+        );
+        dom = output.stdout;
+        if dom.contains(tag) || attempt == 1 {
+            break;
+        }
+    }
     let start = dom.find(tag).expect("t06-result missing").into();
     let rest = &dom[start..];
     let body_start = rest.find('>').expect("t06-result open tag") + 1;
