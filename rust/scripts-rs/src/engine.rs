@@ -2158,7 +2158,7 @@ mod tests {
         let views = serde_json::json!([view.clone(), view.clone(), view.clone(), view]);
         let path = std::env::temp_dir().join(format!("walsy-payload-escape-{}.html", std::process::id()));
         let out = serde_json::Value::String(path.to_string_lossy().into_owned());
-        super::build_html_viewer(vol, views, out, "</script><script>alert(1)</script>".into())
+        super::build_html_viewer(&vol, &views, &out, "</script><script>alert(1)</script>".into())
             .expect("viewer builds");
         let html = std::fs::read_to_string(&path).expect("viewer written");
         std::fs::remove_file(&path).expect("cleanup");
