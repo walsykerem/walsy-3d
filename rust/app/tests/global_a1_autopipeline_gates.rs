@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -117,6 +118,10 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Own process group: kill_tree signals -pid, and without this the group is
+        // the harness's own, so only the direct child dies and the cargo-test/Chrome
+        // grandchildren keep writing into the directory deleted on the next line.
+        .process_group(0)
         .spawn()
         .expect("spawn views_to_slices");
     // The chain's tail is cargo tests plus a lint verify; the first artifacts prove

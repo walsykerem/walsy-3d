@@ -1336,6 +1336,59 @@ mod tests {
         let run_widths: Vec<usize> = runs.iter().map(|&(_, run)| run).collect();
         assert_eq!(widths, run_widths, "crops not in engine reading order");
 
+        // One body, three views. The face, profile and end panels must describe the
+        // same solid: nothing invented (every voxel inside all three masks) and
+        // nothing lost (every face cell carried by some slice). The pre-fix panels
+        // disagreed — a 36-px guard wall in profile against a 12-px end bar, the end
+        // blade in a different place — and this test stayed green, so the agreement
+        // is measured here instead of trusted from the comments above.
+        let volume = out[0].as_array().expect("volume");
+        let shown = out[1].as_array().expect("display views");
+        let opaque = |plane: &serde_json::Value, y: usize, x: usize| {
+            plane[y][x][3].as_u64() == Some(255)
+        };
+        let (depth, length, width) = (
+            volume.len(),
+            shown[0].as_array().expect("face rows").len(),
+            shown[0][0].as_array().expect("face cols").len(),
+        );
+        let (face, profile, end) = (&shown[0], &shown[1], &shown[2]);
+        let mut carried = vec![0usize; length * width];
+        let mut filled = vec![0usize; depth];
+        for (z, plane) in volume.iter().enumerate() {
+            // assemble maps slice z to side/front row depth-1-z.
+            let row = depth - 1 - z;
+            for (y, cells) in plane.as_array().expect("plane").iter().enumerate() {
+                for (x, cell) in cells.as_array().expect("row").iter().enumerate() {
+                    if cell[3].as_u64() != Some(255) {
+                        continue;
+                    }
+                    assert!(opaque(face, y, x), "voxel ({z},{y},{x}) outside the face view");
+                    // views_to_slices mirrors the side view for a left-facing preset and
+                    // un-mirrors it for display, so the shown profile column is reversed.
+                    assert!(
+                        opaque(profile, row, length - 1 - y),
+                        "voxel ({z},{y},{x}) outside the profile view"
+                    );
+                    assert!(opaque(end, row, x), "voxel ({z},{y},{x}) outside the end view");
+                    carried[y * width + x] += 1;
+                    filled[z] += 1;
+                }
+            }
+        }
+        for y in 0..length {
+            for x in 0..width {
+                assert!(
+                    !opaque(face, y, x) || carried[y * width + x] > 0,
+                    "face cell ({y},{x}) carved away"
+                );
+            }
+        }
+        assert!(
+            filled.iter().all(|&n| n > 0),
+            "slice came out empty: {filled:?}"
+        );
+
         // Negative control: -1 cannot separate the white background, so the engine must
         // fail its own "expected 4" check instead of returning four crops.
         let err = crate::engine::views_to_slices(

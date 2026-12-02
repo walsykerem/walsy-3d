@@ -274,7 +274,9 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
             Ok(None) => {
                 kill_tree(&mut child);
                 let _ = child.wait();
-                let (a, b) = (drained(&out), drained(&err));
+                // One grace for both pipes: a per-pipe grace doubles the wait.
+                let grace = Instant::now() + DRAIN_GRACE;
+                let (a, b) = (drained(&out, grace), drained(&err, grace));
                 let extra = if a.is_empty() && b.is_empty() {
                     String::new()
                 } else {
@@ -294,25 +296,33 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
             Err(e) => {
                 kill_tree(&mut child);
                 let _ = child.wait();
+                let grace = Instant::now() + DRAIN_GRACE;
                 return (
                     bin.name.clone(),
                     failed_status(),
-                    drained(&out),
+                    drained(&out, grace),
                     format!("run wait failed: {e}"),
                 );
             }
         }
     };
-    (bin.name.clone(), status, drained(&out), drained(&err))
+    let grace = Instant::now() + DRAIN_GRACE;
+    (
+        bin.name.clone(),
+        status,
+        drained(&out, grace),
+        drained(&err, grace),
+    )
 }
 
 /// A test binary can leak a grandchild (Chrome) that inherited the stdout/stderr
 /// pipes, so the drain thread may never see EOF and a plain `join()` would hang
-/// the whole run past the deadline. Wait a short grace, then take whatever
+/// the whole run past the deadline. Wait one shared grace, then take whatever
 /// arrived and let the thread detach.
-fn drained(pipe: &Drain) -> String {
-    let grace = Instant::now() + Duration::from_secs(2);
-    while !pipe.0.is_finished() && Instant::now() < grace {
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+fn drained(pipe: &Drain, deadline: Instant) -> String {
+    while !pipe.0.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     pipe.1
