@@ -75,7 +75,7 @@ All 19 items mandatory. `rust/lint-skill/src/main.rs` audits this table via `che
 | 14 | Platform traps + false positives | `### Traps and false positives` |
 | 15 | Cheap probes first; approval before expensive work | `### Cheap probes` |
 | 16 | Trust results, not logs | `Trust results, not logs` |
-| 17 | Avoid needless re-runs | `re-run a passing gate` |
+| 17 | Avoid needless re-runs | `re-run a passing gate`, `carve v3+` |
 | 18 | Cost and spend visibility | `Cost visibility` |
 | 19 | Self-auditing lint script inside the skill | `cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check` |
 
@@ -90,7 +90,7 @@ Text between `<!-- walsy:user-begin -->` and `<!-- walsy:user-end -->` is user-o
 Fixed order, exact names, no ad-hoc renames: `BRIEF.md → specs.json → PLAN.md → src/outputs/`.
 
 - `BRIEF.md`: subject, views, target engine, delivery size, motion.
-- `specs.json`: payload keys `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back` plus output paths. Machine-checkable: `sheet.width === slices * sliceWidth`, `sheet.height === sliceHeight`, every named input exists.
+- `specs.json`: written by the carve (`--walsy-spec`), never by hand. Keys `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back,strip,check,viewer`; drop any earlier estimate and trust these — slice width is the carved silhouette span, unknowable before carving.
 - `PLAN.md`: ordered steps, each with its gate; names only files in this chain.
 - `src/outputs/`: strip PNG, `check.png`, `viewer.html`, engine integration files.
 - Cleanup before exit: remove format/resolution/file residue — stray scales, wrong-size exports, temporary sheets, duplicate viewers, misnamed files.
@@ -106,12 +106,11 @@ What do you have?
 ├── Sheet ──────────────▶ Step 1 gate ▶ Step 2 ▶ Step 3
 └── Prompt or idea ─────▶ Step 1 ▶ Step 2 ▶ Step 3
 ```
-
 **Entry gate:** `BRIEF.md` exists. In an existing project, read the renderer first: engine, pixel scale, sprite draw/sort order, which objects turn. Fit the strip into that renderer; never add a second canvas or render pipeline.
 
 ## Done when
 
-**Step 0:** path chosen; `specs.json` keys present; target renderer identified.
+**Step 0:** path chosen; target renderer identified; `specs.json` comes from the Step 2 carve, not from this step.
 
 ## Step 1. Get the four views
 
@@ -119,9 +118,7 @@ What do you have?
 
 One 1x4 row: TOP, SIDE, FRONT, BACK on a flat background, gaps ≥40 px. TOP straight down with front pointing down; SIDE front pointing left; same scale everywhere.
 
-Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads.
-
-Never sharpen or blur enlargements. For own sheets, upscale 8x with nearest-neighbour; one art pixel = one source pixel.
+Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads. Never sharpen or blur enlargements; own sheets upscale 8x with nearest-neighbour, one art pixel = one source pixel.
 
 Draw the part that acts: a nozzle needs a lip and opening, a hinge for a moving panel, a contact patch for a wheel. Mark the attachment point and axis; use that pivot for effects and child parts. Design both mating surfaces when pieces latch.
 
@@ -138,7 +135,7 @@ Slicer keeps a voxel only where all views cover it:
 
 ## Done when
 
-**Step 1:** sheet path recorded in `specs.json`; orientation, size, edges, gaps verified against pixels.
+**Step 1:** orientation, size, edges, gaps verified against pixels; sheet path ready for `--walsy-spec` in Step 2.
 
 ## Step 2. Carve and inspect
 
@@ -149,30 +146,36 @@ cd rust/app && cargo build --offline --release
 target/release/views_to_slices <sheet> <out> [flags]
 
 target/release/views_to_slices views.png slices.png \
-  --walsy-slices 36 --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html
+  --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html \
+  --walsy-spec specs.json
 
 target/release/views_to_slices --walsy-compose apple slices.png \
-  --walsy-preview check.png --walsy-html viewer.html
+  --walsy-preview check.png --walsy-html viewer.html --walsy-spec specs.json
+target/release/views_to_slices --walsy-shape examples/sword.shape slices.png \
+  --walsy-preview check.png --walsy-html viewer.html --walsy-spec specs.json
 ```
 
 Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 px view outlines, quantizes to one shared palette, carves slices, writes the strip to `<out>`. `--walsy-preview` writes the check sheet; `--walsy-html` writes the HTML viewer. No authoring runtime ships: Rust tools plus `viewer.html` as the only non-Rust payload.
 
 | Flag | Default | When to change it |
 | --- | --- | --- |
-| `--walsy-slices` | auto (36 if SIDE taller than 64 px, else native) | 15–20 chunky, 32–48 detailed, native height for drawn sheets, `0` keeps raw pixels |
-| `--walsy-order` | `auto` | `auto` matches size ratios (TOP length = SIDE length, TOP width = FRONT width, SIDE height = FRONT height), reading order wins ties; `reading` forces TOP, SIDE, FRONT, BACK |
+| `--walsy-slices` | auto (36 if SIDE taller than 64 px, else native) | Omit it unless you need an exact count: a small count on a tall view carves unreadable blobs and is refused (a multi-slice count under 6 px both ways); 15–20 chunky, 32–48 detailed, native height for drawn sheets, `0` keeps raw pixels |
+| `--walsy-order` | `auto` | `auto` matches size ratios (TOP length = SIDE length, TOP width = FRONT width, SIDE height = FRONT height) and keeps reading order for a drawn 2×2 grid, where similar sizes make ratios ambiguous; `reading` forces TOP, SIDE, FRONT, BACK |
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: draw the four-view sheet in Rust, then carve it; pass only `<out>`, never a positional `sheet`; the preset supplies carve flags unless overridden |
+| `--walsy-shape` | off | Path to a sheet spec, or `-` to read it from stdin in the same call that carves: pass only `<out>`, never a positional `sheet`; `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`, `circle cx,cy r`, `ellipse cx,cy rx ry`; exactly 4 views (top, side, front, back), laid left→right in reading order; with `--walsy-spec` the drawn sheet is saved as `<out stem>-sheet.png` |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
 | `--walsy-bg-tol` | `28` | Raise a little if JPEG noise leaves a fringe |
 | `--walsy-preview` | *(none)* | Path for `check.png`: four extracted views, four turntable angles, exploded view |
 | `--walsy-html` | *(none)* | Path for the HTML viewer |
-| `--walsy-normals` | *(none)* | Save a matching 3D normal-map strip PNG |
-| `--walsy-emissive` | *(none)* | Save an auto-detected emissive mask strip PNG |
+| `--walsy-normals` / `--walsy-emissive` | *(none)* | Save a matching 3D normal-map strip PNG / an auto-detected emissive-mask strip PNG |
+| `--walsy-frames` / `--walsy-inspect` / `--walsy-strict` | *(none)* | `1..32` turn frames on one baseline beside `<out>` as `<stem>-frames.png`; inspect prints one JSON line about an existing PNG and does not carve; strict exits 3 when the strip is degenerate, thin or the views agree below 0.6 |
+| `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
+| `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
 
 Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code.
 
@@ -236,16 +239,14 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 
 - **Cost visibility:** report per-step cost and what was skipped. Cheap probes first; expensive work last.
 - **Approval gate:** image generation, dense re-carve, batch exports, installs and writes outside the chain require approval before starting.
-- **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check.
-- **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms. Projected gain = `share × (1 − 1/speedup)`; below ~1% share call it a micro-optimization and stop.
-- **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate to "be sure".
-- **Lint self-audit:** after edits, run both commands; fix the cause, then re-run only if the artifact changed.
+- **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check. **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms; projected gain = `share × (1 − 1/speedup)`, and below ~1% share call it a micro-optimization and stop.
+- **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate; re-run only if the artifact changed. **Lint self-audit:** after edits run both commands below; fix the cause, then re-run only if the artifact changed.
 
 ```
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
-Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags`, `--walsy-gates`, `--walsy-verify` or `--walsy-pipeline <preset> --walsy-autorun <dir>`; modes, env and measured gains in `references/cli.md`.
+Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags` or `--walsy-verify`, and the sibling `bin/lint-skill check`/`verify`; `--walsy-gates` and `--walsy-pipeline <preset> --walsy-autorun <dir>` need the full repo checkout (app `rust/` sources and tests). Modes, env and measured gains in `references/cli.md`.
 
 ## MCP server
 
@@ -253,7 +254,7 @@ Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt 
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","slices":36,"shade":0.2}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`; it writes `specs.json` beside the strip by default |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

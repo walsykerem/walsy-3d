@@ -2,8 +2,9 @@
 //! resulting executables concurrently, capped at the machine's parallelism.
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,11 +29,11 @@ pub fn sweep_stale_temps() {
         if !name.starts_with("walsy-") {
             continue;
         }
-        let stale = ent
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t < cutoff);
-        if !stale {
+        // Chrome writes deep inside its profile, which never bumps the top dir's
+        // mtime, so the whole tree has to be old before a live run is considered dead.
+        // shortcut: a tree too big to scan within the budget is kept (never delete
+        // what we did not read); raise the budget if stale profiles start piling up.
+        if recent(&ent.path(), 6, &mut 20_000u32, cutoff) {
             continue;
         }
         let path = ent.path();
@@ -42,6 +43,30 @@ pub fn sweep_stale_temps() {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// True when any file in the tree was touched at or after `cutoff`. Stops at the
+/// first recent entry, so a live run costs a few stats; an unreadable or oversized
+/// tree also reports `true` (keep it) rather than risk deleting live data.
+fn recent(path: &Path, depth: u8, budget: &mut u32, cutoff: std::time::SystemTime) -> bool {
+    if *budget == 0 {
+        return true;
+    }
+    *budget -= 1;
+    if std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t >= cutoff)
+    {
+        return true;
+    }
+    if depth == 0 || !path.is_dir() {
+        return false;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return true;
+    };
+    rd.flatten()
+        .any(|ent| recent(&ent.path(), depth - 1, budget, cutoff))
 }
 
 /// Build the requested test targets for `manifest` and return their executables.
@@ -196,9 +221,24 @@ fn timeout() -> Duration {
 }
 
 fn chrome_launch_race(stdout: &str, stderr: &str) -> bool {
-    [stdout, stderr]
-        .iter()
-        .any(|text| text.contains("code_sign_clone") && text.contains("Google Chrome Framework"))
+    // A launch race prints Chrome's clone markers on stderr only; a real failure that
+    // quotes them (a parity test dumping Chrome's stderr) carries them in its stdout.
+    // shortcut: a wrapper that echoes markers to stderr alone still earns one retry.
+    stderr.contains("code_sign_clone")
+        && stderr.contains("Google Chrome Framework")
+        && !stdout.contains("code_sign_clone")
+}
+
+/// Kill the child and its process group: Chrome's renderer grandchildren inherit the
+/// drain pipes, and a lone `Child::kill` leaves them holding the gate open.
+pub fn kill_tree(child: &mut Child) {
+    // SAFETY: plain kill(2) on a pid we spawned; the group id is that pid.
+    unsafe { kill(-(child.id() as i32), 9) };
+    let _ = child.kill();
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
 }
 
 fn exec(bin: &Bin, time_limit: Duration) -> Run {
@@ -206,6 +246,8 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
     // libtest defaults to one test thread per core *per binary*; `cap` binaries at once
     // would oversubscribe the machine N-fold and wreck wall-clock cost assertions.
     command.env("RUST_TEST_THREADS", "1");
+    // Own process group so a deadline kill takes Chrome's renderers with it.
+    command.process_group(0);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -230,9 +272,11 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
-                let (a, b) = (drained(&out), drained(&err));
+                // One grace for both pipes: a per-pipe grace doubles the wait.
+                let grace = Instant::now() + DRAIN_GRACE;
+                let (a, b) = (drained(&out, grace), drained(&err, grace));
                 let extra = if a.is_empty() && b.is_empty() {
                     String::new()
                 } else {
@@ -250,27 +294,35 @@ fn exec(bin: &Bin, time_limit: Duration) -> Run {
                 );
             }
             Err(e) => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 let _ = child.wait();
+                let grace = Instant::now() + DRAIN_GRACE;
                 return (
                     bin.name.clone(),
                     failed_status(),
-                    drained(&out),
+                    drained(&out, grace),
                     format!("run wait failed: {e}"),
                 );
             }
         }
     };
-    (bin.name.clone(), status, drained(&out), drained(&err))
+    let grace = Instant::now() + DRAIN_GRACE;
+    (
+        bin.name.clone(),
+        status,
+        drained(&out, grace),
+        drained(&err, grace),
+    )
 }
 
 /// A test binary can leak a grandchild (Chrome) that inherited the stdout/stderr
 /// pipes, so the drain thread may never see EOF and a plain `join()` would hang
-/// the whole run past the deadline. Wait a short grace, then take whatever
+/// the whole run past the deadline. Wait one shared grace, then take whatever
 /// arrived and let the thread detach.
-fn drained(pipe: &Drain) -> String {
-    let grace = Instant::now() + Duration::from_secs(2);
-    while !pipe.0.is_finished() && Instant::now() < grace {
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+fn drained(pipe: &Drain, deadline: Instant) -> String {
+    while !pipe.0.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
     pipe.1
@@ -321,20 +373,32 @@ mod tests {
         let base = std::env::temp_dir();
         let stale = base.join(format!("walsy-sweep-stale-{}", std::process::id()));
         let live = base.join(format!("walsy-sweep-live-{}", std::process::id()));
+        let nested_live = base.join(format!("walsy-sweep-nested-{}", std::process::id()));
         let foreign = base.join(format!("other-sweep-{}", std::process::id()));
-        for dir in [&stale, &live, &foreign] {
-            std::fs::create_dir_all(dir).unwrap();
+        for dir in [&stale, &live, &nested_live, &foreign] {
+            std::fs::create_dir_all(dir.join("profile")).unwrap();
         }
-        // Backdate the stale dir past the one-hour cutoff without a new dependency.
+        std::fs::write(stale.join("profile/Preferences"), "old").unwrap();
+        std::fs::write(nested_live.join("profile/Preferences"), "live").unwrap();
+        // Backdate the stale tree past the one-hour cutoff without a new dependency.
+        // The old top dir mtime alone must not matter: a live run writes deeper.
         let _ = Command::new("/usr/bin/touch")
             .args(["-t", "200001010000"])
             .arg(&stale)
+            .arg(stale.join("profile"))
+            .arg(stale.join("profile/Preferences"))
+            .arg(&nested_live)
+            .arg(nested_live.join("profile"))
             .status();
         sweep_stale_temps();
         assert!(!stale.exists(), "stale walsy dir must be swept");
         assert!(live.exists(), "a fresh walsy dir may still be in use");
+        assert!(
+            nested_live.exists(),
+            "a fresh file under an old dir proves the run is alive"
+        );
         assert!(foreign.exists(), "only our walsy-* namespace is swept");
-        for dir in [&live, &foreign] {
+        for dir in [&live, &nested_live, &foreign] {
             std::fs::remove_dir_all(dir).ok();
         }
     }
@@ -357,6 +421,15 @@ mod tests {
     #[test]
     fn empty_batch_is_a_failure() {
         assert!(failed(&[]), "zero runs must not pass as success");
+    }
+
+    #[test]
+    fn launch_race_markers_on_stdout_do_not_earn_a_retry() {
+        let markers = "code_sign_clone: ... Google Chrome Framework";
+        assert!(chrome_launch_race("", markers));
+        // A test that dumps Chrome's stderr into its own output must not be retried
+        // into a PASS: only a launch-phase message stays off stdout.
+        assert!(!chrome_launch_race(markers, markers));
     }
 
     #[test]
@@ -403,7 +476,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(runs.len(), 1);
         assert!(runs[0].1.success(), "exit 0 must stay a success");
-        assert!(elapsed < Duration::from_secs(5), "drain joined forever: {elapsed:?}");
+        // 15 s, not 5: `--walsy-gates` runs this suite beside the full app run, and the
+        // intended-hang case (drain waiting on the `sleep 5` child) finishes in 5 s.
+        assert!(elapsed < Duration::from_secs(15), "drain joined forever: {elapsed:?}");
     }
 
     #[test]

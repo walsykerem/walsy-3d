@@ -84,10 +84,10 @@ fn pipeline_index_has_unique_entries() {
 }
 
 #[test]
-fn pipeline_index_has_24_suites_across_three_crates() {
+fn pipeline_index_has_27_suites_across_three_crates() {
     let counts = suite_counts(&source());
-    assert_eq!(counts, (22, 1, 1));
-    assert_eq!(counts.0 + counts.1 + counts.2, 24);
+    assert_eq!(counts, (25, 1, 1));
+    assert_eq!(counts.0 + counts.1 + counts.2, 27);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn suite_count_check_has_negative_control() {
                 const MCP_PIPELINE_TESTS: [&str; 1] = [\"c\"];\n\
                 const LINT_PIPELINE_TESTS: [&str; 1] = [\"d\"];";
     assert_eq!(suite_counts(fake), (2, 1, 1));
-    assert_ne!(suite_counts(fake), (22, 1, 1));
+    assert_ne!(suite_counts(fake), (24, 1, 1));
 }
 
 #[test]
@@ -104,9 +104,8 @@ fn failure_row_uses_declared_count() {
     let src = source();
     assert!(!src.contains("× 12"), "stale hard-coded test count");
     assert!(!src.lines().any(stale_count), "hard-coded test count in report row");
-    assert!(src.contains("PIPELINE_TESTS.len()"));
     assert!(src.contains("× {count}"));
-    assert!(src.matches("pipeline_test_count()").count() >= 2);
+    assert!(!src.contains("pipeline_test_count"));
 }
 
 #[test]

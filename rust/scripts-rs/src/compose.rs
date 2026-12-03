@@ -131,6 +131,279 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     }
 }
 
+/// Four-view sheet from a plain-text shape spec, so a caller describing a new
+/// object writes silhouettes instead of a rasteriser. One block per view in
+/// reading order (top, side, front, back); each block is drawn in its own
+/// pixel box and the four boxes are placed left to right with a 48 px gap.
+///   view 80 128
+///   poly 32,48 48,48 42,124 40,125 38,124 fill=#92a0b2 edge=#18181e
+///   rect 35,16 45,36 fill=#7a4c2a edge=#18181e
+///   line 38,18 38,34 stroke=#a87040
+/// `//` starts a comment.
+pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+    // A spec is a few KB; the cap keeps a forged or streaming source from
+    // growing the read without bound.
+    const MAX_SPEC_BYTES: u64 = 1 << 20;
+    let text = if path == "-" {
+        // `-` reads the spec from stdin so a caller can author and carve in one
+        // call without a file write.
+        use std::io::Read;
+        let mut text = String::new();
+        std::io::stdin()
+            .take(MAX_SPEC_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| format!("stdin: {e}"))?;
+        text
+    } else {
+        use std::io::Read;
+        // A device or FIFO reports no useful length and never ends, so the type
+        // check comes before any read and `take` bounds a file that grows.
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{path}: not a regular file"));
+        }
+        if meta.len() > MAX_SPEC_BYTES {
+            return Err(format!("{path}: spec too large"));
+        }
+        let mut text = String::new();
+        file.take(MAX_SPEC_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| format!("{path}: {e}"))?;
+        text
+    };
+    if text.len() as u64 > MAX_SPEC_BYTES {
+        return Err(format!("{path}: spec too large"));
+    }
+    let mut views: Vec<(usize, usize, Vec<[u8; 4]>)> = Vec::new();
+    // Paint budget per block, in vertices multiplied by the block's pixels.
+    let mut weights: Vec<usize> = Vec::new();
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let line = match line.strip_prefix("//") {
+            Some(_) => continue,
+            None => line,
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let bad = |why: String| format!("{path}:{}: {why}", n + 1);
+        let mut toks = line.split_whitespace();
+        let cmd = toks.next().unwrap_or("");
+        if cmd == "view" {
+            if views.len() == 4 {
+                return Err(bad("more than 4 view blocks".into()));
+            }
+            let w = toks
+                .next()
+                .and_then(|t| t.parse::<usize>().ok())
+                .filter(|w| (1..=4096).contains(w))
+                .ok_or_else(|| bad("view needs width 1..=4096".into()))?;
+            let h = toks
+                .next()
+                .and_then(|t| t.parse::<usize>().ok())
+                .filter(|h| (1..=4096).contains(h))
+                .ok_or_else(|| bad("view needs height 1..=4096".into()))?;
+            if toks.next().is_some() {
+                return Err(bad("view needs exactly width and height".into()));
+            }
+            if w.saturating_mul(h) > 4_000_000 {
+                return Err(bad(format!("view {w}x{h} is too large")));
+            }
+            views.push((w, h, blank(w, h, WHITE)));
+            weights.push(0);
+            continue;
+        }
+        // A draw before the first `view` must be a clean error, not a subtraction
+        // overflow on the empty index.
+        if views.is_empty() {
+            return Err(bad(format!("'{cmd}' before any view block")));
+        }
+        let index = views.len() - 1;
+        let (vw, vh) = {
+            let (w, h, _) = &views[index];
+            (*w, *h)
+        };
+        let (w, h, px) = &mut views[index];
+        // `paint` tests every vertex against every pixel, so the cost of a block
+        // is its pixel count times the vertices it draws. A 1 MiB spec of many
+        // 256-point polys would otherwise run for minutes with flat memory.
+        const MAX_PAINT_OPS: usize = 1 << 29;
+        let mut charge = |cost: usize| -> Result<(), String> {
+            weights[index] = weights[index].saturating_add(cost);
+            if weights[index].saturating_mul(vw.saturating_mul(vh)) > MAX_PAINT_OPS {
+                return Err(bad("spec draws too much for its view size".into()));
+            }
+            Ok(())
+        };
+        let mut fill = None;
+        let mut edge = None;
+        let mut raw = Vec::new();
+        for tok in toks {
+            match tok.split_once('=') {
+                Some(("fill", v)) => fill = Some(hex(v).map_err(|e| bad(e))?),
+                Some(("edge", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
+                Some(("stroke", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
+                Some((k, _)) => return Err(bad(format!("unknown attribute '{k}'"))),
+                None => raw.push(tok),
+            }
+        }
+        if cmd == "circle" || cmd == "ellipse" {
+            // circle cx,cy r | ellipse cx,cy rx,ry
+            let wanted = if cmd == "circle" { 2 } else { 3 };
+            if raw.len() != wanted {
+                return Err(bad(format!(
+                    "{cmd} needs a centre point plus {} radius value{}",
+                    wanted - 1,
+                    if wanted == 3 { "s" } else { "" }
+                )));
+            }
+            let c = point(raw[0]).map_err(|e| bad(e))?;
+            let mut radii = Vec::new();
+            for tok in &raw[1..] {
+                let r: f64 = tok
+                    .parse()
+                    .map_err(|_| bad(format!("bad radius '{tok}'")))?;
+                if !(r.is_finite() && r > 0.0) {
+                    return Err(bad(format!("radius needs > 0: '{tok}'")));
+                }
+                radii.push(r);
+            }
+            let fill = fill.ok_or_else(|| bad(format!("{cmd} needs fill=#rrggbb")))?;
+            let edge = edge.unwrap_or(fill);
+            let (rx, ry) = if radii.len() == 2 {
+                (radii[0], radii[1])
+            } else {
+                (radii[0], radii[0])
+            };
+            paint(
+                px,
+                *w,
+                *h,
+                |x, y| ((x - c.0) / rx).powi(2) + ((y - c.1) / ry).powi(2) <= 1.0,
+                fill,
+                edge,
+            );
+            charge(1)?;
+            continue;
+        }
+        let points = points_of(&raw).map_err(|e| bad(e))?;
+        match cmd {
+            "poly" => {
+                if points.len() < 3 {
+                    return Err(bad("poly needs at least 3 points".into()));
+                }
+                let fill = fill.ok_or_else(|| bad("poly needs fill=#rrggbb".into()))?;
+                let edge = edge.unwrap_or(fill);
+                charge(points.len())?;
+                paint(px, *w, *h, |x, y| in_poly(&points, x, y), fill, edge);
+            }
+            "line" => {
+                if points.len() != 2 {
+                    return Err(bad("line needs exactly 2 points".into()));
+                }
+                let stroke = fill
+                    .or(edge)
+                    .ok_or_else(|| bad("line needs stroke=#rrggbb".into()))?;
+                let (a, b) = (points[0], points[1]);
+                seg(
+                    px,
+                    *w,
+                    *h,
+                    (a.0 as i32, a.1 as i32),
+                    (b.0 as i32, b.1 as i32),
+                    stroke,
+                );
+                charge(1)?;
+            }
+            "rect" => {
+                if points.len() != 2 {
+                    return Err(bad("rect needs exactly 2 corner points".into()));
+                }
+                let (a, b) = (points[0], points[1]);
+                let fill = fill.ok_or_else(|| bad("rect needs fill=#rrggbb".into()))?;
+                let edge = edge.unwrap_or(fill);
+                rect(
+                    px,
+                    *w,
+                    *h,
+                    a.0 as i32,
+                    a.1 as i32,
+                    b.0 as i32,
+                    b.1 as i32,
+                    fill,
+                    edge,
+                );
+                charge(1)?;
+            }
+            _ => return Err(bad(format!("unknown command '{cmd}'"))),
+        }
+    }
+    if views.len() != 4 {
+        return Err(format!(
+            "{path}: need 4 view blocks (top, side, front, back), found {}",
+            views.len()
+        ));
+    }
+    const GAP: usize = 48;
+    let h = views.iter().map(|v| v.1).max().unwrap_or(1);
+    let w = views.iter().map(|v| v.0).sum::<usize>() + 3 * GAP;
+    // Aggregate bound: four full-size views would otherwise nest millions of
+    // serde values and dwarf the decoded pixel budget. 4096 per axis stays under
+    // this because each view is capped at 4M px, so a full sheet is refused.
+    const MAX_SHEET_PX: usize = 1 << 25;
+    if w.saturating_mul(h) > MAX_SHEET_PX {
+        return Err(format!("{path}: sheet too large ({w}x{h})"));
+    }
+    let mut px = blank(w, h, WHITE);
+    let mut x = 0;
+    for (vw, vh, vpx) in views {
+        let y0 = (h - vh) / 2;
+        for y in 0..vh {
+            for cx in 0..vw {
+                put(&mut px, w, h, (x + cx) as i32, (y0 + y) as i32, vpx[y * vw + cx]);
+            }
+        }
+        x += vw + GAP;
+    }
+    Ok((w, h, px))
+}
+
+fn points_of(raw: &[&str]) -> Result<Vec<(f64, f64)>, String> {
+    // Every point costs a containment test per pixel in `paint`, so a 1 MiB spec
+    // full of points would hold memory flat and burn minutes of CPU.
+    const MAX_POINTS: usize = 256;
+    if raw.len() > MAX_POINTS {
+        return Err(format!("{} points (max {MAX_POINTS})", raw.len()));
+    }
+    raw.iter().map(|t| point(*t)).collect()
+}
+
+fn hex(value: &str) -> Result<[u8; 4], String> {
+    let s = value.strip_prefix('#').unwrap_or(value);
+    if s.len() != 6 {
+        return Err(format!("bad colour '{value}' (want #rrggbb)"));
+    }
+    let n = u32::from_str_radix(s, 16).map_err(|_| format!("bad colour '{value}'"))?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8, 255])
+}
+
+fn point(tok: &str) -> Result<(f64, f64), String> {
+    let (x, y) = tok
+        .split_once(',')
+        .ok_or_else(|| format!("bad point '{tok}' (want x,y)"))?;
+    let x = x
+        .parse::<f64>()
+        .map_err(|_| format!("bad point '{tok}'"))?;
+    let y = y
+        .parse::<f64>()
+        .map_err(|_| format!("bad point '{tok}'"))?;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(format!("bad point '{tok}'"));
+    }
+    Ok((x, y))
+}
+
 fn blank(w: usize, h: usize, bg: [u8; 4]) -> Vec<[u8; 4]> {
     vec![bg; w * h]
 }
@@ -1008,7 +1281,51 @@ fn paint(
     }
 }
 
+// A spec coordinate may saturate to i32::MAX and the walk length is set by the
+// endpoints, so every loop runs over a span clipped to the canvas. A shape whose
+// span is empty is skipped: clamping each endpoint instead would park a dot in
+// the corner for a shape that never touches the sheet.
+fn span(lo: i32, hi: i32, len: usize) -> Option<(i32, i32)> {
+    if len == 0 {
+        return None;
+    }
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let last = len as i32 - 1;
+    let (lo, hi) = (lo.max(0), hi.min(last));
+    (lo <= hi).then_some((lo, hi))
+}
+
 fn seg(px: &mut [Rgb], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: Rgb) {
+    // Liang-Barsky: the visible part of the segment, or nothing.
+    let (x0, y0) = (a.0 as f64, a.1 as f64);
+    // Saturating i32 casts put a far point at i32::MIN/MAX, where subtraction
+    // overflows; widening first keeps the delta finite.
+    let (dx, dy) = (b.0 as f64 - x0, b.1 as f64 - y0);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [
+        (-dx, x0),
+        (dx, (w as f64 - 1.0) - x0),
+        (-dy, y0),
+        (dy, (h as f64 - 1.0) - y0),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    if t0 > t1 {
+        return;
+    }
+    let at = |t: f64| ((x0 + dx * t).round() as i32, (y0 + dy * t).round() as i32);
+    let (a, b) = (at(t0), at(t1));
     let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
     for i in 0..=n {
         put(px, w, h, a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n, c);
@@ -1016,9 +1333,15 @@ fn seg(px: &mut [Rgb], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: Rgb)
 }
 
 fn rect(px: &mut [Rgb], w: usize, h: usize, x0: i32, y0: i32, x1: i32, y1: i32, fill: Rgb, edge: Rgb) {
+    // The outline belongs on the requested corners, not the clipped ones: a rect
+    // that leaves the canvas must not grow an edge along the canvas border.
+    let (ox0, ox1, oy0, oy1) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+    let (Some((x0, x1)), Some((y0, y1))) = (span(x0, x1, w), span(y0, y1, h)) else {
+        return;
+    };
     for y in y0..=y1 {
         for x in x0..=x1 {
-            let ring = x == x0 || y == y0 || x == x1 || y == y1;
+            let ring = x == ox0 || y == oy0 || x == ox1 || y == oy1;
             put(px, w, h, x, y, if ring { edge } else { fill });
         }
     }
@@ -1026,40 +1349,44 @@ fn rect(px: &mut [Rgb], w: usize, h: usize, x0: i32, y0: i32, x1: i32, y1: i32, 
 
 fn sword_face(px: &mut [Rgb], w: usize, h: usize) {
     let cx = 40.0;
-    let blade = [(cx - 7.0, 45.0), (cx + 7.0, 45.0), (cx + 5.0, 108.0), (cx, 122.0), (cx - 5.0, 108.0)];
+    // Width x length. Every span here reappears in sword_profile (length x depth)
+    // and sword_end (width x depth), so the three projections agree cell for cell.
+    let blade = [(cx - 7.0, 48.0), (cx + 7.0, 48.0), (cx + 2.0, 124.0), (cx, 125.0), (cx - 2.0, 124.0)];
     paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
-    seg(px, w, h, (38, 48), (39, 105), S_STEEL_H);
-    seg(px, w, h, (34, 48), (35, 105), S_STEEL_D);
-    rect(px, w, h, 35, 15, 45, 35, S_GRIP, S_INK);
-    seg(px, w, h, (37, 17), (37, 33), S_GRIP_H);
-    let guard = [(8.0, 35.0), (72.0, 35.0), (72.0, 41.0), (64.0, 46.0), (16.0, 46.0), (8.0, 41.0)];
-    paint(px, w, h, |x, y| in_poly(&guard, x, y), S_GOLD, S_INK);
-    seg(px, w, h, (12, 37), (68, 37), S_GOLD_H);
+    seg(px, w, h, (38, 50), (40, 120), S_STEEL_H);
+    seg(px, w, h, (34, 50), (35, 110), S_STEEL_D);
+    rect(px, w, h, 35, 16, 45, 36, S_GRIP, S_INK);
+    seg(px, w, h, (37, 18), (37, 34), S_GRIP_H);
+    rect(px, w, h, 8, 36, 72, 47, S_GOLD, S_INK);
+    seg(px, w, h, (12, 38), (68, 38), S_GOLD_H);
     paint(px, w, h, |x, y| (x - cx).powi(2) / 81.0 + (y - 10.0).powi(2) / 36.0 <= 1.0, S_GOLD, S_INK);
-    seg(px, w, h, (35, 7), (45, 7), S_GOLD_H);
+    seg(px, w, h, (34, 7), (46, 7), S_GOLD_H);
 }
 
 fn sword_profile(px: &mut [Rgb], w: usize, h: usize) {
     let cy = 20.0;
-    let blade = [(45.0, cy - 3.0), (45.0, cy + 3.0), (108.0, cy + 2.0), (122.0, cy), (108.0, cy - 2.0)];
+    // Length x depth: the guard here is as thin as its end-on bar (12 deep), not a
+    // 36-px wall, so the carve's intersection keeps the crossguard thin.
+    let blade = [(48.0, cy - 3.0), (48.0, cy + 3.0), (124.0, cy + 2.0), (125.0, cy), (124.0, cy - 2.0)];
     paint(px, w, h, |x, y| in_poly(&blade, x, y), S_STEEL, S_INK);
-    seg(px, w, h, (48, 19), (105, 19), S_STEEL_H);
-    rect(px, w, h, 15, 15, 35, 25, S_GRIP, S_INK);
-    seg(px, w, h, (17, 17), (33, 17), S_GRIP_H);
-    rect(px, w, h, 35, 2, 45, 38, S_GOLD, S_INK);
-    seg(px, w, h, (37, 5), (37, 35), S_GOLD_H);
-    paint(px, w, h, |x, y| (x - 10.0).powi(2) / 36.0 + (y - cy).powi(2) / 49.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (50, 19), (120, 19), S_STEEL_H);
+    rect(px, w, h, 16, 15, 36, 25, S_GRIP, S_INK);
+    seg(px, w, h, (18, 17), (34, 17), S_GRIP_H);
+    rect(px, w, h, 36, 14, 47, 25, S_GOLD, S_INK);
+    seg(px, w, h, (37, 15), (37, 25), S_GOLD_H);
+    paint(px, w, h, |x, y| (x - 10.0).powi(2) / 36.0 + (y - cy).powi(2) / 81.0 <= 1.0, S_GOLD, S_INK);
+    seg(px, w, h, (6, 20), (14, 20), S_GOLD_H);
 }
 
 fn sword_end(px: &mut [Rgb], w: usize, h: usize) {
     let cx = 40.0;
-    rect(px, w, h, 8, 12, 72, 28, S_GOLD, S_INK);
-    seg(px, w, h, (12, 14), (68, 14), S_GOLD_H);
-    rect(px, w, h, 32, 14, 48, 26, S_STEEL, S_INK);
-    seg(px, w, h, (39, 16), (39, 24), S_STEEL_H);
-    rect(px, w, h, 35, 16, 45, 24, S_GRIP, S_INK);
-    paint(px, w, h, |x, y| (x - cx).powi(2) / 100.0 + (y - 20.0).powi(2) / 121.0 <= 1.0, S_GOLD, S_INK);
-    seg(px, w, h, (34, 12), (46, 12), S_GOLD_H);
+    // Width x depth, drawn back to front: pommel disc, guard bar, grip, blade tip.
+    paint(px, w, h, |x, y| (x - cx).powi(2) + (y - 20.0).powi(2) <= 81.0, S_GOLD, S_INK);
+    rect(px, w, h, 8, 14, 72, 25, S_GOLD, S_INK);
+    seg(px, w, h, (12, 16), (68, 16), S_GOLD_H);
+    rect(px, w, h, 35, 15, 45, 25, S_GRIP, S_INK);
+    rect(px, w, h, 33, 17, 47, 23, S_STEEL, S_INK);
+    seg(px, w, h, (39, 18), (39, 22), S_STEEL_H);
 }
 
 fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {
@@ -1081,7 +1408,6 @@ fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {
     }
     (w, h, px)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1332,6 +1658,59 @@ mod tests {
         let run_widths: Vec<usize> = runs.iter().map(|&(_, run)| run).collect();
         assert_eq!(widths, run_widths, "crops not in engine reading order");
 
+        // One body, three views. The face, profile and end panels must describe the
+        // same solid: nothing invented (every voxel inside all three masks) and
+        // nothing lost (every face cell carried by some slice). The pre-fix panels
+        // disagreed — a 36-px guard wall in profile against a 12-px end bar, the end
+        // blade in a different place — and this test stayed green, so the agreement
+        // is measured here instead of trusted from the comments above.
+        let volume = out[0].as_array().expect("volume");
+        let shown = out[1].as_array().expect("display views");
+        let opaque = |plane: &serde_json::Value, y: usize, x: usize| {
+            plane[y][x][3].as_u64() == Some(255)
+        };
+        let (depth, length, width) = (
+            volume.len(),
+            shown[0].as_array().expect("face rows").len(),
+            shown[0][0].as_array().expect("face cols").len(),
+        );
+        let (face, profile, end) = (&shown[0], &shown[1], &shown[2]);
+        let mut carried = vec![0usize; length * width];
+        let mut filled = vec![0usize; depth];
+        for (z, plane) in volume.iter().enumerate() {
+            // assemble maps slice z to side/front row depth-1-z.
+            let row = depth - 1 - z;
+            for (y, cells) in plane.as_array().expect("plane").iter().enumerate() {
+                for (x, cell) in cells.as_array().expect("row").iter().enumerate() {
+                    if cell[3].as_u64() != Some(255) {
+                        continue;
+                    }
+                    assert!(opaque(face, y, x), "voxel ({z},{y},{x}) outside the face view");
+                    // views_to_slices mirrors the side view for a left-facing preset and
+                    // un-mirrors it for display, so the shown profile column is reversed.
+                    assert!(
+                        opaque(profile, row, length - 1 - y),
+                        "voxel ({z},{y},{x}) outside the profile view"
+                    );
+                    assert!(opaque(end, row, x), "voxel ({z},{y},{x}) outside the end view");
+                    carried[y * width + x] += 1;
+                    filled[z] += 1;
+                }
+            }
+        }
+        for y in 0..length {
+            for x in 0..width {
+                assert!(
+                    !opaque(face, y, x) || carried[y * width + x] > 0,
+                    "face cell ({y},{x}) carved away"
+                );
+            }
+        }
+        assert!(
+            filled.iter().all(|&n| n > 0),
+            "slice came out empty: {filled:?}"
+        );
+
         // Negative control: -1 cannot separate the white background, so the engine must
         // fail its own "expected 4" check instead of returning four crops.
         let err = crate::engine::views_to_slices(
@@ -1348,5 +1727,116 @@ mod tests {
         )
         .expect_err("bad bg_tol must not carve four views");
         assert!(err.contains("expected 4"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn shape_spec_carves_four_views_without_a_rasteriser() {
+        // A new object is data, not code: four views, three primitives, one carve.
+        let path = std::env::temp_dir().join(format!("walsy-shape-{}.shape", std::process::id()));
+        std::fs::write(
+            &path,
+            concat!(
+                "// double-headed sword: one grip, a point at each end\n",
+                "view 40 120\n",
+                "poly 16,8 24,8 21,116 20,118 19,116 fill=#92a0b2 edge=#18181e\n",
+                "rect 17,52 23,70 fill=#7a4c2a edge=#18181e\n",
+                "view 120 40\n",
+                "poly 8,16 8,24 116,21 118,20 116,19 fill=#92a0b2 edge=#18181e\n",
+                "rect 52,17 70,23 fill=#7a4c2a edge=#18181e\n",
+                "view 40 40\n",
+                "rect 14,12 26,28 fill=#92a0b2 edge=#18181e\n",
+                "view 40 40\n",
+                "rect 14,12 26,28 fill=#92a0b2 edge=#18181e\n",
+            ),
+        )
+        .unwrap();
+        let (w, h, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!((w, h), (40 + 120 + 40 + 40 + 3 * 48, 120));
+        assert_eq!(px[20 * w + 20], [146, 160, 178, 255], "top view blade fill");
+
+        let sheet = engine_sheet(w, h, &px);
+        let out = crate::engine::views_to_slices(
+            sheet,
+            None,
+            "down".into(),
+            "left".into(),
+            "reading".into(),
+            24,
+            0.2,
+            70,
+            28,
+            false,
+        )
+        .expect("a shape spec carves like a preset sheet");
+        assert_eq!(out[1].as_array().expect("display views").len(), 4);
+
+        std::fs::write(&path, "view 10 10\nview 10 10\nview 10 10\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("three views are not a sheet");
+        assert!(err.contains("need 4 view blocks"), "unexpected error: {err}");
+
+        // A saturated cast used to walk 2^31 steps per axis; clamping keeps it finite.
+        std::fs::write(&path, "view 10 10\nrect 0,0 1e300,1e300 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("still not four views");
+        assert!(err.contains("need 4 view blocks"), "unexpected error: {err}");
+
+        // `paint` costs one containment test per vertex per pixel, so vertices
+        // are budgeted against the view's area instead of only per draw.
+        let flood = |pts: usize| {
+            format!(
+                "view 4000 1000\npoly {} fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\n",
+                "1,1 ".repeat(pts)
+            )
+        };
+        std::fs::write(&path, flood(256)).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("paint budget is bounded");
+        assert!(
+            err.contains("draws too much for its view size"),
+            "unexpected error: {err}"
+        );
+
+        std::fs::write(&path, format!("//{}", "x".repeat(1 << 21))).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("spec must stay small");
+        assert!(err.contains("spec too large"), "unexpected error: {err}");
+
+        // Points cost a per-pixel test each, so a forest of them is refused before it runs.
+        let many = "1,1 ".repeat(300);
+        std::fs::write(&path, format!("view 10 10\npoly {many} fill=#ffffff\n")).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("point count is bounded");
+        assert!(err.contains("points (max 256)"), "unexpected error: {err}");
+
+        // A shape entirely off the canvas must paint nothing, not its nearest corner.
+        std::fs::write(
+            &path,
+            "view 10 10\nrect 200,200 300,300 fill=#ff0000\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        let (w, _, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!(px[9 * w + 9], WHITE, "off-canvas rect must not touch the corner");
+
+        // A rect that leaves the canvas keeps its outline on its own corners, so
+        // no edge is painted along the canvas border it crosses.
+        std::fs::write(
+            &path,
+            "view 10 10\nrect -5,-5 4,4 fill=#ff0000 edge=#0000ff\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        let (_, _, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!(px[0], [255, 0, 0, 255], "clipped rect draws no canvas-border edge");
+
+        // A draw before the first `view` used to underflow the view index and panic.
+        std::fs::write(&path, "rect 1,1 5,5 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("a draw has no block");
+        assert!(
+            err.contains("before any view block"),
+            "unexpected error: {err}"
+        );
+
+        // Saturated casts put an end at i32::MIN/MAX; subtracting there used to panic.
+        std::fs::write(
+            &path,
+            "view 10 10\nline -1e300,-1e300 1e300,1e300 stroke=#ff0000\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        shape(path.to_str().unwrap()).expect("a far line clips instead of overflowing");
     }
 }

@@ -2,7 +2,8 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,11 +14,13 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-strict] [--walsy-verdict]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-strict] [--walsy-verdict]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG (size, colours, coverage,\n                        sibling specs.json size) and exit\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
 
 const MAX_DIM: usize = 10_000;
+// Decoded-pixel budget: a 405 KB PNG can still expand to a 10000x10000 RGBA buffer.
+const MAX_PIXELS: usize = 1 << 25;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
 const MAX_SLICES: i64 = 128;
 
@@ -30,6 +33,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-order", "{auto,reading}"),
     ("--walsy-colours", "WALSY_COLOURS"),
     ("--walsy-compose", "{apple,banana,grape,koltuk,orange,pear,sandalye,sword}"),
+    ("--walsy-shape", "WALSY_SHAPE"),
     ("--walsy-autorun", "WALSY_AUTORUN"),
     ("--walsy-autopipeline", "PRESET"),
     ("--walsy-shade", "WALSY_SHADE"),
@@ -40,6 +44,11 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-html", "WALSY_HTML"),
     ("--walsy-normals", "WALSY_NORMALS"),
     ("--walsy-emissive", "WALSY_EMISSIVE"),
+    ("--walsy-spec", "WALSY_SPEC"),
+    ("--walsy-frames", "WALSY_FRAMES"),
+    ("--walsy-inspect", "WALSY_INSPECT"),
+    ("--walsy-strict", ""),
+    ("--walsy-verdict", ""),
 ];
 
 #[derive(Default)]
@@ -47,6 +56,7 @@ struct Options {
     sheet: String,
     out: String,
     compose: Option<String>,
+    shape: Option<String>,
     autorun: Option<String>,
     autopipeline: Option<String>,
     explicit: Vec<&'static str>,
@@ -63,6 +73,11 @@ struct Options {
     html: Option<String>,
     normals: Option<String>,
     emissive: Option<String>,
+    spec: Option<String>,
+    frames: Option<usize>,
+    inspect: Option<String>,
+    strict: bool,
+    verdict: bool,
 }
 
 fn fail(message: &str) -> ExitCode {
@@ -180,6 +195,12 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             if flag == "--walsy-round" {
                 o.rounded = true;
             }
+            if flag == "--walsy-verdict" {
+                o.verdict = true;
+            }
+            if flag == "--walsy-strict" {
+                o.strict = true;
+            }
             i += 1;
             continue;
         } else {
@@ -187,9 +208,16 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 Some(v) => v,
                 None => {
                     i += 1;
-                    raw.get(i)
+                    let v = raw
+                        .get(i)
                         .map(|v| v.to_string_lossy().into_owned())
-                        .ok_or_else(|| format!("argument {flag}: expected one argument"))?
+                        .ok_or_else(|| format!("argument {flag}: expected one argument"))?;
+                    // A known flag is not a path: `--walsy-spec --walsy-html` used
+                    // to swallow the next flag as a filename and drop both silently.
+                    if resolve_flag(&v).is_ok() {
+                        return Err(format!("argument {flag}: expected one argument"));
+                    }
+                    v
                 }
             }
         };
@@ -198,6 +226,8 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 one_of(flag, &value, scripts_rs::compose::PRESETS)?;
                 o.compose = Some(value);
             }
+            "--walsy-shape" => o.shape = Some(value),
+            "--walsy-spec" => o.spec = Some(value),
             "--walsy-autorun" => o.autorun = Some(value),
             "--walsy-autopipeline" => {
                 one_of(flag, &value, scripts_rs::compose::PRESETS)?;
@@ -243,9 +273,30 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             "--walsy-html" => o.html = Some(value),
             "--walsy-normals" => o.normals = Some(value),
             "--walsy-emissive" => o.emissive = Some(value),
+            "--walsy-frames" => {
+                let n: usize = value
+                    .parse()
+                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
+                if !(1..=32).contains(&n) {
+                    return Err(format!("argument {flag}: out of range: '{value}' (1..32)"));
+                }
+                o.frames = Some(n);
+            }
+            "--walsy-inspect" => o.inspect = Some(value),
             _ => return Err(format!("unrecognized arguments: {word}")),
         }
         i += 1;
+    }
+    if o.inspect.is_some() {
+        // inspect reads one PNG and exits; anything else on the line would
+        // otherwise be dropped without a word.
+        if o.explicit.iter().any(|flag| *flag != "--walsy-inspect") || !positional.is_empty() {
+            return Err("argument --walsy-inspect: conflicts with other arguments".into());
+        }
+        return Ok(Some(o));
+    }
+    if o.shape.is_some() && o.compose.is_some() {
+        return Err("argument --walsy-shape: conflicts with --walsy-compose".into());
     }
     if o.autopipeline.is_some() && o.autorun.is_none() {
         return Err("the following arguments are required: --walsy-autorun <dir>".into());
@@ -272,23 +323,25 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
     {
         o.html = Some(path);
     }
+    // A preset sheet and a shape spec both replace the positional sheet argument.
+    let product_sheet = o.compose.is_some() || o.shape.is_some();
     if positional.is_empty() {
         if let Some(out) = auto_out {
-            if o.compose.is_some() {
+            if product_sheet {
                 o.sheet = "-".into();
                 o.out = out;
                 return Ok(Some(o));
             }
             return Err("the following arguments are required: sheet".into());
         }
-        return Err(if o.compose.is_some() {
+        return Err(if product_sheet {
             "the following arguments are required: out".into()
         } else {
             "the following arguments are required: sheet, out".into()
         });
     }
     if positional.len() == 1 {
-        if o.compose.is_some() {
+        if product_sheet {
             if auto_out.is_some() {
                 return Err("unrecognized arguments: positional out with --walsy-autorun".into());
             }
@@ -309,7 +362,7 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             positional[2..].join(" ")
         ));
     }
-    if o.compose.is_some() {
+    if product_sheet {
         return Err(format!(
             "unrecognized arguments: positional sheet with --walsy-compose ({})",
             positional[0]
@@ -328,8 +381,11 @@ fn check_dims(w: usize, h: usize) -> Result<usize, String> {
     if w > MAX_DIM || h > MAX_DIM {
         return Err("image too large".into());
     }
-    w.checked_mul(h)
-        .ok_or_else(|| "image too large".into())
+    let count = w.checked_mul(h).ok_or_else(|| "image too large".to_string())?;
+    if count > MAX_PIXELS {
+        return Err("image too large".into());
+    }
+    Ok(count)
 }
 
 fn next_token(bytes: &[u8], at: &mut usize) -> Result<Vec<u8>, String> {
@@ -429,7 +485,9 @@ fn at_byte(buf: &[u8], at: usize) -> Result<u8, String> {
         .ok_or_else(|| "bad PNG".into())
 }
 
-fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+// Returns the decoded scanlines and their layout untouched: callers read pixels
+// through `rgba_at`, so a stats-only pass never materialises an RGBA copy.
+fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>, png::OutputInfo), String> {
     let mut decoder = Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -441,37 +499,34 @@ fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     let size = reader.output_buffer_size().ok_or("bad PNG size")?;
     let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    let mut px = Vec::with_capacity(w * h);
-    for y in 0..h {
-        for x in 0..w {
-            let at = (y * w + x) * info.color_type.samples();
-            let rgba = match info.color_type {
-                ColorType::Rgba => [
-                    at_byte(&buf, at)?,
-                    at_byte(&buf, at + 1)?,
-                    at_byte(&buf, at + 2)?,
-                    at_byte(&buf, at + 3)?,
-                ],
-                ColorType::Rgb => [
-                    at_byte(&buf, at)?,
-                    at_byte(&buf, at + 1)?,
-                    at_byte(&buf, at + 2)?,
-                    255,
-                ],
-                ColorType::GrayscaleAlpha => {
-                    let g = at_byte(&buf, at)?;
-                    [g, g, g, at_byte(&buf, at + 1)?]
-                }
-                ColorType::Grayscale => {
-                    let g = at_byte(&buf, at)?;
-                    [g, g, g, 255]
-                }
-                ColorType::Indexed => return Err("palette not expanded".into()),
-            };
-            px.push(rgba);
+    Ok((w, h, buf, info))
+}
+
+fn rgba_at(buf: &[u8], info: &png::OutputInfo, index: usize) -> Result<[u8; 4], String> {
+    let at = index * info.color_type.samples();
+    Ok(match info.color_type {
+        ColorType::Rgba => [
+            at_byte(buf, at)?,
+            at_byte(buf, at + 1)?,
+            at_byte(buf, at + 2)?,
+            at_byte(buf, at + 3)?,
+        ],
+        ColorType::Rgb => [
+            at_byte(buf, at)?,
+            at_byte(buf, at + 1)?,
+            at_byte(buf, at + 2)?,
+            255,
+        ],
+        ColorType::GrayscaleAlpha => {
+            let g = at_byte(buf, at)?;
+            [g, g, g, at_byte(buf, at + 1)?]
         }
-    }
-    Ok((w, h, px))
+        ColorType::Grayscale => {
+            let g = at_byte(buf, at)?;
+            [g, g, g, 255]
+        }
+        ColorType::Indexed => return Err("palette not expanded".into()),
+    })
 }
 
 // shortcut: macOS-only raster conversion; add a cross-platform decoder when other hosts matter.
@@ -507,25 +562,16 @@ fn raster_to_png(path: &str) -> Result<Vec<u8>, String> {
     png
 }
 
-fn load_image(path: &str) -> Result<Value, String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    let (w, h, pixels) = if bytes.starts_with(b"P3") && bytes.get(2).is_some_and(u8::is_ascii_whitespace)
-    {
-        ppm_ascii(&bytes)?
-    } else if bytes.starts_with(b"P6") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
-        ppm_binary(&bytes)?
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        decode_png(&bytes)?
-    } else {
-        decode_png(&raster_to_png(path)?)?
-    };
+fn rows_from(
+    w: usize,
+    h: usize,
+    get: impl Fn(usize) -> Result<[u8; 4], String>,
+) -> Result<Value, String> {
     let mut rows = Vec::with_capacity(h);
     for y in 0..h {
         let mut row = Vec::with_capacity(w);
         for x in 0..w {
-            let px = pixels
-                .get(y * w + x)
-                .ok_or_else(|| "bad image size".to_owned())?;
+            let px = get(y * w + x)?;
             row.push(Value::Array(px.iter().map(|v| json!(v)).collect()));
         }
         rows.push(Value::Array(row));
@@ -533,8 +579,84 @@ fn load_image(path: &str) -> Result<Value, String> {
     Ok(Value::Array(rows))
 }
 
+// A sheet or strip is a few MB; opening it as a regular file keeps a device or
+// FIFO from streaming forever, and the read is capped in case it grows.
+const MAX_IMAGE_BYTES: u64 = 64 << 20;
+
+fn read_capped(path: &str) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a regular file"));
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{path}: file too large"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!("{path}: file too large"));
+    }
+    Ok(bytes)
+}
+
+fn load_image(path: &str) -> Result<Value, String> {
+    let bytes = read_capped(path)?;
+    if bytes.starts_with(b"P3") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
+        let (w, h, px) = ppm_ascii(&bytes)?;
+        rows_from(w, h, |i| {
+            px.get(i)
+                .copied()
+                .ok_or_else(|| "bad image size".to_owned())
+        })
+    } else if bytes.starts_with(b"P6") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
+        let (w, h, px) = ppm_binary(&bytes)?;
+        rows_from(w, h, |i| {
+            px.get(i)
+                .copied()
+                .ok_or_else(|| "bad image size".to_owned())
+        })
+    } else {
+        let png = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            bytes
+        } else {
+            raster_to_png(path)?
+        };
+        let (w, h, buf, info) = decode_png(&png)?;
+        rows_from(w, h, |i| rgba_at(&buf, &info, i))
+    }
+}
+
 fn write_image(path: &str, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(), String> {
     fs::write(path, scripts_rs::engine::png_bytes(w, h, pixels)).map_err(|e| e.to_string())
+}
+
+// Written only when --walsy-spec is set; the sheet holds all four views.
+fn write_spec_sheet(o: &Options, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(), String> {
+    if o.spec.is_none() {
+        return Ok(());
+    }
+    let path = beside(&o.out, "-sheet", "png");
+    ensure_parent(&path)?;
+    write_image(&path, w, h, pixels)
+}
+
+fn beside(path: &str, suffix: &str, ext: &str) -> String {
+    let stem = path.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(path);
+    format!("{stem}{suffix}.{ext}")
+}
+
+fn png_dims(path: &str) -> Option<(usize, usize)> {
+    let mut head = [0u8; 24];
+    fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if head[..8] != *b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let w = u32::from_be_bytes(head[16..20].try_into().ok()?) as usize;
+    let h = u32::from_be_bytes(head[20..24].try_into().ok()?) as usize;
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 fn sheet_value(w: usize, h: usize, pixels: &[[u8; 4]]) -> Value {
@@ -607,8 +729,107 @@ fn ensure_parent(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn view_dims(view: &Value) -> Option<(usize, usize)> {
+    let rows = view.as_array()?;
+    let cols = rows.first()?.as_array()?.len();
+    (cols > 0).then_some((rows.len(), cols))
+}
+
+// Pairwise 1 - relative difference on each view's rows and cols; 1.0 means the
+// extracted views agree on size, which is the cheap signal that carving is sane.
+fn view_agreement(views: &Value) -> f64 {
+    let dims: Vec<(usize, usize)> = views
+        .as_array()
+        .map(|a| a.iter().filter_map(view_dims).collect())
+        .unwrap_or_default();
+    if dims.len() < 2 {
+        return 0.0;
+    }
+    let (mut sum, mut n) = (0.0_f64, 0.0_f64);
+    for i in 0..dims.len() {
+        for j in i + 1..dims.len() {
+            for (a, b) in [(dims[i].0, dims[j].0), (dims[i].1, dims[j].1)] {
+                let max = a.max(b) as f64;
+                if max > 0.0 {
+                    sum += 1.0 - (a as f64 - b as f64).abs() / max;
+                    n += 1.0;
+                }
+            }
+        }
+    }
+    if n == 0.0 { 0.0 } else { (sum / n * 1000.0).round() / 1000.0 }
+}
+
+// Visible pixels and distinct RGB colours in one pass over the scanlines. A 2 MB
+// bitmask over the 24-bit colour space keeps memory constant on any input size.
+fn stats(w: usize, h: usize, buf: &[u8], info: &png::OutputInfo) -> Result<(usize, usize), String> {
+    let pixels = w.checked_mul(h).ok_or("bad image size")?;
+    let mut seen = vec![0u8; 1 << 21];
+    let mut visible = 0usize;
+    for i in 0..pixels {
+        let p = rgba_at(buf, info, i)?;
+        if p[3] > 0 {
+            visible += 1;
+            let idx = (usize::from(p[0]) << 16) | (usize::from(p[1]) << 8) | usize::from(p[2]);
+            seen[idx >> 3] |= 1 << (idx & 7);
+        }
+    }
+    let colours: usize = seen.iter().map(|b| b.count_ones() as usize).sum();
+    Ok((visible, colours))
+}
+
+fn inspect(path: &str) -> Result<(), String> {
+    let bytes = read_capped(path)?;
+    let (w, h, buf, info) = decode_png(&bytes)?;
+    let (visible, colours) = stats(w, h, &buf, &info)?;
+    let total = (w * h).max(1) as f64;
+    let coverage = (visible as f64 / total * 1000.0).round() / 1000.0;
+    // Only the size: a specs.json planted beside a strip is untrusted text and
+    // echoing it would hand an agent a prompt.
+    // MCP carves default to `<stem>-specs.json`, the CLI to `specs.json`; look
+    // for both so a strip made either way still reports its spec size.
+    let stem = Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let spec = Path::new(path)
+        .parent()
+        .map(|dir| [dir.join("specs.json"), dir.join(format!("{stem}-specs.json"))])
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
+        .and_then(|p| fs::metadata(p).ok())
+        .map(|m| json!({ "bytes": m.len() }))
+        .unwrap_or(Value::Null);
+    println!(
+        "{}",
+        json!({
+            "ok": visible > 0,
+            "w": w,
+            "h": h,
+            "bytes": bytes.len(),
+            "colours": colours,
+            "coverage": coverage,
+            "spec": spec,
+        })
+    );
+    Ok(())
+}
+
 fn execute(o: &mut Options) -> Result<(), String> {
-    let sheet = if let Some(kind) = o.compose.clone() {
+    if let Some(path) = o.inspect.clone() {
+        return inspect(&path);
+    }
+    let sheet = if let Some(path) = o.shape.clone() {
+        // A shape spec is already laid out in reading order.
+        if !o.explicit.contains(&"--walsy-order") {
+            o.order = "reading".into();
+        }
+        let (w, h, pixels) =
+            scripts_rs::compose::shape(&path).map_err(|e| format!("ERR: {e}"))?;
+        write_spec_sheet(o, w, h, &pixels)?;
+        sheet_value(w, h, &pixels)
+    } else if let Some(kind) = o.compose.clone() {
         let d = scripts_rs::compose::defaults(&kind)
             .ok_or_else(|| format!("unknown compose preset: {kind}"))?;
         if !o.explicit.contains(&"--walsy-slices") {
@@ -639,6 +860,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
             o.bg_tol = d.bg_tol;
         }
         let (w, h, pixels) = scripts_rs::compose::sheet(&kind)?;
+        write_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else {
         load_image(&o.sheet)?
@@ -670,12 +892,59 @@ fn execute(o: &mut Options) -> Result<(), String> {
     let z = planes.len();
     let h = planes.first().and_then(Value::as_array).map_or(0, Vec::len);
     let (strip_w, strip_h, pixels) = flatten(&volume)?;
-    let slice_w = strip_w / z.max(1);
+    let agreement = view_agreement(&views);
+    let thin = scripts_rs::engine::thin_runs(&volume, 3)?;
+    // Strict is a refusal, not a warning: it fires before anything is written,
+    // so a caller that ignores the exit code never picks up a broken strip.
+    if o.strict {
+        let mut failures = Vec::new();
+        if z < 2 {
+            failures.push("fewer than 2 slices".to_string());
+        }
+        if pixels.is_empty() {
+            failures.push("empty strip".to_string());
+        }
+        if agreement < 0.6 {
+            failures.push(format!("view agreement {agreement:.3} below 0.6"));
+        }
+        if !thin.is_empty() {
+            failures.push(format!("{} one-pixel-thin run(s)", thin.len()));
+        }
+        if !failures.is_empty() {
+            if o.verdict {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": false,
+                        "slices": z,
+                        "sliceW": strip_w / z.max(1),
+                        "sliceH": strip_h,
+                        "w": strip_w,
+                        "h": strip_h,
+                        "strip_bytes": Value::Null,
+                        "frames_bytes": Value::Null,
+                        "preview_bytes": Value::Null,
+                        "viewer_bytes": Value::Null,
+                        "views": views.as_array().map_or(0, Vec::len),
+                        "agreement": agreement,
+                        "spec": Value::Null,
+                        "strict": failures,
+                    })
+                );
+            }
+            return Err(format!("ERR: strict: {}", failures.join("; ")));
+        }
+    }
     ensure_parent(&o.out)?;
     write_image(&o.out, strip_w, strip_h, &pixels)?;
-    println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
+    // Spec truth comes from the strip on disk, not from the sheet spec.
+    let (strip_w, strip_h) = png_dims(&o.out).unwrap_or((strip_w, strip_h));
+    let slice_w = strip_w / z.max(1);
+    if !o.verdict {
+        println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
+    }
 
-    for run in scripts_rs::engine::thin_runs(&volume, 3)? {
+    for run in &thin {
         let a = run
             .get(0)
             .and_then(Value::as_u64)
@@ -684,9 +953,11 @@ fn execute(o: &mut Options) -> Result<(), String> {
             .get(1)
             .and_then(Value::as_u64)
             .ok_or("bad run")?;
-        println!(
-            "warning: slices {a}-{b} hold a 1px-thin part; it will blink as the stack turns. Draw posts, ropes and antennas at least 2px wide in the views."
-        );
+        if !o.verdict {
+            println!(
+                "warning: slices {a}-{b} hold a 1px-thin part; it will blink as the stack turns. Draw posts, ropes and antennas at least 2px wide in the views."
+            );
+        }
     }
 
     if let Some(path) = &o.normals {
@@ -694,19 +965,33 @@ fn execute(o: &mut Options) -> Result<(), String> {
         let norm = scripts_rs::engine::compute_normals(&volume)?;
         let (w, h, px) = flatten(&norm)?;
         write_image(path, w, h, &px)?;
-        println!("normals -> {path}");
+        if !o.verdict {
+            println!("normals -> {path}");
+        }
     }
     if let Some(path) = &o.emissive {
         ensure_parent(path)?;
         let glow = scripts_rs::engine::detect_emissive(&volume)?;
         let (w, h, px) = flatten(&glow)?;
         write_image(path, w, h, &px)?;
-        println!("emissive -> {path}");
+        if !o.verdict {
+            println!("emissive -> {path}");
+        }
     }
     if let Some(path) = &o.preview {
         ensure_parent(path)?;
         scripts_rs::engine::build_preview(&volume, &views, &json!(path))?;
-        println!("preview -> {path}");
+        if !o.verdict {
+            println!("preview -> {path}");
+        }
+    }
+    if let Some(count) = o.frames {
+        let path = beside(&o.out, "-frames", "png");
+        ensure_parent(&path)?;
+        scripts_rs::engine::frames_sheet(&volume, count, &json!(path))?;
+        if !o.verdict {
+            println!("frames -> {path} ({count} steps)");
+        }
     }
     if let Some(path) = &o.html {
         ensure_parent(path)?;
@@ -715,7 +1000,76 @@ fn execute(o: &mut Options) -> Result<(), String> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         scripts_rs::engine::build_html_viewer(&volume, &views, &json!(path), title)?;
-        println!("viewer -> {path}");
+        if !o.verdict {
+            println!("viewer -> {path}");
+        }
+    }
+    if let Some(path) = &o.spec {
+        let title = Path::new(&o.out)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sheet = if o.shape.is_some() || o.compose.is_some() {
+            beside(&o.out, "-sheet", "png")
+        } else {
+            o.sheet.clone()
+        };
+        let spec = json!({
+            "title": title,
+            "slices": z,
+            "sliceWidth": slice_w,
+            "sliceHeight": strip_h,
+            "sheet": &sheet,
+            "top": &sheet,
+            "side": &sheet,
+            "front": &sheet,
+            "back": &sheet,
+            "strip": &o.out,
+            "check": &o.preview,
+            "viewer": &o.html,
+        });
+        ensure_parent(path)?;
+        let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
+        fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+        if !o.verdict {
+            println!("spec -> {path}");
+        }
+    }
+    if o.verdict {
+        let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
+        let frames_bytes = o
+            .frames
+            .map(|_| beside(&o.out, "-frames", "png"))
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let preview_bytes = o
+            .preview
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let viewer_bytes = o
+            .html
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let views_n = views.as_array().map_or(0, Vec::len);
+        let preview_ok = o.preview.is_none() || preview_bytes.is_some_and(|b| b > 0);
+        let ok = z > 1 && strip_bytes > 0 && preview_ok;
+        println!(
+            "{}",
+            json!({
+                "ok": ok,
+                "slices": z,
+                "sliceW": slice_w,
+                "sliceH": strip_h,
+                "w": strip_w,
+                "h": strip_h,
+                "strip_bytes": strip_bytes,
+                "frames_bytes": frames_bytes,
+                "preview_bytes": preview_bytes,
+                "viewer_bytes": viewer_bytes,
+                "views": views_n,
+                "agreement": agreement,
+                "spec": &o.spec,
+            })
+        );
     }
     Ok(())
 }
@@ -732,13 +1086,16 @@ struct PipelineRow {
     entry: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 22] = [
+const PIPELINE_TESTS: [&str; 25] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
+    "global_a2_frames_strict_inspect",
     "global_a2_front_back_mirror",
+    "global_a2_shape_spec",
+    "global_a2_shape_stdin_verdict",
     "global_a2_side_nose",
     "global_a2_slices_max",
     "global_a2_slices_one",
@@ -759,10 +1116,6 @@ const PIPELINE_TESTS: [&str; 22] = [
 
 const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];
 const LINT_PIPELINE_TESTS: [&str; 1] = ["global_t09_lint_negative"];
-
-fn pipeline_test_count() -> usize {
-    PIPELINE_TESTS.len() + MCP_PIPELINE_TESTS.len() + LINT_PIPELINE_TESTS.len()
-}
 
 fn chrome_path() -> Option<String> {
     if let Ok(path) = std::env::var("WALSY_CHROME") {
@@ -806,6 +1159,8 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     use std::io::Read;
     use std::process::Stdio;
     scripts_rs::runner::sweep_stale_temps();
+    // Own process group so a deadline kill also takes a grandchild renderer/compiler.
+    command.process_group(0);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command
         .spawn()
@@ -836,13 +1191,13 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
                 timed_out = true;
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 break child
                     .wait()
                     .map_err(|e| format!("chrome wait failed: {e}"))?;
             }
             Err(e) => {
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 return Err(format!("chrome wait failed: {e}"));
             }
         }
@@ -851,7 +1206,11 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
         return Err(format!("chrome timed out after {}ms; killed", limit.as_millis()));
     }
     // A grandchild may keep the pipe open after exit, so never join the readers unbounded.
-    let grace = Duration::from_secs(2);
+    // Use what is left of the caller's horizon instead of a fixed 2 s: a clean exit that
+    // flushed slowly used to come back with an empty stdout and fail the caller.
+    let grace = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(2));
     Ok(Output {
         status,
         stdout: out_rx.recv_timeout(grace).unwrap_or_default(),
@@ -1102,7 +1461,7 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     ))
 }
 
-fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
+fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize, String), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let suites: [(&str, &[&str]); 3] = [
         ("rust/app/Cargo.toml", &PIPELINE_TESTS),
@@ -1110,6 +1469,8 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         ("rust/lint-skill/Cargo.toml", &LINT_PIPELINE_TESTS),
     ];
     let start = Instant::now();
+    // One cargo build per manifest, counted as spawned work even when a build fails.
+    *spawns += suites.len();
     let log_path = dir.join("tests.log");
     let mut log = String::new();
     let mut bins = Vec::new();
@@ -1149,6 +1510,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         }
         groups.push((manifest_rel, begin, bins.len()));
     }
+    *spawns += bins.len();
     let runs = scripts_rs::runner::run_all(&bins);
     for (manifest_rel, begin, end) in groups {
         log.push_str(&format!("=== {manifest_rel} ===\n"));
@@ -1162,6 +1524,32 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
         fs::write(&log_path, log).map_err(|e| format!("cannot write tests.log: {e}"))?;
         return Err(format!("cargo test failed; see {}", log_path.display()));
     }
+    // `--test` flags name integration targets only; without this the crates' own
+    // `#[cfg(test)]` suites never run in the pipeline at all.
+    let unit_suites = [
+        ("rust/scripts-rs/Cargo.toml", "--lib"),
+        ("rust/app/Cargo.toml", "--bins"),
+        ("rust/mcp/Cargo.toml", "--bins"),
+        ("rust/lint-skill/Cargo.toml", "--bins"),
+    ];
+    for (manifest, target) in unit_suites {
+        *spawns += 1;
+        let mut command = Command::new("cargo");
+        command
+            .args(["test", "--offline", "-q", target, "--manifest-path"])
+            .arg(root.join(manifest));
+        let out = chrome_run(command, Duration::from_secs(600))?;
+        log.push_str(&format!(
+            "=== {manifest} {target} ===\nstatus: {}\nstdout:\n{}\nstderr:\n{}\n",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+        if !out.status.success() {
+            fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+            return Err(format!("{manifest} unit tests failed; see {}", log_path.display()));
+        }
+    }
     let controls = match html_harnesses(&root, &mut log) {
         Ok(controls) => controls,
         Err(e) => {
@@ -1174,7 +1562,7 @@ fn pipeline_tests(dir: &Path) -> Result<(String, u128, usize, String), String> {
     Ok((
         log_path.display().to_string(),
         elapsed_us,
-        pipeline_test_count(),
+        bins.len() + unit_suites.len(),
         controls,
     ))
 }
@@ -1201,7 +1589,7 @@ fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
         .all(|source| newest_mtime(source).is_some_and(|newest| newest <= built))
 }
 
-fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
+fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let crate_dir = root.join("rust/lint-skill");
     let binary = root.join("rust/lint-skill/target/release/lint-skill");
@@ -1209,12 +1597,15 @@ fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
     // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
     // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
     // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
+    // Every spawn is counted so the report never guesses: fresh binary = 1, stale = build + binary.
     let output = if lint_binary_fresh(&crate_dir, &binary) {
+        *spawns += 1;
         Command::new(&binary)
             .arg(mode)
             .output()
             .map_err(|e| format!("lint {mode} spawn failed: {e}"))?
     } else {
+        *spawns += 1;
         let build = Command::new("cargo")
             .arg("build")
             .arg("--offline")
@@ -1226,6 +1617,7 @@ fn lint_gate(dir: &Path, mode: &str) -> Result<(String, u128), String> {
             .output()
             .map_err(|e| format!("cargo lint {mode} spawn failed: {e}"))?;
         if build.status.success() {
+            *spawns += 1;
             Command::new(&binary)
                 .arg(mode)
                 .output()
@@ -1296,7 +1688,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         ),
         status: "PASS",
         spawns: 0,
-        entry: "execute:610",
+        entry: "execute",
     }];
     let mut errors: Vec<String> = Vec::new();
 
@@ -1308,7 +1700,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 command: cmd,
                 elapsed_us: us,
                 spawns: 1,
-                entry: "render_angle:803",
+                entry: "render_angle",
                 unit: "µs/view".into(),
                 evidence,
                 status: "PASS",
@@ -1318,7 +1710,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                     command: command.clone(),
                     spawns: 1,
-                    entry: "render_angle:803",
+                    entry: "render_angle",
                     elapsed_us: started.elapsed().as_micros(),
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
@@ -1335,7 +1727,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             step: "negative control",
             command: "rename back -> rear in viewer payload".into(),
             spawns: 0,
-            entry: "negative_control:868",
+            entry: "negative_control",
             elapsed_us: started.elapsed().as_micros(),
             unit: "µs/check".into(),
             evidence: format!(
@@ -1350,7 +1742,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 step: "negative control",
                 command: "rename back -> rear in viewer payload".into(),
                 spawns: 0,
-                entry: "negative_control:868",
+                entry: "negative_control",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/check".into(),
                 evidence: e.clone(),
@@ -1361,12 +1753,13 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 
     let started = Instant::now();
-    match pipeline_tests(&dir) {
+    let mut spawns = 0usize;
+    match pipeline_tests(&dir, &mut spawns) {
         Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
             step: "tests",
             command: format!("cargo test --offline -q --test × {count}"),
-            spawns: 3 + pipeline_test_count(),
-            entry: "pipeline_tests:1058",
+            spawns,
+            entry: "pipeline_tests",
             elapsed_us: us,
             unit: "µs/test-binary".into(),
             evidence: format!("{evidence}; A6 negative control: {controls}"),
@@ -1375,12 +1768,10 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         Err(e) => {
             rows.push(PipelineRow {
                 step: "tests",
-                command: format!(
-                    "cargo test --offline -q --test × {}",
-                    pipeline_test_count()
-                ),
-                spawns: 3 + pipeline_test_count(),
-                entry: "pipeline_tests:1058",
+                command: "cargo test --offline -q --test".into(),
+                // Measured: builds + binaries + unit suites, even when one of them failed.
+                spawns,
+                entry: "pipeline_tests",
                 elapsed_us: started.elapsed().as_micros(),
                 unit: "µs/test-binary".into(),
                 evidence: dir.join("tests.log").display().to_string(),
@@ -1405,17 +1796,18 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 evidence: "skipped: an earlier step failed".into(),
                 status: "SKIPPED",
                 spawns: 0,
-                entry: "lint_gate:1134",
+                entry: "lint_gate",
             });
             continue;
         }
-        match lint_gate(&dir, mode) {
+        let mut spawns = 0usize;
+        match lint_gate(&dir, mode, &mut spawns) {
             Ok((evidence, us)) => rows.push(PipelineRow {
                 step,
                 command,
                 elapsed_us: us,
-                spawns: 1,
-                entry: "lint_gate:1134",
+                spawns,
+                entry: "lint_gate",
                 unit: "µs/check".into(),
                 evidence,
                 status: "PASS",
@@ -1425,8 +1817,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     step,
                     command,
                     elapsed_us: started.elapsed().as_micros(),
-                    spawns: 1,
-                    entry: "lint_gate:1134",
+                    spawns,
+                    entry: "lint_gate",
                     unit: "µs/check".into(),
                     evidence: e.clone(),
                     status: "FAIL",
@@ -1442,7 +1834,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         step: "total",
         command: command.clone(),
         spawns: total_spawns,
-        entry: "autopipeline:1203",
+        entry: "autopipeline",
         elapsed_us: total_us,
         unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
         evidence: dir.join("autopipeline-report.md").display().to_string(),
@@ -1478,7 +1870,8 @@ pub fn run(_matches: &ArgMatches) -> ExitCode {
     let started = Instant::now();
     if let Err(e) = execute(&mut opts) {
         eprintln!("{NAME}: {e}");
-        return ExitCode::FAILURE;
+        let code = if e.starts_with("ERR: strict: ") { 3 } else { 1 };
+        return ExitCode::from(code);
     }
     let execute_us = started.elapsed().as_micros();
     if opts.autopipeline.is_some()
@@ -1525,6 +1918,13 @@ mod tests {
             ppm_binary(b"P6\n10001 1\n255\n"),
             Err("image too large".into())
         );
+        assert_eq!(check_dims(10001, 1), Err("image too large".into()));
+    }
+
+    #[test]
+    fn rejects_over_budget_pixel_count() {
+        assert_eq!(check_dims(8192, 4096), Ok(MAX_PIXELS));
+        assert_eq!(check_dims(8193, 4096), Err("image too large".into()));
     }
 
     #[test]
@@ -1634,6 +2034,40 @@ mod tests {
         let o = parse(&refs).unwrap().unwrap();
         assert_eq!(o.sheet, "-");
         assert_eq!(o.out, "out.png");
+    }
+
+    #[test]
+    fn parse_rejects_inspect_next_to_a_carve() {
+        // inspect reads one PNG and exits; a carve flag in the same line would
+        // otherwise be silently ignored.
+        let args = raw(&["--walsy-inspect", "strip.png", "--walsy-strict"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("argument --walsy-inspect: conflicts with other arguments".into())
+        );
+    }
+
+    #[test]
+    fn inspect_refuses_a_non_file_path() {
+        // A device or FIFO would stream forever; the type check fails first.
+        assert_eq!(
+            inspect(".").err(),
+            Some(".: not a regular file".into())
+        );
+        // The positional sheet takes the same bounded reader.
+        assert_eq!(load_image(".").err(), Some(".: not a regular file".into()));
+    }
+
+    #[test]
+    fn parse_refuses_a_boolean_flag_as_a_value() {
+        // `--walsy-spec --walsy-html` used to write a file named `--walsy-html`.
+        let args = raw(&["--walsy-spec", "--walsy-html", "out.png"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("argument --walsy-spec: expected one argument".into())
+        );
     }
 
     #[test]

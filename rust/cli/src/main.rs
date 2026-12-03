@@ -1,29 +1,44 @@
 use std::env;
 use std::fs;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
 
   walsy-cli                                  this reference
   walsy-cli --walsy-flags                    flag and gate reference
-  walsy-cli --walsy-gates                    global tests + lint check
+  walsy-cli --walsy-shape-spec               sheet-spec grammar (references/walsy_shape.gbnf)
+  walsy-cli --walsy-gates                    global tests + unit suites + lint check
   walsy-cli --walsy-verify                   lint verify on a pinned, warm target
+  walsy-cli --walsy-inspect <strip.png>      read a strip back as one JSON line
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
 
-Every long flag uses the --walsy- prefix. Global tests run before check/verify.
+Every long flag uses the --walsy- prefix. --walsy-gates runs the app tests
+alongside the smaller suites, so lint check may finish first; an app failure
+still fails the gate. --walsy-verify runs lint verify only, no tests.
 The pipeline report lands in <dir>/autopipeline-report.md.
 ";
 
-const TESTS: [&str; 22] = [
+/// The sheet-spec grammar ships inside the binary, so a reader can print it
+/// without a checkout and the shipped tree needs no path lookup.
+const SHAPE_GRAMMAR: &str = include_str!("../../../references/walsy_shape.gbnf");
+
+const TESTS: [&str; 25] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
+    "global_a2_frames_strict_inspect",
     "global_a2_front_back_mirror",
+    "global_a2_shape_spec",
+    "global_a2_shape_stdin_verdict",
     "global_a2_side_nose",
     "global_a2_slices_max",
     "global_a2_slices_one",
@@ -49,12 +64,34 @@ fn root() -> PathBuf {
             return path;
         }
     }
+    if let Some(root) = exe_skill_root() {
+        return root;
+    }
     option_env!("CARGO_MANIFEST_DIR")
         .map(Path::new)
         .and_then(Path::parent)
         .and_then(Path::parent)
         .expect("crate lives under the workspace")
         .to_path_buf()
+}
+
+/// The installed layout keeps SKILL.md beside the shipped `bin/` directory.
+fn exe_skill_root() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let start = exe.parent()?;
+    start
+        .ancestors()
+        .find(|dir| dir.join("SKILL.md").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// A shipped tree keeps its helpers in the same `bin/` as the running binary.
+/// The exec bit is the only cheap proof of "this is a program", and it is what
+/// keeps a stray file dropped into `bin/` from being run as the gate.
+fn sibling_helper(exe: &Path, shipped: &str) -> Option<PathBuf> {
+    let path = exe.parent()?.join(Path::new(shipped).file_name()?);
+    let ok = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    ok.then_some(path)
 }
 
 fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<PathBuf, String> {
@@ -67,11 +104,19 @@ fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<Pa
         }
         return Err(format!("{key} is set but is not a file: {}", path.display()));
     }
+    // Source build before the shipped sibling: on a checkout the sibling is
+    // whatever was last installed, which can be older than the tree under test.
     for relative in [source, shipped] {
         let path = workspace.join(relative);
         if path.is_file() {
             return Ok(path);
         }
+    }
+    if let Some(path) = env::current_exe()
+        .ok()
+        .and_then(|exe| sibling_helper(&exe, shipped))
+    {
+        return Ok(path);
     }
     Err(format!("missing helper {key}: {source}"))
 }
@@ -86,23 +131,103 @@ fn target_dir(workspace: &Path) -> PathBuf {
     workspace.join("env/walsy-cli-target")
 }
 
-fn run(label: &str, mut command: Command) -> Result<u128, String> {
+fn run(label: &str, command: Command) -> Result<u128, String> {
     let started = Instant::now();
-    let output = command.output().map_err(|e| format!("{label}: {e}"))?;
+    let limit = step_timeout();
+    let (status, out, err) = bounded(command, limit).map_err(|e| format!("{label}: {e}"))?;
     let elapsed = started.elapsed().as_micros();
-    if !output.status.success() {
-        let out = String::from_utf8_lossy(&output.stdout);
-        let err = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
         let tail = |text: &str| text.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
         return Err(format!(
             "{label}: exit {}; out={} err={}",
-            output.status.code().unwrap_or(-1),
+            status.code().unwrap_or(-1),
             tail(&out),
             tail(&err)
         ));
     }
     println!("{label}: PASS {elapsed} µs");
     Ok(elapsed)
+}
+
+/// One step may build a cold crate, so the default leaves room for that; the point is
+/// that a wedged child cannot hold the gate open forever.
+fn step_timeout() -> Duration {
+    env::var("WALSY_STEP_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(1800))
+}
+
+/// Spawn and reap under a deadline. Pipes are drained by threads so a child that
+/// writes more than the 64 KiB buffer cannot stall into a bogus timeout, and a
+/// grandchild that keeps the pipe open only costs a short grace on teardown.
+fn bounded(mut command: Command, limit: Duration) -> Result<(ExitStatus, String, String), String> {
+    // Never inherit the caller's stdin: a helper that reads it would block on the
+    // operator's TTY until the step deadline. Own process group so the deadline kill
+    // reaches cargo->rustc and Chrome->renderer grandchildren holding the pipes.
+    command
+        .stdin(Stdio::null())
+        .process_group(0);
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let (out_tx, out_rx) = mpsc::channel();
+    let stdout = child.stdout.take().expect("stdout piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stdout).read_to_end(&mut buf);
+        let _ = out_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let (err_tx, err_rx) = mpsc::channel();
+    let stderr = child.stderr.take().expect("stderr piped");
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::BufReader::new(stderr).read_to_end(&mut buf);
+        let _ = err_tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    let deadline = Instant::now() + limit;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                timed_out = true;
+                kill_tree(&mut child);
+                break child.wait().map_err(|e| format!("wait failed: {e}"))?;
+            }
+            Err(e) => {
+                kill_tree(&mut child);
+                let _ = child.wait();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
+    };
+    let grace = Duration::from_secs(2);
+    let out = out_rx.recv_timeout(grace).unwrap_or_default();
+    let err = err_rx.recv_timeout(grace).unwrap_or_default();
+    if timed_out {
+        return Err(format!(
+            "timed out after {}ms; killed\nstdout:\n{out}\nstderr:\n{err}",
+            limit.as_millis()
+        ));
+    }
+    Ok((status, out, err))
+}
+
+/// Kill the child's whole process group; `Child::kill` alone leaves the grandchildren
+/// (rustc, Chrome renderers) alive and holding the drain pipes.
+fn kill_tree(child: &mut std::process::Child) {
+    // SAFETY: plain kill(2) on a pid we spawned; the group id is that pid.
+    unsafe { kill(-(child.id() as i32), 9) };
+    let _ = child.kill();
+}
+
+unsafe extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
 }
 
 const A6_LINKEDIN: &str = "my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/";
@@ -210,7 +335,8 @@ fn a6_chrome(
     };
     fs::create_dir_all(&profile)
         .map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
-    let output = Command::new(chrome)
+    let mut command = Command::new(chrome);
+    command
         .args([
             "--headless=new",
             "--no-sandbox",
@@ -223,36 +349,35 @@ fn a6_chrome(
             "--dump-dom",
         ])
         .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(a6_file_url(&harness))
-        .output()
-        .map_err(|e| format!("chrome spawn failed: {e}"))?;
-    let dom = String::from_utf8_lossy(&output.stdout);
+        .arg(a6_file_url(&harness));
+    // Nothing may hang the gate: a stalled renderer is killed at Chrome's limit.
+    let (_, dom, err) =
+        bounded(command, CHROME_LIMIT).map_err(|e| format!("chrome spawn failed: {e}"))?;
     dom.split_once("<pre id=\"result\">")
         .and_then(|(_, rest)| rest.split_once("</pre>"))
         .map(|(json, _)| json.to_string())
-        .ok_or_else(|| {
-            format!(
-                "gesture harness did not emit result: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        })
+        .ok_or_else(|| format!("gesture harness did not emit result: {err}"))
 }
+
+/// A headless Chrome run gets its own, much shorter budget than a build step.
+const CHROME_LIMIT: Duration = Duration::from_secs(60);
 
 fn html_harnesses(workspace: &Path) -> Result<(), String> {
     a6_contract(workspace)?;
-    let dir = env::temp_dir().join(format!(
+    let dir = TempDir(env::temp_dir().join(format!(
         "walsy-a6-cli-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos()
-    ));
+    )));
     let chrome = a6_chrome_bin()?;
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir.0)
+        .map_err(|e| format!("cannot create {}: {e}", dir.0.display()))?;
     let (positive, negative) = std::thread::scope(|scope| {
-        let positive = scope.spawn(|| a6_chrome(workspace, &chrome, false, &dir));
-        let negative = scope.spawn(|| a6_chrome(workspace, &chrome, true, &dir));
+        let positive = scope.spawn(|| a6_chrome(workspace, &chrome, false, &dir.0));
+        let negative = scope.spawn(|| a6_chrome(workspace, &chrome, true, &dir.0));
         (
             positive
                 .join()
@@ -289,10 +414,19 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     if drift <= 1.0 {
         return Err(format!("gesture negative control did not drift: {drift}px"));
     }
-    let _ = fs::remove_dir_all(&dir);
     println!("global_a6_gesture: PASS {positive}");
     println!("global_a6: negative control PASS (gesture NEGATIVE=true -> ok=false, drift {drift}px)");
     Ok(())
+}
+
+/// Removes its directory on drop, so a failing harness cannot leak the copy and the
+/// two Chrome profiles inside it.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
@@ -306,8 +440,30 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
     command
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
-    run("global app tests", command)?;
+    // The app binaries and the smaller suites do not share state, so the long app run
+    // gets company: this hides the mcp/lint/cli/gesture work behind it instead of
+    // paying for each step one after the other.
+    std::thread::scope(|scope| {
+        let app = scope.spawn(|| {
+            run("global app tests", command)?;
+            Ok(())
+        });
+        let small = small_suites(workspace, target);
+        let app = app
+            .join()
+            .unwrap_or_else(|_| Err("global app tests: thread panicked".into()));
+        // Report every half: with `and` the small-suite error vanished whenever the
+        // app suite failed too, so a broken gate looked single-cause.
+        let failures: Vec<String> = [app, small].into_iter().filter_map(Result::err).collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n"))
+        }
+    })
+}
 
+fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
     for (manifest, test) in [
         ("rust/mcp/Cargo.toml", "global_t11_mcp_protocol"),
         ("rust/lint-skill/Cargo.toml", "global_t09_lint_negative"),
@@ -330,6 +486,23 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         .current_dir(workspace);
     run("cli unit tests", command)?;
 
+    // Unit suites of the helper crates; --bins because app, mcp and lint-skill have no lib target.
+    for (manifest, kind, label) in [
+        ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
+        ("rust/app/Cargo.toml", "--bins", "app unit tests"),
+        ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
+        ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
+    ] {
+        let mut command = Command::new("cargo");
+        command
+            .args(["test", "--offline", "-q", "--manifest-path"])
+            .arg(workspace.join(manifest))
+            .arg(kind)
+            .env("CARGO_TARGET_DIR", target)
+            .current_dir(workspace);
+        run(label, command)?;
+    }
+
     html_harnesses(workspace)?;
 
     let lint = helper(
@@ -343,8 +516,7 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
         .arg("check")
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
-    run("lint check", command)?;
-    Ok(())
+    run("lint check", command).map(|_| ())
 }
 
 fn verify(workspace: &Path, target: &Path) -> Result<(), String> {
@@ -412,20 +584,90 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
     Ok(())
 }
 
+/// Reading a strip back is the app's job (it owns the decoder); the CLI only
+/// forwards the path and reports the helper's exit.
+fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
+    // Exactly one path: the app refuses inspect beside other work, so dropping
+    // extra flags here would quietly turn a mistake into a read.
+    let rest = match rest.first().map(String::as_str) {
+        Some("--") => &rest[1..],
+        _ => rest,
+    };
+    let [path] = rest else {
+        return Err("usage: --walsy-inspect <strip.png>".into());
+    };
+    let app = helper(
+        workspace,
+        "WALSY_CLI",
+        "env/skill-builds/app/target/release/views_to_slices",
+        "rust/app/target/release/views_to_slices",
+    )?;
+    // The helper runs from the workspace root, so a caller's relative path must be
+    // resolved against the caller's cwd or it names a file that is not there.
+    let resolved = if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("inspect: cwd: {e}"))?
+            .join(path)
+    };
+    let mut command = Command::new(app);
+    command
+        .arg("--walsy-inspect")
+        .arg(resolved)
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
+    // The JSON line is the result: forwarding it is the whole mode.
+    let (status, out, err) = bounded(command, step_timeout()).map_err(|e| format!("inspect: {e}"))?;
+    print!("{out}");
+    if !status.success() {
+        return Err(format!("inspect: exit {}; {err}", status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
+/// The mode a run dispatches on. Parsing it separately keeps the dispatch
+/// exhaustive: a renamed handler cannot slip past an unused arm.
+#[derive(Debug)]
+enum Mode {
+    Flags,
+    ShapeSpec,
+    Gates,
+    Verify,
+    Inspect,
+    Pipeline,
+}
+
+fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
+    match arg.unwrap_or("--walsy-flags") {
+        "--walsy-flags" | "-h" | "--help" => Ok(Mode::Flags),
+        "--walsy-shape-spec" => Ok(Mode::ShapeSpec),
+        "--walsy-gates" => Ok(Mode::Gates),
+        "--walsy-verify" => Ok(Mode::Verify),
+        "--walsy-inspect" => Ok(Mode::Inspect),
+        "--walsy-pipeline" => Ok(Mode::Pipeline),
+        other => Err(format!("unknown mode: {other}; try --walsy-flags")),
+    }
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = env::args().skip(1).collect();
     let workspace = root();
     let target = target_dir(&workspace);
-    let mode = argv.first().map(String::as_str).unwrap_or("--walsy-flags");
-    let result = match mode {
-        "--walsy-flags" => {
+    let result = match mode_of(argv.first().map(String::as_str)) {
+        Ok(Mode::Flags) => {
             print!("{HELP}");
             Ok(())
         }
-        "--walsy-gates" => gates(&workspace, &target),
-        "--walsy-verify" => verify(&workspace, &target),
-        "--walsy-pipeline" => pipeline(&workspace, &target, &argv[1..]),
-        other => Err(format!("unknown mode: {other}; try --walsy-flags")),
+        Ok(Mode::ShapeSpec) => {
+            print!("{SHAPE_GRAMMAR}");
+            Ok(())
+        }
+        Ok(Mode::Gates) => gates(&workspace, &target),
+        Ok(Mode::Verify) => verify(&workspace, &target),
+        Ok(Mode::Inspect) => inspect(&workspace, &target, &argv[1..]),
+        Ok(Mode::Pipeline) => pipeline(&workspace, &target, &argv[1..]),
+        Err(message) => Err(message),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -458,6 +700,44 @@ mod tests {
     }
 
     #[test]
+    fn shipped_helper_resolves_beside_the_running_binary() {
+        // A shipped tree keeps the helper in the same `bin/` as walsy-cli.
+        let dir = env::temp_dir().join(format!("walsy-cli-sibling-{}", std::process::id()));
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).expect("temp bin");
+        let helper = bin.join("lint-skill");
+        fs::write(&helper, b"").expect("helper file");
+        let exe = bin.join("walsy-cli");
+        // A stray file in bin/ must not become the gate: the exec bit decides.
+        assert_eq!(
+            sibling_helper(&exe, "env/skill-builds/lint-skill/target/release/lint-skill"),
+            None
+        );
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("exec bit");
+        let shipped = "env/skill-builds/lint-skill/target/release/lint-skill";
+        assert_eq!(sibling_helper(&exe, shipped), Some(helper));
+        assert_eq!(sibling_helper(&exe, "shipped"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_mode_dispatches_and_an_unknown_one_fails() {
+        // The dispatcher is executed here, so a flag that only exists in the
+        // help text cannot pass as a working mode.
+        assert!(matches!(mode_of(Some("--walsy-flags")), Ok(Mode::Flags)));
+        assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
+        assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
+        assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(None), Ok(Mode::Flags)));
+        // The unknown mode deliberately does not use the --walsy- prefix: the app
+        // contract test reads the flag literals out of this file.
+        assert_eq!(
+            mode_of(Some("--nope")).unwrap_err(),
+            "unknown mode: --nope; try --walsy-flags"
+        );
+    }
+
+    #[test]
     fn reference_lists_every_mode() {
         for mode in [
             "--walsy-flags",
@@ -465,6 +745,8 @@ mod tests {
             "--walsy-verify",
             "--walsy-pipeline",
             "--walsy-autorun",
+            "--walsy-shape-spec",
+            "--walsy-inspect",
         ] {
             assert!(HELP.contains(mode), "missing {mode}");
         }

@@ -265,6 +265,32 @@ impl Plane {
     }
 }
 
+/// Cap the shape before `Plane::new` allocates: four legal-looking 10000x10000
+/// views would still reserve ~1.2 GB, and each view feeds a resize or a copy, so
+/// the per-dimension cap alone does not bound the memory.
+fn check_view_dims(d: &[usize]) -> Result<(), String> {
+    let (rows, cols, bands) = match d {
+        [r, c, b, ..] => (*r, *c, *b),
+        _ => return Err("view must be rows x cols x channels".into()),
+    };
+    if rows > MAX_DIM || cols > MAX_DIM {
+        return Err("view dimensions too large".into());
+    }
+    if bands > 4 {
+        return Err("view channels too large".into());
+    }
+    check_cells(rows as u64 * cols as u64 * bands as u64, "view too large")
+}
+
+fn capped_plane(v: &Value) -> Result<Plane, String> {
+    let d = dims_of(v).ok_or_else(|| shape_error(v))?;
+    if d.len() != 3 || d[2] < 3 || d[0] == 0 || d[1] == 0 {
+        return Err(shape_error(v));
+    }
+    check_view_dims(&d)?;
+    plane_from(v)
+}
+
 fn plane_from(v: &Value) -> Result<Plane, String> {
     let d = dims_of(v).ok_or_else(|| shape_error(v))?;
     if d.len() != 3 || d[2] < 3 || d[0] == 0 || d[1] == 0 {
@@ -591,10 +617,18 @@ fn sheet_views(sheet: &Value, order: &str) -> Result<Vec<Value>, String> {
         .iter()
         .map(|&(x0, y0, x1, y1)| trim_view(&im.crop(y0, x0, y1, x1)))
         .collect();
-    if order == "reading" {
-        return Ok(views.iter().map(Plane::json).collect());
+    // A drawn sheet is a 2×2 grid read top-left, top-right, bottom-left,
+    // bottom-right. Ratio matching is ambiguous when the four views are similar
+    // sizes, so only a layout outside that grid may be reordered.
+    let mut columns: Vec<usize> = boxes.iter().map(|b| b.0).collect();
+    let mut rows: Vec<usize> = boxes.iter().map(|b| b.1).collect();
+    columns.sort_unstable();
+    columns.dedup();
+    rows.sort_unstable();
+    rows.dedup();
+    if order != "reading" && !(columns.len() == 2 && rows.len() == 2) {
+        reorder_views(&mut views);
     }
-    reorder_views(&mut views);
     Ok(views.iter().map(Plane::json).collect())
 }
 
@@ -862,27 +896,6 @@ pub fn one_palette(views: serde_json::Value, n: i64) -> Result<serde_json::Value
     Ok(Value::Array(out))
 }
 
-pub fn fit(v: serde_json::Value, w: i64, h: i64) -> Result<serde_json::Value, String> {
-    let im = plane_from(&v).map_err(|_| interface_error(&v))?;
-    Ok(resize(&im, w, h).json())
-}
-
-pub fn edge_colour(view: serde_json::Value, row: i64, i: i64) -> Result<serde_json::Value, String> {
-    let im = plane_from(&view).map_err(|_| index_error(&view, &row.to_string()))?;
-    if row < 0 || row as usize >= im.rows {
-        return Ok(Value::Null);
-    }
-    let y = row as usize;
-    let edges: Vec<usize> = (0..im.cols).filter(|&x| im.alpha(y, x) != 0).collect();
-    if edges.is_empty() {
-        return Ok(Value::Null);
-    }
-    let x = clamp_to(i, edges[0], *edges.last().unwrap());
-    Ok(Value::Array(
-        (0..3).map(|ch| Value::from(im.get(y, x, ch))).collect(),
-    ))
-}
-
 pub fn match_top(top: serde_json::Value, side: serde_json::Value) -> Result<String, String> {
     let sv = plane_from(&side).map_err(|_| index_error(&side, "Ellipsis"))?;
     let tv = plane_from(&top).map_err(|_| index_error(&top, "Ellipsis"))?;
@@ -1140,10 +1153,10 @@ pub fn carve(
     round: bool,
 ) -> Result<serde_json::Value, String> {
     let mut views = [
-        plane_from(&top)?,
-        plane_from(&side)?,
-        plane_from(&front)?,
-        plane_from(&back)?,
+        capped_plane(&top)?,
+        capped_plane(&side)?,
+        capped_plane(&front)?,
+        capped_plane(&back)?,
     ];
     // Same caps views_to_slices enforces, checked before the resizes and the
     // depth*length*width grid so a crafted sheet cannot exhaust memory.
@@ -1210,6 +1223,14 @@ pub fn views_to_slices(
         depth = wanted;
         length = ratio_round(wanted.saturating_mul(side.cols), side.rows).max(4);
         width = ratio_round(length.saturating_mul(views[0].cols), views[0].rows).max(4);
+        // A small N on a tall view silently produced unreadable 4 px blobs, so
+        // rejecting it with the derived-count hint is cheaper than a retry loop.
+        if wanted > 1 && (width < 6 || length < 6) {
+            return Err(format!(
+                "--walsy-slices {wanted} carves {width} x {length} px slices, too small to read; \
+                 omit --walsy-slices to derive the count from the sheet"
+            ));
+        }
         check_carve_bounds(depth, length, width)?;
         views[0] = resize(&views[0], width as i64, length as i64);
         side = resize(&side, length as i64, depth as i64);
@@ -1270,6 +1291,10 @@ pub fn elevation_projection(elevation_deg: f64) -> (f64, f64) {
 
 // A caller's spacing and squash scale straight into canvas size, so the canvas
 // is bounded before either RGBA plane allocates (two RGBA planes = 8 bytes/px).
+fn stack_diag(w: usize, h: usize) -> usize {
+    (w as f64).hypot(h as f64).ceil() as usize + 8
+}
+
 fn stack_canvas(
     diag: usize,
     n: usize,
@@ -1296,7 +1321,7 @@ fn paint_stack(
     outline: bool,
 ) -> Result<Plane, String> {
     let (n, h, w) = (vol.depth, vol.rows, vol.cols);
-    let diag = (w as f64).hypot(h as f64).ceil() as usize + 8;
+    let diag = stack_diag(w, h);
     let (canvas_h, canvas_w) = stack_canvas(diag, n, squash, spacing)?;
     let centre_x = (canvas_w / 2) as i64;
     let base_y = canvas_h as i64 - (diag as f64 * squash / 2.0).ceil() as i64 - 6;
@@ -1809,6 +1834,40 @@ pub fn build_preview(
         .map_err(|e| format!("{e}"))
 }
 
+/// A frames sheet: `count` views of the same stack, one yaw step apart, laid
+/// left to right on a shared baseline for motion work.
+pub fn frames_sheet(vol: &Value, count: usize, out_path: &Value) -> Result<(), String> {
+    let block = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
+    let count = count.max(1);
+    let (squash, spacing) = elevation_projection(30.0);
+    // A cell canvas depends only on the block and projection, never on the angle,
+    // so bound the whole sheet before one plane allocates: a big `count` on a wide
+    // block must fail cheap instead of building ~900 MB first.
+    let diag = (block.cols as f64).hypot(block.rows as f64).ceil() as usize + 8;
+    let (rows, cols) = stack_canvas(diag, block.depth, squash, spacing)?;
+    let width = cols.checked_mul(count).ok_or("frames sheet too large")?;
+    let cells = (rows as u64)
+        .checked_mul(width as u64)
+        .ok_or("frames sheet too large")?;
+    check_cells(cells, "frames sheet too large")?;
+    let mut sheet = Plane::new(rows, width, 4);
+    for i in 0..count {
+        let angle = 360.0 * i as f64 / count as f64;
+        let cell = paint_stack(&block, angle, squash, spacing, false, true)?;
+        let (x0, y0) = (i * cols, rows - cell.rows);
+        for y in 0..cell.rows {
+            for x in 0..cell.cols {
+                let p = cell.rgba(y, x);
+                if p[3] > 0 {
+                    sheet.paint(y0 + y, x0 + x, p);
+                }
+            }
+        }
+    }
+    let path = out_path.as_str().ok_or_else(|| interface_error(out_path))?;
+    std::fs::write(path, encode_png(&sheet)).map_err(|e| format!("{path}: {e}"))
+}
+
 pub fn compute_normals(vol: &serde_json::Value) -> Result<serde_json::Value, String> {
     let v = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
     let (d, h, w) = (v.depth, v.rows, v.cols);
@@ -2250,6 +2309,90 @@ mod tests {
         .expect("carve four views");
         let carved = out[0].as_array().expect("volume").len();
         assert_eq!(carved, 30, "requested 30 slices, carved {carved}");
+    }
+
+    fn sheet_of(
+        views: &[(usize, usize, usize, usize, [u8; 4])],
+        w: usize,
+        h: usize,
+    ) -> serde_json::Value {
+        let mut rows = Vec::new();
+        for y in 0..h {
+            let mut row = Vec::new();
+            for x in 0..w {
+                let px = views
+                    .iter()
+                    .find(|v| x >= v.0 && x < v.0 + v.2 && y >= v.1 && y < v.1 + v.3)
+                    .map_or([255, 255, 255, 255], |v| v.4);
+                row.push(serde_json::json!(px));
+            }
+            rows.push(serde_json::Value::Array(row));
+        }
+        serde_json::Value::Array(rows)
+    }
+
+    fn first_px(views: &[serde_json::Value]) -> [u64; 4] {
+        let px = views[0][0][0].as_array().expect("pixel");
+        [px[0].as_u64().unwrap(), px[1].as_u64().unwrap(), px[2].as_u64().unwrap(), px[3].as_u64().unwrap()]
+    }
+
+    #[test]
+    fn two_by_two_grid_keeps_reading_order() {
+        // The ratio matcher prefers SIDE over TOP for these sizes, but a drawn
+        // 2x2 sheet is always read in grid order.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 40, 20, [200, 0, 0, 255]),
+                (70, 10, 20, 60, [0, 200, 0, 255]),
+                (10, 80, 40, 60, [0, 0, 200, 255]),
+                (70, 80, 40, 60, [200, 200, 0, 255]),
+            ],
+            160,
+            160,
+        );
+        let sheet = super::remove_background(sheet, 28).expect("clean sheet");
+        let out = super::sheet_views(&sheet, "auto").expect("four views");
+        assert_eq!(first_px(&out), [200, 0, 0, 255], "TOP must stay first");
+    }
+
+    #[test]
+    fn non_grid_layout_still_uses_the_ratio_matcher() {
+        // Same sizes in one row: outside the 2x2 grid, ratio evidence wins, so
+        // the 30x30 FRONT becomes TOP.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 20, 60, [0, 200, 0, 255]),
+                (70, 10, 40, 20, [200, 0, 0, 255]),
+                (130, 10, 40, 60, [0, 0, 200, 255]),
+                (190, 10, 40, 60, [200, 200, 0, 255]),
+            ],
+            240,
+            80,
+        );
+        let sheet = super::remove_background(sheet, 28).expect("clean sheet");
+        let out = super::sheet_views(&sheet, "auto").expect("four views");
+        assert_eq!(first_px(&out), [200, 0, 0, 255], "matcher must move TOP first");
+    }
+
+    #[test]
+    fn tiny_slices_are_rejected_with_a_hint() {
+        // 8 slices on a 40 x 120 side view is a 3 x 3 px blade: refuse it and point
+        // at the derived default instead of shipping a blob.
+        let sheet = sheet_of(
+            &[
+                (10, 10, 100, 100, [200, 0, 0, 255]),
+                (160, 10, 40, 120, [0, 200, 0, 255]),
+                (10, 180, 100, 100, [0, 0, 200, 255]),
+                (160, 180, 100, 100, [200, 200, 0, 255]),
+            ],
+            400,
+            320,
+        );
+        let err = super::views_to_slices(
+            sheet, Some(8), "down".into(), "left".into(), "reading".into(), 24, 0.2, 70, 28, false,
+        )
+        .expect_err("slice under 6 px");
+        assert!(err.contains("too small to read"), "{err}");
     }
 
     fn solid_view(rows: usize, cols: usize) -> serde_json::Value {

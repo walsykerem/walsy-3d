@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -41,11 +42,23 @@ impl ChromeDump {
 
 /// Run Chrome and never block past `limit`: a loaded machine can leave headless Chrome
 /// alive with no output, and an unbounded pipe read would then hang the test forever.
-/// On deadline the child is killed and the dump comes back empty.
+/// On deadline the child is killed and the dump comes back empty, so a loaded
+/// machine can turn a good page into a false failure. An empty dump is retried
+/// once; a page that answers on the first attempt pays nothing.
 pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDump {
+    let first = dump_once(chrome, args, limit);
+    if first.stdout.is_empty() {
+        return dump_once(chrome, args, limit);
+    }
+    first
+}
+
+fn dump_once(chrome: &Path, args: &[String], limit: Duration) -> ChromeDump {
     scripts_rs::runner::sweep_stale_temps();
     let mut child = Command::new(chrome)
         .args(args)
+        // Own process group so the deadline kill also takes Chrome's renderer.
+        .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -73,7 +86,7 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
                 break;
             }
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
+                scripts_rs::runner::kill_tree(&mut child);
                 let _ = child.wait();
                 break;
             }
@@ -81,8 +94,15 @@ pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDum
             Err(e) => panic!("wait {}: {e}", chrome.display()),
         }
     }
-    let stdout = out_rx.recv_timeout(limit).unwrap_or_default();
-    let stderr = err_rx.recv_timeout(limit).unwrap_or_default();
+    // A killed child's renderer can inherit and hold the pipe, so the drain gets what is
+    // left of the caller's horizon (at least a short grace). A clean exit keeps the rest
+    // of it: the whole call stays under `limit` either way, but a late flush is not
+    // silently truncated into an empty stdout.
+    let grace = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_secs(2));
+    let stdout = out_rx.recv_timeout(grace).unwrap_or_default();
+    let stderr = err_rx.recv_timeout(grace).unwrap_or_default();
     ChromeDump {
         code,
         stdout,

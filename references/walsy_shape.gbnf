@@ -1,0 +1,34 @@
+# Sheet spec grammar for `views_to_slices --walsy-shape`.
+# Printed by `walsy-cli --walsy-shape-spec`. One statement per line; a
+# `view` opens a block and every draw command after it belongs to that block.
+# Exactly four blocks, laid left to right in reading order. Colours are
+# `#rrggbb`; coordinates are pixel positions inside the current block.
+
+root        ::= statement*
+statement   ::= comment | view | draw
+comment     ::= "//" [^\n]*
+view        ::= "view" space size space size nl
+draw        ::= points space point (space point)* (space attribute)* nl
+            |  circle space point space radius (space attribute)* nl
+            |  ellipse space point space radius space radius (space attribute)* nl
+
+points      ::= "poly" | "rect" | "line"
+circle      ::= "circle"
+ellipse     ::= "ellipse"
+point       ::= number "," number
+size        ::= number
+radius      ::= number
+attribute   ::= "fill=" colour | "edge=" colour | "stroke=" colour
+colour      ::= "#" hex hex hex hex hex hex
+number      ::= ("+" | "-")? [0-9]+ ("." [0-9]+)? ([eE] ("+" | "-")? [0-9]+)?
+hex         ::= [0-9a-fA-F]
+space       ::= " "+
+nl          ::= "\n" | "\r\n"
+
+# Shapes: `poly` takes 3+ points, `rect` exactly 2 opposite corners, `line`
+# exactly 2 ends, `circle` a centre plus one radius, `ellipse` a centre plus two
+# radii. Constraints the grammar cannot state: `view` size 1..=4096 with area
+# under 4,000,000 px; every draw takes at most 256 points; every draw needs
+# `fill=` except `line`, which needs one of `stroke=`, `fill=` or `edge=`;
+# radii greater than zero; exactly four `view` blocks, each drawn before the
+# next one opens; numbers must be finite.

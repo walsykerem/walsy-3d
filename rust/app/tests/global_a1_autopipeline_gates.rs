@@ -1,5 +1,8 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -69,7 +72,7 @@ fn autopipeline_runs_check_and_verify_gates() {
         "negative control runs before the lint gate"
     );
     assert!(
-        before(&src, "match pipeline_tests(&dir)", lint_loop),
+        before(&src, "match pipeline_tests(&dir, &mut spawns)", lint_loop),
         "pipeline tests run before the lint gate"
     );
 }
@@ -78,8 +81,11 @@ fn autopipeline_runs_check_and_verify_gates() {
 fn autopipeline_records_negative_control_and_tests() {
     let src = source();
     assert!(src.contains("match negative_control("));
-    assert!(src.contains("pipeline_tests(&dir)"));
-    assert!(src.contains("pipeline_test_count()"));
+    assert!(src.contains("pipeline_tests(&dir, &mut spawns)"));
+    // spawns are measured now: pipeline_tests/lint_gate bump the counter, the rows print it.
+    assert!(src.contains("*spawns += suites.len()"));
+    assert!(src.contains("let total_spawns: usize = rows.iter().map(|row| row.spawns).sum()"));
+    assert!(!src.contains("pipeline_test_count"));
     assert!(!src.contains("× 12"));
 }
 
@@ -105,6 +111,53 @@ fn every_global_rs_test_is_in_the_chain() {
 }
 
 #[test]
+fn autopipeline_actually_runs_and_writes_artifacts() {
+    // The pipeline runs this test in its own cargo-test phase; a second level would
+    // spawn a third and never settle, so the nested run stops here.
+    if std::env::var_os("WALSY_PIPELINE_DEPTH").is_some() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("walsy-autopipeline-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_views_to_slices"))
+        .args(["--walsy-autopipeline", "pear", "--walsy-autorun"])
+        .arg(&dir)
+        .env("WALSY_PIPELINE_DEPTH", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Own process group: kill_tree signals -pid, and without this the group is
+        // the harness's own, so only the direct child dies and the cargo-test/Chrome
+        // grandchildren keep writing into the directory deleted on the next line.
+        .process_group(0)
+        .spawn()
+        .expect("spawn views_to_slices");
+    // Stop at the carve/preview/viewer artifacts: the test phase would need the cargo
+    // target-dir lock this very `cargo test` process holds, so waiting for tests.log
+    // here can only deadlock until the deadline.
+    let wanted = ["slices.png", "check.png", "viewer.html", "autopipeline-report.md"];
+    // 300 s, not 120: `--walsy-gates` runs this target beside the full app suite and the
+    // cli/scripts-rs unit tests, which roughly triples the wall time of the spawned pipeline.
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut missing = wanted.to_vec();
+    while Instant::now() < deadline {
+        missing = wanted
+            .iter()
+            .filter(|name| !dir.join(name).exists())
+            .copied()
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    scripts_rs::runner::kill_tree(&mut child);
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(missing.is_empty(), "pipeline never wrote {missing:?}");
+}
+
+#[test]
 fn chain_check_has_negative_control() {
     let names = vec!["present".to_string(), "absent".to_string()];
     assert_eq!(missing_entries("\"present\"", &names), vec!["absent"]);
@@ -114,8 +167,10 @@ fn chain_check_has_negative_control() {
 #[test]
 fn cli_gate_runs_global_tests_before_check() {
     let cli = fs::read_to_string(root().join("rust/cli/src/main.rs")).expect("CLI source");
-    let check = "run(\"lint check\", command)?;";
-    assert!(cli.contains(check), "lint check missing from CLI gate");
+    // The verdict is part of the needle: `let _ = run(...)` (lint failure swallowed)
+    // must not satisfy this test.
+    let check = "run(\"lint check\", command).map(|_| ())";
+    assert!(cli.contains(check), "lint check verdict dropped from CLI gate");
     for suite in ["run(\"global app tests\", command)?;", "run(\"global test\", command)?;"] {
         assert!(cli.contains(suite), "missing {suite:?}");
         assert!(before(&cli, suite, check), "{suite:?} runs after lint check");
@@ -151,8 +206,8 @@ fn a6_harnesses_are_wired_into_gate_paths() {
             "rust/cli/src/main.rs",
             "cli gate",
             [
-                "a6_chrome(workspace, &chrome, false, &dir)",
-                "a6_chrome(workspace, &chrome, true, &dir)",
+                "a6_chrome(workspace, &chrome, false, &dir.0)",
+                "a6_chrome(workspace, &chrome, true, &dir.0)",
             ],
         ),
     ] {
