@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The gate shells out to `cargo test --offline`, so the registry and crate
+      # cache must be warm before it runs.
+      - name: Fetch locked deps
+        run: |
+          for c in app scripts-rs mcp cli lint-skill; do
+            cargo fetch --locked --manifest-path "rust/$c/Cargo.toml"
+          done
+
+      - name: Test each crate
+        run: |
+          for c in app scripts-rs mcp cli lint-skill; do
+            echo "::group::$c"
+            cargo test --locked --manifest-path "rust/$c/Cargo.toml"
+            echo "::endgroup::"
+          done
+
+      # In-place release builds: the gate resolves its helpers from
+      # rust/<crate>/target/release before falling back to a shipped bin/.
+      - name: Build release
+        run: |
+          for c in app lint-skill mcp cli; do
+            cargo build --locked --release --manifest-path "rust/$c/Cargo.toml"
+          done
+
+      # The HTML gesture harness needs a Chrome-family browser and node; the
+      # ubuntu-latest image ships both.
+      - name: Gate
+        run: ./rust/cli/target/release/walsy-cli --walsy-gates
