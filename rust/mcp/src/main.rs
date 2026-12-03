@@ -236,6 +236,7 @@ fn tools() -> Vec<Value> {
                     "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
                     "out": {"type": "string", "description": "Path for the carved slice strip"},
                     "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
+                    "shape": {"type": "string", "description": "Path to a plain-text shape spec (view/poly/rect/line, see SKILL.md) that draws the four-view sheet before carving; pass \"-\" for sheet"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
                     "side_nose": {"type": "string", "enum": ["left", "right"]},
@@ -467,13 +468,17 @@ fn beside(path: &str, suffix: &str, ext: &str) -> String {
 
 fn carve(args: &Value) -> Result<String, String> {
     let compose = args.get("compose").and_then(Value::as_str).map(str::to_owned);
+    let shape = args.get("shape").and_then(Value::as_str).map(str::to_owned);
     let sheet = text_arg(args, "sheet")?;
     let out = text_arg(args, "out")?;
-    // A compose preset replaces the sheet, so a real sheet path would be dropped
-    // without a word; the CLI rejects that combination, so reject it too.
-    if compose.is_some() && sheet != "-" {
+    // A compose preset or a shape spec replaces the sheet, so a real sheet path
+    // would be dropped without a word; the CLI rejects those combinations too.
+    if compose.is_some() && shape.is_some() {
+        return Err("compose and shape both draw the sheet; pick one".to_owned());
+    }
+    if (compose.is_some() || shape.is_some()) && sheet != "-" {
         return Err(format!(
-            "sheet must be \"-\" with compose (the preset replaces it): {sheet}"
+            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): {sheet}"
         ));
     }
     if let Some(slices) = args.get("slices") {
@@ -487,6 +492,10 @@ fn carve(args: &Value) -> Result<String, String> {
     if let Some(kind) = compose.clone() {
         argv.push("--walsy-compose".to_owned());
         argv.push(kind);
+    }
+    if let Some(path) = shape.clone() {
+        argv.push("--walsy-shape".to_owned());
+        argv.push(path);
     }
     for (key, flag) in [
         ("order", "--walsy-order"),
@@ -529,7 +538,7 @@ fn carve(args: &Value) -> Result<String, String> {
     }
     // Flags first, then `--`, so a positional that looks like a flag stays positional.
     argv.push("--".to_owned());
-    if compose.is_none() {
+    if compose.is_none() && shape.is_none() {
         argv.push(sheet);
     }
     argv.push(out.clone());
@@ -713,8 +722,30 @@ mod tests {
         let args = json!({"sheet":"sheet.png","out":"out.png","compose":"apple"});
         assert_eq!(
             carve(&args).unwrap_err(),
-            "sheet must be \"-\" with compose (the preset replaces it): sheet.png"
+            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): sheet.png"
         );
+        let args = json!({"sheet":"-","out":"out.png","compose":"apple","shape":"s.shape"});
+        assert_eq!(
+            carve(&args).unwrap_err(),
+            "compose and shape both draw the sheet; pick one"
+        );
+        let args = json!({"sheet":"sheet.png","out":"out.png","shape":"s.shape"});
+        assert_eq!(
+            carve(&args).unwrap_err(),
+            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): sheet.png"
+        );
+    }
+
+    #[test]
+    fn carve_schema_offers_a_shape_spec() {
+        let tools = tools();
+        let carve = tools
+            .iter()
+            .find(|tool| tool["name"] == json!("walsy_carve"))
+            .unwrap();
+        let props = &carve["inputSchema"]["properties"];
+        assert_eq!(props["shape"]["type"], json!("string"));
+        assert!(props.get("compose").is_some());
     }
 
     #[test]

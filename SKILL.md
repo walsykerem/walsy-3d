@@ -119,9 +119,7 @@ What do you have?
 
 One 1x4 row: TOP, SIDE, FRONT, BACK on a flat background, gaps ≥40 px. TOP straight down with front pointing down; SIDE front pointing left; same scale everywhere.
 
-Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads.
-
-Never sharpen or blur enlargements. For own sheets, upscale 8x with nearest-neighbour; one art pixel = one source pixel.
+Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads. Never sharpen or blur enlargements; own sheets upscale 8x with nearest-neighbour, one art pixel = one source pixel.
 
 Draw the part that acts: a nozzle needs a lip and opening, a hinge for a moving panel, a contact patch for a wheel. Mark the attachment point and axis; use that pivot for effects and child parts. Design both mating surfaces when pieces latch.
 
@@ -153,6 +151,9 @@ target/release/views_to_slices views.png slices.png \
 
 target/release/views_to_slices --walsy-compose apple slices.png \
   --walsy-preview check.png --walsy-html viewer.html
+
+target/release/views_to_slices --walsy-shape examples/sword.shape slices.png \
+  --walsy-preview check.png --walsy-html viewer.html
 ```
 
 Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 px view outlines, quantizes to one shared palette, carves slices, writes the strip to `<out>`. `--walsy-preview` writes the check sheet; `--walsy-html` writes the HTML viewer. No authoring runtime ships: Rust tools plus `viewer.html` as the only non-Rust payload.
@@ -165,6 +166,7 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
 | `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
+| `--walsy-shape` | off | Path to a sheet spec: `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`; ≤4 views, laid out left→right in reading order |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
@@ -236,10 +238,8 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 
 - **Cost visibility:** report per-step cost and what was skipped. Cheap probes first; expensive work last.
 - **Approval gate:** image generation, dense re-carve, batch exports, installs and writes outside the chain require approval before starting.
-- **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check.
-- **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms. Projected gain = `share × (1 − 1/speedup)`; below ~1% share call it a micro-optimization and stop.
-- **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate to "be sure".
-- **Lint self-audit:** after edits, run both commands; fix the cause, then re-run only if the artifact changed.
+- **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check. **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms; projected gain = `share × (1 − 1/speedup)`, and below ~1% share call it a micro-optimization and stop.
+- **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate; re-run only if the artifact changed. **Lint self-audit:** after edits run both commands below; fix the cause, then re-run only if the artifact changed.
 
 ```
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
@@ -253,7 +253,7 @@ Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt 
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","shade":0.2,"preview":"check.png","html":"viewer.html"}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`; pass `sheet:"-"`) | `"36 slices; strip slices.png (N bytes)"`, plus preview/viewer paths when requested |
+| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","shade":0.2,"preview":"check.png","html":"viewer.html"}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`, or `shape` a sheet spec path) | `"36 slices; strip slices.png (N bytes)"`, plus the check sheet and viewer derived beside `out` |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

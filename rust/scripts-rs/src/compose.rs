@@ -131,6 +131,161 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     }
 }
 
+/// Four-view sheet from a plain-text shape spec, so a caller describing a new
+/// object writes silhouettes instead of a rasteriser. One block per view in
+/// reading order (top, side, front, back); each block is drawn in its own
+/// pixel box and the four boxes are placed left to right with a 48 px gap.
+///   view 80 128
+///   poly 32,48 48,48 42,124 40,125 38,124 fill=#92a0b2 edge=#18181e
+///   rect 35,16 45,36 fill=#7a4c2a edge=#18181e
+///   line 38,18 38,34 stroke=#a87040
+/// `//` starts a comment.
+pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut views: Vec<(usize, usize, Vec<[u8; 4]>)> = Vec::new();
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let line = match line.strip_prefix("//") {
+            Some(_) => continue,
+            None => line,
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let bad = |why: String| format!("{path}:{}: {why}", n + 1);
+        let mut toks = line.split_whitespace();
+        let cmd = toks.next().unwrap_or("");
+        if cmd == "view" {
+            if views.len() == 4 {
+                return Err(bad("more than 4 view blocks".into()));
+            }
+            let w = toks
+                .next()
+                .and_then(|t| t.parse::<usize>().ok())
+                .filter(|w| (1..=4096).contains(w))
+                .ok_or_else(|| bad("view needs width 1..=4096".into()))?;
+            let h = toks
+                .next()
+                .and_then(|t| t.parse::<usize>().ok())
+                .filter(|h| (1..=4096).contains(h))
+                .ok_or_else(|| bad("view needs height 1..=4096".into()))?;
+            if w.saturating_mul(h) > 4_000_000 {
+                return Err(bad(format!("view {w}x{h} is too large")));
+            }
+            views.push((w, h, blank(w, h, WHITE)));
+            continue;
+        }
+        let Some((w, h, px)) = views.last_mut() else {
+            return Err(bad(format!("'{cmd}' before any view block")));
+        };
+        let mut fill = None;
+        let mut edge = None;
+        let mut points = Vec::new();
+        for tok in toks {
+            match tok.split_once('=') {
+                Some(("fill", v)) => fill = Some(hex(v).map_err(|e| bad(e))?),
+                Some(("edge", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
+                Some(("stroke", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
+                Some((k, _)) => return Err(bad(format!("unknown attribute '{k}'"))),
+                None => points.push(point(tok).map_err(|e| bad(e))?),
+            }
+        }
+        match cmd {
+            "poly" => {
+                if points.len() < 3 {
+                    return Err(bad("poly needs at least 3 points".into()));
+                }
+                let fill = fill.ok_or_else(|| bad("poly needs fill=#rrggbb".into()))?;
+                let edge = edge.unwrap_or(fill);
+                paint(px, *w, *h, |x, y| in_poly(&points, x, y), fill, edge);
+            }
+            "line" => {
+                if points.len() != 2 {
+                    return Err(bad("line needs exactly 2 points".into()));
+                }
+                let stroke = fill
+                    .or(edge)
+                    .ok_or_else(|| bad("line needs stroke=#rrggbb".into()))?;
+                let (a, b) = (points[0], points[1]);
+                seg(
+                    px,
+                    *w,
+                    *h,
+                    (a.0 as i32, a.1 as i32),
+                    (b.0 as i32, b.1 as i32),
+                    stroke,
+                );
+            }
+            "rect" => {
+                if points.len() != 2 {
+                    return Err(bad("rect needs exactly 2 corner points".into()));
+                }
+                let (a, b) = (points[0], points[1]);
+                let fill = fill.ok_or_else(|| bad("rect needs fill=#rrggbb".into()))?;
+                let edge = edge.unwrap_or(fill);
+                rect(
+                    px,
+                    *w,
+                    *h,
+                    a.0 as i32,
+                    a.1 as i32,
+                    b.0 as i32,
+                    b.1 as i32,
+                    fill,
+                    edge,
+                );
+            }
+            _ => return Err(bad(format!("unknown command '{cmd}'"))),
+        }
+    }
+    if views.len() != 4 {
+        return Err(format!(
+            "{path}: need 4 view blocks (top, side, front, back), found {}",
+            views.len()
+        ));
+    }
+    const GAP: usize = 48;
+    let h = views.iter().map(|v| v.1).max().unwrap_or(1);
+    let w = views.iter().map(|v| v.0).sum::<usize>() + 3 * GAP;
+    let mut px = blank(w, h, WHITE);
+    let mut x = 0;
+    for (vw, vh, vpx) in views {
+        let y0 = (h - vh) / 2;
+        for y in 0..vh {
+            for cx in 0..vw {
+                put(&mut px, w, h, (x + cx) as i32, (y0 + y) as i32, vpx[y * vw + cx]);
+            }
+        }
+        x += vw + GAP;
+    }
+    Ok((w, h, px))
+}
+
+fn hex(value: &str) -> Result<[u8; 4], String> {
+    let s = value.strip_prefix('#').unwrap_or(value);
+    if s.len() != 6 {
+        return Err(format!("bad colour '{value}' (want #rrggbb)"));
+    }
+    let n = u32::from_str_radix(s, 16).map_err(|_| format!("bad colour '{value}'"))?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8, 255])
+}
+
+fn point(tok: &str) -> Result<(f64, f64), String> {
+    let (x, y) = tok
+        .split_once(',')
+        .ok_or_else(|| format!("bad point '{tok}' (want x,y)"))?;
+    let x = x
+        .parse::<f64>()
+        .map_err(|_| format!("bad point '{tok}'"))?;
+    let y = y
+        .parse::<f64>()
+        .map_err(|_| format!("bad point '{tok}'"))?;
+    if !x.is_finite() || !y.is_finite() {
+        return Err(format!("bad point '{tok}'"));
+    }
+    Ok((x, y))
+}
+
 fn blank(w: usize, h: usize, bg: [u8; 4]) -> Vec<[u8; 4]> {
     vec![bg; w * h]
 }
@@ -1085,7 +1240,6 @@ fn sword_sheet() -> (usize, usize, Vec<[u8; 4]>) {
     }
     (w, h, px)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1405,5 +1559,51 @@ mod tests {
         )
         .expect_err("bad bg_tol must not carve four views");
         assert!(err.contains("expected 4"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn shape_spec_carves_four_views_without_a_rasteriser() {
+        // A new object is data, not code: four views, three primitives, one carve.
+        let path = std::env::temp_dir().join(format!("walsy-shape-{}.shape", std::process::id()));
+        std::fs::write(
+            &path,
+            concat!(
+                "// double-headed sword: one grip, a point at each end\n",
+                "view 40 120\n",
+                "poly 16,8 24,8 21,116 20,118 19,116 fill=#92a0b2 edge=#18181e\n",
+                "rect 17,52 23,70 fill=#7a4c2a edge=#18181e\n",
+                "view 120 40\n",
+                "poly 8,16 8,24 116,21 118,20 116,19 fill=#92a0b2 edge=#18181e\n",
+                "rect 52,17 70,23 fill=#7a4c2a edge=#18181e\n",
+                "view 40 40\n",
+                "rect 14,12 26,28 fill=#92a0b2 edge=#18181e\n",
+                "view 40 40\n",
+                "rect 14,12 26,28 fill=#92a0b2 edge=#18181e\n",
+            ),
+        )
+        .unwrap();
+        let (w, h, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!((w, h), (40 + 120 + 40 + 40 + 3 * 48, 120));
+        assert_eq!(px[20 * w + 20], [146, 160, 178, 255], "top view blade fill");
+
+        let sheet = engine_sheet(w, h, &px);
+        let out = crate::engine::views_to_slices(
+            sheet,
+            None,
+            "down".into(),
+            "left".into(),
+            "reading".into(),
+            24,
+            0.2,
+            70,
+            28,
+            false,
+        )
+        .expect("a shape spec carves like a preset sheet");
+        assert_eq!(out[1].as_array().expect("display views").len(), 4);
+
+        std::fs::write(&path, "view 10 10\nview 10 10\nview 10 10\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("three views are not a sheet");
+        assert!(err.contains("need 4 view blocks"), "unexpected error: {err}");
     }
 }

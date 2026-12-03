@@ -169,6 +169,13 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     let cli = stub(&dir, "cli.sh", &format!("printf '%s\\n' \"$@\" > {}", log.display()));
     let out = dir.join("out.png");
     std::fs::write(&out, b"png").expect("seed artifact");
+    // carve derives the check sheet and viewer beside `out`, so seed all three.
+    std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
+    std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
+    // carve derives check sheet and viewer beside `out`; seed them so the
+    // artifact check passes while the stub CLI writes nothing.
+    std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
+    std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
     // A sheet that looks like a flag must stay a positional, so the flag order is
     // flags first, then `--`, then the positionals.
     let sheet = "--walsy-slices";
@@ -189,6 +196,10 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             "--walsy-slices",
             "8",
             "--walsy-round",
+            "--walsy-preview",
+            dir.join("out-check.png").to_str().expect("utf8 check"),
+            "--walsy-html",
+            dir.join("out-viewer.html").to_str().expect("utf8 viewer"),
             "--",
             sheet,
             out.to_str().expect("utf8 out"),
@@ -203,6 +214,9 @@ fn global_t11_helper_stderr_and_timeout_are_surfaced_as_tool_errors() {
     let dir = scratch_dir("errors");
     let out = dir.join("out.png");
     std::fs::write(&out, b"png").expect("seed artifact");
+    // carve derives the check sheet and viewer beside `out`, so seed all three.
+    std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
+    std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
     let args = json!({"sheet":"in.png","out":out});
 
     let noisy = stub(&dir, "noisy.sh", "echo 'boom: bad usage' >&2; exit 3");

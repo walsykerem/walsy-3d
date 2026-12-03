@@ -50,6 +50,7 @@ const FLAGS: &[&str] = &[
     "--walsy-order",
     "--walsy-colours",
     "--walsy-compose",
+    "--walsy-shape",
     "--walsy-autorun",
     "--walsy-autopipeline",
     "--walsy-shade",
