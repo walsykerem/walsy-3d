@@ -11,8 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
 
   walsy-cli                                  this reference
+  walsy-cli --version | -V | version         print walsy-cli and crate version
   walsy-cli --walsy-flags                    flag and gate reference
   walsy-cli --walsy-shape-spec               sheet-spec grammar (references/walsy_shape.gbnf)
+  walsy-cli --walsy-gbnf                     the same grammar, raw and unabridged
   walsy-cli --walsy-gates                    global tests + unit suites + lint check
   walsy-cli --walsy-verify                   lint verify on a pinned, warm target
   walsy-cli --walsy-inspect <strip.png>      read a strip back as one JSON line
@@ -641,7 +643,7 @@ enum Mode {
 fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
     match arg.unwrap_or("--walsy-flags") {
         "--walsy-flags" | "-h" | "--help" => Ok(Mode::Flags),
-        "--walsy-shape-spec" => Ok(Mode::ShapeSpec),
+        "--walsy-shape-spec" | "--walsy-gbnf" => Ok(Mode::ShapeSpec),
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-inspect" => Ok(Mode::Inspect),
@@ -652,22 +654,35 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = env::args().skip(1).collect();
+    // Version answers without a checkout, a helper or a mode.
+    if let Some(arg) = argv.first() {
+        if matches!(arg.as_str(), "--version" | "-V" | "version") {
+            println!("walsy-cli {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+    }
     let workspace = root();
     let target = target_dir(&workspace);
-    let result = match mode_of(argv.first().map(String::as_str)) {
-        Ok(Mode::Flags) => {
+    let mode = match mode_of(argv.first().map(String::as_str)) {
+        Ok(mode) => mode,
+        Err(message) => {
+            eprintln!("walsy-cli: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match mode {
+        Mode::Flags => {
             print!("{HELP}");
             Ok(())
         }
-        Ok(Mode::ShapeSpec) => {
+        Mode::ShapeSpec => {
             print!("{SHAPE_GRAMMAR}");
             Ok(())
         }
-        Ok(Mode::Gates) => gates(&workspace, &target),
-        Ok(Mode::Verify) => verify(&workspace, &target),
-        Ok(Mode::Inspect) => inspect(&workspace, &target, &argv[1..]),
-        Ok(Mode::Pipeline) => pipeline(&workspace, &target, &argv[1..]),
-        Err(message) => Err(message),
+        Mode::Gates => gates(&workspace, &target),
+        Mode::Verify => verify(&workspace, &target),
+        Mode::Inspect => inspect(&workspace, &target, &argv[1..]),
+        Mode::Pipeline => pipeline(&workspace, &target, &argv[1..]),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -728,6 +743,7 @@ mod tests {
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(Some("--walsy-gbnf")), Ok(Mode::ShapeSpec)));
         assert!(matches!(mode_of(None), Ok(Mode::Flags)));
         // The unknown mode deliberately does not use the --walsy- prefix: the app
         // contract test reads the flag literals out of this file.
@@ -746,6 +762,7 @@ mod tests {
             "--walsy-pipeline",
             "--walsy-autorun",
             "--walsy-shape-spec",
+            "--walsy-gbnf",
             "--walsy-inspect",
         ] {
             assert!(HELP.contains(mode), "missing {mode}");
