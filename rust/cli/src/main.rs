@@ -589,7 +589,7 @@ enum Mode {
 
 fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
     match arg.unwrap_or("--walsy-flags") {
-        "--walsy-flags" => Ok(Mode::Flags),
+        "--walsy-flags" | "-h" | "--help" => Ok(Mode::Flags),
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-pipeline" => Ok(Mode::Pipeline),
