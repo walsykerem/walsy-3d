@@ -5,11 +5,17 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    sync::OnceLock,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const PROTOCOL: &str = "2024-11-05";
 const MAX_LINE: usize = 1 << 20;
+/// Inline image cap: a larger PNG would blow the client's context for no gain.
+const MAX_IMAGE: u64 = 1 << 20;
+
+/// Set from `--log`; `None` means no journal file.
+static LOG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 enum Message {
     Eof,
@@ -18,6 +24,29 @@ enum Message {
 }
 
 fn main() {
+    let mut log = None;
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("walsy-mcp {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--log" => match args.next() {
+                Some(path) => log = Some(PathBuf::from(path)),
+                None => {
+                    eprintln!("walsy-mcp: --log needs a path");
+                    std::process::exit(2);
+                }
+            },
+            other => {
+                eprintln!("walsy-mcp: unknown argument: {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let _ = LOG_PATH.set(log);
+
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     let mut input = stdin.lock();
@@ -135,27 +164,47 @@ fn handle(request: Value) -> Option<Value> {
         }),
         "tools/list" => json!({"tools": tools()}),
         "tools/call" => {
+            let started = Instant::now();
             let params = request.get("params");
-            let name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
-            let args = params.and_then(|p| p.get("arguments"));
-            let Some(name) = name else {
-                return Some(error(id, -32602, "Invalid params: missing tool name"));
+            let name = params
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let reply = match tools_call(params) {
+                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                Err((code, message)) => error(id, code, &message),
             };
-            let Some(tool) = tools().into_iter().find(|tool| tool["name"] == name) else {
-                return Some(error(id, -32602, "Invalid params: unknown tool"));
-            };
-            let Some(args) = args.filter(|value| value.is_object()) else {
-                return Some(error(id, -32602, "Invalid params: arguments must be an object"));
-            };
-            if let Err(detail) = validate(&tool["inputSchema"], args) {
-                let message = format!("Invalid params: {detail}");
-                return Some(error(id, -32602, &message));
-            }
-            return Some(json!({"jsonrpc":"2.0","id":id,"result":call(name, args)}));
+            // A tool-level isError is still a completed call; ok tracks it.
+            let ok = reply
+                .get("result")
+                .is_some_and(|result| result["isError"] != json!(true));
+            journal(name, ok, started.elapsed());
+            return Some(reply);
         }
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+
+fn tools_call(params: Option<&Value>) -> Result<Value, (i64, String)> {
+    let name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
+    let args = params.and_then(|p| p.get("arguments"));
+    let Some(name) = name else {
+        return Err((-32602, "Invalid params: missing tool name".to_owned()));
+    };
+    let Some(tool) = tools().into_iter().find(|tool| tool["name"] == name) else {
+        return Err((-32602, "Invalid params: unknown tool".to_owned()));
+    };
+    let Some(args) = args.filter(|value| value.is_object()) else {
+        return Err((
+            -32602,
+            "Invalid params: arguments must be an object".to_owned(),
+        ));
+    };
+    if let Err(detail) = validate(&tool["inputSchema"], args) {
+        return Err((-32602, format!("Invalid params: {detail}")));
+    }
+    Ok(call(name, args))
 }
 
 // Invalid tool names and arguments are protocol errors (-32602), so a strict
@@ -287,21 +336,74 @@ fn tools() -> Vec<Value> {
 }
 
 fn call(name: &str, args: &Value) -> Value {
-    let outcome = match name {
+    let outcome: Result<(String, Option<String>), String> = match name {
         "walsy_carve" => carve(args),
         "walsy_preview" => artifact(args, "--walsy-preview", "preview"),
         "walsy_viewer" => artifact(args, "--walsy-html", "viewer"),
-        "walsy_lint" => lint(args),
+        "walsy_lint" => lint(args).map(|text| (text, None)),
         _ => Err(format!("unknown tool: {name}")),
     };
-    let (text, is_error) = match outcome {
-        Ok(text) => (text, false),
-        Err(text) => (text, true),
+    let (mut text, is_error, image) = match outcome {
+        Ok((text, image)) => (text, false, image),
+        Err(text) => (text, true, None),
     };
-    json!({
-        "content": [{"type": "text", "text": text}],
-        "isError": is_error
-    })
+    let mut content = vec![json!({"type": "text", "text": text.clone()})];
+    if let Some(path) = image {
+        match image_block(&path) {
+            Ok(block) => content.push(block),
+            Err(reason) => {
+                text.push_str(&format!("; {reason}"));
+                content[0] = json!({"type": "text", "text": text});
+            }
+        }
+    }
+    json!({"content": content, "isError": is_error})
+}
+
+/// An inline PNG block, or the reason it was left out of the reply.
+fn image_block(path: &str) -> Result<Value, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("image omitted: cannot read {path}: {e}"))?;
+    if bytes.len() as u64 > MAX_IMAGE {
+        return Err(format!("image omitted: {} bytes", bytes.len()));
+    }
+    Ok(json!({"type": "image", "mimeType": "image/png", "data": base64(&bytes)}))
+}
+
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        out.push(TABLE[(n >> 18 & 63) as usize] as char);
+        out.push(TABLE[(n >> 12 & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6 & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn journal(tool: &str, ok: bool, elapsed: Duration) {
+    let Some(Some(path)) = LOG_PATH.get() else {
+        return;
+    };
+    if let Err(e) = append_journal(path, tool, ok, elapsed) {
+        eprintln!("walsy-mcp: log write failed: {e}");
+    }
+}
+
+fn append_journal(path: &Path, tool: &str, ok: bool, elapsed: Duration) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let record = json!({"ts": ts, "tool": tool, "ok": ok, "ms": elapsed.as_millis() as u64});
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(file, "{record}")
 }
 
 fn text_arg(args: &Value, key: &str) -> Result<String, String> {
@@ -503,7 +605,7 @@ fn resolve_out(args: &Value, shape: Option<&str>, shape_text: bool) -> Result<St
     }
 }
 
-fn carve(args: &Value) -> Result<String, String> {
+fn carve(args: &Value) -> Result<(String, Option<String>), String> {
     let compose = args.get("compose").and_then(Value::as_str).map(str::to_owned);
     let shape = args.get("shape").and_then(Value::as_str).map(str::to_owned);
     let shape_text = args
@@ -661,7 +763,7 @@ fn carve(args: &Value) -> Result<String, String> {
             details.push(format!("{label} {path} ({bytes} bytes)"));
         }
     }
-    Ok(format!("{}; {}", summary(&stdout), details.join("; ")))
+    Ok((format!("{}; {}", summary(&stdout), details.join("; ")), Some(out)))
 }
 
 /// Removes a scratch file even if the helper is killed mid-call.
@@ -673,7 +775,11 @@ impl Drop for Scratch {
     }
 }
 
-fn artifact(args: &Value, flag: &str, label: &str) -> Result<String, String> {
+fn artifact(
+    args: &Value,
+    flag: &str,
+    label: &str,
+) -> Result<(String, Option<String>), String> {
     let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
     let sheet = text_arg(args, "sheet")?;
     let out = text_arg(args, "out")?;
@@ -691,7 +797,9 @@ fn artifact(args: &Value, flag: &str, label: &str) -> Result<String, String> {
         return Err(helper_error(label, &stderr));
     }
     let bytes = artifact_ok(&out)?;
-    Ok(format!("{label} {out} ({bytes} bytes)"))
+    // Only the check sheet is a PNG worth showing; the viewer is HTML.
+    let image = (label == "preview").then(|| out.clone());
+    Ok((format!("{label} {out} ({bytes} bytes)"), image))
 }
 
 fn lint(args: &Value) -> Result<String, String> {
@@ -752,6 +860,12 @@ mod tests {
     fn slice_count_from_stdout() {
         assert_eq!(summary("36 slices of 30 x 65 px -> /tmp/s.png\npreview -> /tmp/c.png"), "36 slices of 30 x 65 px");
         assert_eq!(summary(""), "slice count unavailable");
+    }
+
+    #[test]
+    fn base64_matches_a_known_vector() {
+        assert_eq!(base64(&[0xfb, 0xff, 0xbf]), "+/+/");
+        assert_eq!(base64(b"f"), "Zg==");
     }
 
     #[test]
