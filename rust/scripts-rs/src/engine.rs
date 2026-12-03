@@ -525,7 +525,24 @@ fn trim_view(im: &Plane) -> Plane {
 }
 
 fn sheet_views(sheet: &Value, order: &str) -> Result<Vec<Value>, String> {
+    sheet_views_declared(sheet, order, None)
+}
+
+// With declared boxes the views are taken as given (a shape spec already lays
+// them out in reading order), so detached parts of one view stay in that view.
+fn sheet_views_declared(
+    sheet: &Value,
+    order: &str,
+    declared: Option<&[(usize, usize, usize, usize)]>,
+) -> Result<Vec<Value>, String> {
     let im = plane_from(sheet).map_err(|_| index_error(sheet, "Ellipsis"))?;
+    if let Some(boxes) = declared {
+        let views: Vec<Plane> = boxes
+            .iter()
+            .map(|&(x0, y0, x1, y1)| trim_view(&im.crop(y0, x0, y1, x1)))
+            .collect();
+        return Ok(views.iter().map(Plane::json).collect());
+    }
     let (h, w) = (im.rows, im.cols);
     let grow_steps = round_even((h.min(w) as f64 / 260.0).clamp(2.0, 6.0)).max(1) as usize;
     let mut grown = vec![false; h * w];
@@ -1191,8 +1208,30 @@ pub fn views_to_slices(
     bg_tol: i64,
     round: bool,
 ) -> Result<serde_json::Value, String> {
+    views_to_slices_declared(
+        sheet, None, slices, top_nose, side_nose, order, colours, shade, dark_thresh, bg_tol,
+        round,
+    )
+}
+
+/// `views_to_slices`, but when `declared` boxes are given the four views are
+/// taken from those boxes rather than found by connected component.
+#[allow(clippy::too_many_arguments)]
+pub fn views_to_slices_declared(
+    sheet: serde_json::Value,
+    declared: Option<&[(usize, usize, usize, usize)]>,
+    slices: Option<i64>,
+    top_nose: String,
+    side_nose: String,
+    order: String,
+    colours: i64,
+    shade: f64,
+    dark_thresh: i64,
+    bg_tol: i64,
+    round: bool,
+) -> Result<serde_json::Value, String> {
     let clean = remove_background(sheet, bg_tol)?;
-    let raw = sheet_views(&clean, &order)?;
+    let raw = sheet_views_declared(&clean, &order, declared)?;
     if raw.len() != 4 {
         return Err("expected 4 views".into());
     }

@@ -141,6 +141,25 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
 ///   line 38,18 38,34 stroke=#a87040
 /// `//` starts a comment.
 pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+    let (w, h, px, _) = shape_with_boxes(path)?;
+    Ok((w, h, px))
+}
+
+/// Like `shape`, but also returns each declared view's box `(x0, y0, x1, y1)` in
+/// sheet pixels, so the carver can keep the declared views instead of
+/// rediscovering them by connected component.
+#[allow(clippy::type_complexity)]
+pub fn shape_with_boxes(
+    path: &str,
+) -> Result<
+    (
+        usize,
+        usize,
+        Vec<[u8; 4]>,
+        Vec<(usize, usize, usize, usize)>,
+    ),
+    String,
+> {
     // A spec is a few KB; the cap keeps a forged or streaming source from
     // growing the read without bound.
     const MAX_SPEC_BYTES: u64 = 1 << 20;
@@ -357,6 +376,7 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     }
     let mut px = blank(w, h, WHITE);
     let mut x = 0;
+    let mut boxes = Vec::new();
     for (vw, vh, vpx) in views {
         let y0 = (h - vh) / 2;
         for y in 0..vh {
@@ -364,9 +384,10 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                 put(&mut px, w, h, (x + cx) as i32, (y0 + y) as i32, vpx[y * vw + cx]);
             }
         }
+        boxes.push((x, y0, x + vw, y0 + vh));
         x += vw + GAP;
     }
-    Ok((w, h, px))
+    Ok((w, h, px, boxes))
 }
 
 fn points_of(raw: &[&str]) -> Result<Vec<(f64, f64)>, String> {

@@ -820,14 +820,18 @@ fn execute(o: &mut Options) -> Result<(), String> {
     if let Some(path) = o.inspect.clone() {
         return inspect(&path);
     }
+    // Declared view boxes from a shape spec; carving uses them so a view with
+    // detached parts is not split into extra drawings.
+    let mut declared: Option<Vec<(usize, usize, usize, usize)>> = None;
     let sheet = if let Some(path) = o.shape.clone() {
         // A shape spec is already laid out in reading order.
         if !o.explicit.contains(&"--walsy-order") {
             o.order = "reading".into();
         }
-        let (w, h, pixels) =
-            scripts_rs::compose::shape(&path).map_err(|e| format!("ERR: {e}"))?;
+        let (w, h, pixels, boxes) =
+            scripts_rs::compose::shape_with_boxes(&path).map_err(|e| format!("ERR: {e}"))?;
         write_spec_sheet(o, w, h, &pixels)?;
+        declared = Some(boxes);
         sheet_value(w, h, &pixels)
     } else if let Some(kind) = o.compose.clone() {
         let d = scripts_rs::compose::defaults(&kind)
@@ -865,8 +869,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     } else {
         load_image(&o.sheet)?
     };
-    let pair = scripts_rs::engine::views_to_slices(
+    let pair = scripts_rs::engine::views_to_slices_declared(
         sheet,
+        declared.as_deref(),
         o.slices,
         o.top_nose.clone(),
         o.side_nose.clone(),
@@ -2147,6 +2152,11 @@ mod tests {
         assert!(good.get("negativeControl").and_then(Value::as_bool).unwrap());
         assert_eq!(good.get("keys").and_then(Value::as_u64), Some(9));
         let bad: Value = serde_json::from_str(r#"{"ok":false,"negative":true}"#).unwrap();
+        assert!(!bad.get("ok").and_then(Value::as_bool).unwrap());
+        assert!(bad.get("negative").and_then(Value::as_bool).unwrap());
+    }
+}
+json::from_str(r#"{"ok":false,"negative":true}"#).unwrap();
         assert!(!bad.get("ok").and_then(Value::as_bool).unwrap());
         assert!(bad.get("negative").and_then(Value::as_bool).unwrap());
     }
