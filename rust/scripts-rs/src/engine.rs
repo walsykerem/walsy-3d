@@ -1846,7 +1846,10 @@ pub fn frames_sheet(vol: &Value, count: usize, out_path: &Value) -> Result<(), S
     let diag = (block.cols as f64).hypot(block.rows as f64).ceil() as usize + 8;
     let (rows, cols) = stack_canvas(diag, block.depth, squash, spacing)?;
     let width = cols.checked_mul(count).ok_or("frames sheet too large")?;
-    check_cells(rows as u64 * width as u64, "frames sheet too large")?;
+    let cells = (rows as u64)
+        .checked_mul(width as u64)
+        .ok_or("frames sheet too large")?;
+    check_cells(cells, "frames sheet too large")?;
     let mut sheet = Plane::new(rows, width, 4);
     for i in 0..count {
         let angle = 360.0 * i as f64 / count as f64;

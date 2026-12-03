@@ -236,7 +236,7 @@ fn tools() -> Vec<Value> {
                     "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
                     "out": {"type": "string", "description": "Path for the carved slice strip"},
                     "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
-                    "shape": {"type": "string", "description": "Path to a plain-text shape spec (view/poly/rect/line, see SKILL.md) that draws the four-view sheet before carving; pass \"-\" for sheet"},
+                    "shape": {"type": "string", "description": "Path to a plain-text shape spec (view/poly/rect/line/circle/ellipse, see SKILL.md) that draws the four-view sheet before carving; pass \"-\" for sheet"},
                     "shape_text": {"type": "string", "description": "Plain-text shape spec sent on stdin; draws the four-view sheet and carves in one call. Pass \"-\" for sheet. Do not combine with shape"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
@@ -246,7 +246,11 @@ fn tools() -> Vec<Value> {
                     "round": {"type": "boolean", "description": "Round the slice ends"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
                     "html": {"type": "string", "description": "Path for the HTML viewer"},
-                    "spec": {"type": "string", "description": "Path for the generated specs.json (slices, slice size, artifact paths); default beside the strip"}
+                    "spec": {"type": "string", "description": "Path for the generated specs.json (slices, slice size, artifact paths); default beside the strip"},
+                    "frames": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Also write <out>-frames.png: that many yaw steps on one shared baseline"},
+                    "strict": {"type": "boolean", "description": "Refuse a degenerate carve: exit 3 when there are under 2 slices, a slice is 1px thin, or the views disagree below 0.6"},
+                    "normals": {"type": "string", "description": "Path for a normal-map PNG of the carve"},
+                    "emissive": {"type": "string", "description": "Path for an emissive-mask PNG of the carve"}
                 },
                 "required": []
             }
@@ -606,6 +610,23 @@ fn carve(args: &Value) -> Result<String, String> {
         argv.push("--walsy-spec".to_owned());
         argv.push(path.clone());
     }
+    for (key, flag) in [("normals", "--walsy-normals"), ("emissive", "--walsy-emissive")] {
+        if let Some(path) = args.get(key).and_then(Value::as_str) {
+            argv.push(flag.to_owned());
+            argv.push(path.to_owned());
+        }
+    }
+    if let Some(n) = args.get("frames") {
+        let n = n.as_i64().ok_or_else(|| format!("invalid frames: {n}"))?;
+        if !(1..=32).contains(&n) {
+            return Err(format!("invalid frames: {n} (1..32)"));
+        }
+        argv.push("--walsy-frames".to_owned());
+        argv.push(n.to_string());
+    }
+    if args.get("strict").and_then(Value::as_bool) == Some(true) {
+        argv.push("--walsy-strict".to_owned());
+    }
     // The verdict line is machine-readable, so MCP output alone tells the agent
     // whether to look at the check sheet instead of spending a vision turn.
     argv.push("--walsy-verdict".to_owned());
@@ -621,7 +642,20 @@ fn carve(args: &Value) -> Result<String, String> {
     }
     let bytes = artifact_ok(&out)?;
     let mut details = vec![format!("strip {out} ({bytes} bytes)")];
-    for (label, path) in [("preview", preview), ("viewer", html), ("spec", spec)] {
+    let frames = args
+        .get("frames")
+        .and_then(Value::as_u64)
+        .map(|_| beside(&out, "-frames", "png"));
+    let normals = args.get("normals").and_then(Value::as_str).map(str::to_owned);
+    let emissive = args.get("emissive").and_then(Value::as_str).map(str::to_owned);
+    for (label, path) in [
+        ("preview", preview),
+        ("viewer", html),
+        ("spec", spec),
+        ("frames", frames),
+        ("normals", normals),
+        ("emissive", emissive),
+    ] {
         if let Some(path) = path {
             let bytes = artifact_ok(&path)?;
             details.push(format!("{label} {path} ({bytes} bytes)"));

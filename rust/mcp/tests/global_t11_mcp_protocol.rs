@@ -173,17 +173,33 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
     std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
     std::fs::write(dir.join("out-specs.json"), b"{}").expect("seed spec");
+    std::fs::write(dir.join("out-frames.png"), b"png").expect("seed frames");
+    std::fs::write(dir.join("out-normals.png"), b"png").expect("seed normals");
+    std::fs::write(dir.join("out-emissive.png"), b"png").expect("seed emissive");
     // carve derives check sheet and viewer beside `out`; seed them so the
     // artifact check passes while the stub CLI writes nothing.
     std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
     std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
+    std::fs::write(dir.join("out-frames.png"), b"png").expect("seed frames");
+    std::fs::write(dir.join("out-normals.png"), b"png").expect("seed normals");
+    std::fs::write(dir.join("out-emissive.png"), b"png").expect("seed emissive");
     // A sheet that looks like a flag must stay a positional, so the flag order is
     // flags first, then `--`, then the positionals.
     let sheet = "--walsy-slices";
     let lines = vec![call(
         1,
         "walsy_carve",
-        json!({"sheet":sheet,"out":out,"side_nose":"right","slices":8,"round":true}),
+        json!({
+            "sheet":sheet,
+            "out":out,
+            "side_nose":"right",
+            "slices":8,
+            "round":true,
+            "frames":4,
+            "strict":true,
+            "normals":dir.join("out-normals.png"),
+            "emissive":dir.join("out-emissive.png"),
+        }),
     )];
     let replies = run_with_env(&lines, &[("WALSY_CLI", &cli)]);
     assert_eq!(replies[0]["result"]["isError"], false, "reply {}", replies[0]);
@@ -203,6 +219,13 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             dir.join("out-viewer.html").to_str().expect("utf8 viewer"),
             "--walsy-spec",
             dir.join("out-specs.json").to_str().expect("utf8 spec"),
+            "--walsy-normals",
+            dir.join("out-normals.png").to_str().expect("utf8 normals"),
+            "--walsy-emissive",
+            dir.join("out-emissive.png").to_str().expect("utf8 emissive"),
+            "--walsy-frames",
+            "4",
+            "--walsy-strict",
             "--walsy-verdict",
             "--",
             sheet,

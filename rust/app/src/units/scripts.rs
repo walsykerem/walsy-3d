@@ -786,10 +786,18 @@ fn inspect(path: &str) -> Result<(), String> {
     let coverage = (visible as f64 / total * 1000.0).round() / 1000.0;
     // Only the size: a specs.json planted beside a strip is untrusted text and
     // echoing it would hand an agent a prompt.
+    // MCP carves default to `<stem>-specs.json`, the CLI to `specs.json`; look
+    // for both so a strip made either way still reports its spec size.
+    let stem = Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let spec = Path::new(path)
         .parent()
-        .map(|dir| dir.join("specs.json"))
-        .filter(|p| p.is_file())
+        .map(|dir| [dir.join("specs.json"), dir.join(format!("{stem}-specs.json"))])
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
         .and_then(|p| fs::metadata(p).ok())
         .map(|m| json!({ "bytes": m.len() }))
         .unwrap_or(Value::Null);
@@ -884,6 +892,49 @@ fn execute(o: &mut Options) -> Result<(), String> {
     let z = planes.len();
     let h = planes.first().and_then(Value::as_array).map_or(0, Vec::len);
     let (strip_w, strip_h, pixels) = flatten(&volume)?;
+    let agreement = view_agreement(&views);
+    let thin = scripts_rs::engine::thin_runs(&volume, 3)?;
+    // Strict is a refusal, not a warning: it fires before anything is written,
+    // so a caller that ignores the exit code never picks up a broken strip.
+    if o.strict {
+        let mut failures = Vec::new();
+        if z < 2 {
+            failures.push("fewer than 2 slices".to_string());
+        }
+        if pixels.is_empty() {
+            failures.push("empty strip".to_string());
+        }
+        if agreement < 0.6 {
+            failures.push(format!("view agreement {agreement:.3} below 0.6"));
+        }
+        if !thin.is_empty() {
+            failures.push(format!("{} one-pixel-thin run(s)", thin.len()));
+        }
+        if !failures.is_empty() {
+            if o.verdict {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": false,
+                        "slices": z,
+                        "sliceW": strip_w / z.max(1),
+                        "sliceH": strip_h,
+                        "w": strip_w,
+                        "h": strip_h,
+                        "strip_bytes": Value::Null,
+                        "frames_bytes": Value::Null,
+                        "preview_bytes": Value::Null,
+                        "viewer_bytes": Value::Null,
+                        "views": views.as_array().map_or(0, Vec::len),
+                        "agreement": agreement,
+                        "spec": Value::Null,
+                        "strict": failures,
+                    })
+                );
+            }
+            return Err(format!("ERR: strict: {}", failures.join("; ")));
+        }
+    }
     ensure_parent(&o.out)?;
     write_image(&o.out, strip_w, strip_h, &pixels)?;
     // Spec truth comes from the strip on disk, not from the sheet spec.
@@ -893,7 +944,6 @@ fn execute(o: &mut Options) -> Result<(), String> {
         println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
     }
 
-    let thin = scripts_rs::engine::thin_runs(&volume, 3)?;
     for run in &thin {
         let a = run
             .get(0)
@@ -983,26 +1033,6 @@ fn execute(o: &mut Options) -> Result<(), String> {
         fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
         if !o.verdict {
             println!("spec -> {path}");
-        }
-    }
-    let agreement = view_agreement(&views);
-    if o.strict {
-        let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
-        let mut failures = Vec::new();
-        if z < 2 {
-            failures.push("fewer than 2 slices".to_string());
-        }
-        if strip_bytes == 0 {
-            failures.push("empty strip".to_string());
-        }
-        if agreement < 0.6 {
-            failures.push(format!("view agreement {agreement:.3} below 0.6"));
-        }
-        if !thin.is_empty() {
-            failures.push(format!("{} one-pixel-thin run(s)", thin.len()));
-        }
-        if !failures.is_empty() {
-            return Err(format!("ERR: strict: {}", failures.join("; ")));
         }
     }
     if o.verdict {

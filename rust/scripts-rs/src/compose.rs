@@ -204,6 +204,9 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                 .and_then(|t| t.parse::<usize>().ok())
                 .filter(|h| (1..=4096).contains(h))
                 .ok_or_else(|| bad("view needs height 1..=4096".into()))?;
+            if toks.next().is_some() {
+                return Err(bad("view needs exactly width and height".into()));
+            }
             if w.saturating_mul(h) > 4_000_000 {
                 return Err(bad(format!("view {w}x{h} is too large")));
             }
@@ -211,14 +214,17 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
             weights.push(0);
             continue;
         }
+        // A draw before the first `view` must be a clean error, not a subtraction
+        // overflow on the empty index.
+        if views.is_empty() {
+            return Err(bad(format!("'{cmd}' before any view block")));
+        }
         let index = views.len() - 1;
         let (vw, vh) = {
             let (w, h, _) = &views[index];
             (*w, *h)
         };
-        let Some((w, h, px)) = views.last_mut() else {
-            return Err(bad(format!("'{cmd}' before any view block")));
-        };
+        let (w, h, px) = &mut views[index];
         // `paint` tests every vertex against every pixel, so the cost of a block
         // is its pixel count times the vertices it draws. A 1 MiB spec of many
         // 256-point polys would otherwise run for minutes with flat memory.
@@ -1816,6 +1822,14 @@ mod tests {
         .unwrap();
         let (_, _, px) = shape(path.to_str().unwrap()).unwrap();
         assert_eq!(px[0], [255, 0, 0, 255], "clipped rect draws no canvas-border edge");
+
+        // A draw before the first `view` used to underflow the view index and panic.
+        std::fs::write(&path, "rect 1,1 5,5 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("a draw has no block");
+        assert!(
+            err.contains("before any view block"),
+            "unexpected error: {err}"
+        );
 
         // Saturated casts put an end at i32::MIN/MAX; subtracting there used to panic.
         std::fs::write(
