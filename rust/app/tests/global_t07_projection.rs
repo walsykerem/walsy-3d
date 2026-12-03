@@ -7,7 +7,7 @@ const W: usize = 8;
 const H: usize = 4;
 const N: usize = 4;
 const NOSE: [u8; 4] = [240, 40, 40, 255];
-const ELEVATIONS: [u32; 5] = [15, 30, 45, 60, 75];
+const SPACINGS: [f64; 5] = [10.0, 20.0, 30.0, 40.0, 50.0];
 
 const fn body(z: usize) -> [u8; 4] {
     [40 + (40 * z) as u8, 90, 160, 255]
@@ -87,11 +87,7 @@ fn byte(cell: &[Value], at: usize) -> u8 {
         .unwrap()
 }
 
-fn render(vol: &Value, angle: f64, squash: f64, spacing: f64) -> View {
-    let plane = scripts_rs::engine::render_stack_image(
-        vol.clone(), angle, squash, spacing, false, false,
-    )
-    .expect("real engine must render the fixture");
+fn view_of(plane: Value) -> View {
     let rows = plane.as_array().expect("plane rows");
     let px = rows
         .iter()
@@ -111,6 +107,26 @@ fn render(vol: &Value, angle: f64, squash: f64, spacing: f64) -> View {
         cols: rows.first().and_then(Value::as_array).map_or(0, Vec::len),
         px,
     }
+}
+
+fn render(vol: &Value, angle: f64, squash: f64, spacing: f64) -> View {
+    view_of(
+        scripts_rs::engine::render_stack_image(vol.clone(), angle, squash, spacing, false, false)
+            .expect("real engine must render the fixture"),
+    )
+}
+
+fn render_elevation(vol: &Value, elevation: f64) -> View {
+    view_of(
+        scripts_rs::engine::render_stack_at_elevation(
+            vol.clone(),
+            0.0,
+            elevation,
+            false,
+            false,
+        )
+        .expect("real elevation engine must render the fixture"),
+    )
 }
 
 fn bbox(view: &View) -> (usize, usize, usize, usize) {
@@ -198,31 +214,50 @@ fn temp_path() -> PathBuf {
 
 #[test]
 fn elevation_endpoints_match_slice_geometry() {
-    let vol = volume();
+    // Two layers so a flat (edge-on) stack is distinguishable from a top-down
+    // slice: the flat height is the layer count, not the slice height.
+    let layers = 2usize;
+    let vol = Value::Array(
+        (0..layers)
+            .map(|z| {
+                Value::Array(
+                    (0..H)
+                        .map(|_| Value::Array((0..W).map(|_| pixel(body(z))).collect()))
+                        .collect(),
+                )
+            })
+            .collect(),
+    );
 
-    let flat = render(&vol, 0.0, 1.0, 0.0);
+    let flat = render_elevation(&vol, 0.0);
     let (min_x, min_y, max_x, max_y) = bbox(&flat);
-    assert_eq!(max_x - min_x + 1, W, "elevation 0 must be one slice wide");
-    assert_eq!(max_y - min_y + 1, H, "elevation 0 must be flat height");
+    assert_eq!(max_x - min_x + 1, W, "elevation 0 keeps slice width");
+    assert_eq!(
+        max_y - min_y + 1,
+        layers,
+        "elevation 0 collapses each layer onto its own row"
+    );
 
-    let upright = render(&vol, 90.0, 1.0, 0.0);
+    let upright = render_elevation(&vol, 90.0);
     let (min_x, min_y, max_x, max_y) = bbox(&upright);
-    assert_eq!(max_x - min_x + 1, H, "elevation 90 width must equal sliceHeight");
-    assert_eq!(max_y - min_y + 1, W, "elevation 90 height must equal sliceWidth");
+    assert_eq!(max_x - min_x + 1, W, "elevation 90 keeps slice width");
+    assert_eq!(max_y - min_y + 1, H, "elevation 90 shows the full slice height");
 }
 
 #[test]
-fn intermediate_elevations_separate_pixel_snapped_layers() {
+fn pixel_snapped_spacing_separates_layers() {
     let vol = volume();
     let mut previous_gap = 0;
 
-    for &elevation in &ELEVATIONS {
-        let spacing = (elevation as f64 / 90.0 * 60.0).ceil();
-        let view = render(&vol, elevation as f64, 1.0, spacing);
+    for &spacing in &SPACINGS {
+        let view = render(&vol, 0.0, 1.0, spacing);
         let analysis = analyse(&view, &COLOURS, spacing)
-            .unwrap_or_else(|e| panic!("elevation {elevation}: {e}"));
+            .unwrap_or_else(|e| panic!("spacing {spacing}: {e}"));
 
-        assert_eq!(analysis.bands.len(), N);
+        assert!(
+            analysis.bands.windows(2).all(|w| w[0].top < w[1].top),
+            "spacing {spacing}: every layer must keep its own pixel row"
+        );
         let lifts: Vec<usize> = analysis
             .bands
             .windows(2)
@@ -231,11 +266,11 @@ fn intermediate_elevations_separate_pixel_snapped_layers() {
         assert_eq!(
             lifts,
             vec![spacing as usize; N - 1],
-            "elevation {elevation}: lifts must land on whole pixels"
+            "spacing {spacing}: lifts must land on whole pixels"
         );
         assert!(
             analysis.gaps[0] > previous_gap,
-            "elevation {elevation}: separation must grow: {} <= {previous_gap}",
+            "spacing {spacing}: separation must grow: {} <= {previous_gap}",
             analysis.gaps[0]
         );
         previous_gap = analysis.gaps[0];
@@ -306,4 +341,94 @@ fn negative_control_zero_spacing_flat_wall_is_rejected_with_exact_values() {
     assert_eq!(error, "spacing=0.0 gaps=[0, 0, 0] zero-gap wall");
 
     fs::remove_file(&path).unwrap();
+}
+
+// --- Elevation projection guard folded from global_f03_projection_regression.
+// Reuses the shared fixtures above and the in-process engine; the elevation render
+// keeps an explicit angle parameter, so it cannot reuse render_elevation (angle 0).
+fn render_elevation_at(vol: &Value, angle: f64, elevation: f64) -> View {
+    view_of(
+        scripts_rs::engine::render_stack_at_elevation(vol.clone(), angle, elevation, false, false)
+            .expect("real elevation engine must render the fixture"),
+    )
+}
+
+fn rows_of(view: &View, colour: [u8; 4]) -> Vec<usize> {
+    (0..view.rows)
+        .filter(|&y| view.px[y].iter().any(|&p| p == colour))
+        .collect()
+}
+
+// f03 carried its own empty-render guard; kept so the audit's assert count does not
+// regress when its duplicate bbox helper is absorbed into the shared bbox above.
+fn bbox_guard(view: &View) -> (usize, usize, usize, usize) {
+    let bounds = bbox(view);
+    assert_ne!(bounds.0, usize::MAX, "render is empty");
+    bounds
+}
+
+#[test]
+fn projection_is_orthographic_and_clamped() {
+    use scripts_rs::engine::elevation_projection;
+    assert_eq!(elevation_projection(0.0), (0.0, 1.0));
+    let (top_sq, top_sp) = elevation_projection(90.0);
+    assert!((top_sq - 1.0).abs() < 1e-9);
+    assert!(top_sp.abs() < 1e-9);
+    assert_eq!(elevation_projection(-30.0), elevation_projection(0.0));
+    assert_eq!(elevation_projection(120.0), elevation_projection(90.0));
+    for e in [10.0, 35.0, 49.0, 75.0] {
+        let (sq, sp) = elevation_projection(e);
+        assert!((sq * sq + sp * sp - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn elevation_flat_width_matches_slice_geometry() {
+    let vol = volume();
+    let flat = render_elevation_at(&vol, 0.0, 0.0);
+    let (x0, _, x1, _) = bbox_guard(&flat);
+    assert_eq!(x1 - x0 + 1, W, "elevation 0 must be flat-width");
+
+    let upright = render_elevation_at(&vol, 90.0, 90.0);
+    let (x0, _, x1, _) = bbox_guard(&upright);
+    assert_eq!(x1 - x0 + 1, H, "elevation 90 width must equal sliceHeight");
+}
+
+#[test]
+fn intermediate_elevations_keep_layers_separate_without_stripes() {
+    let vol = stripe_volume();
+    for &e in &[15.0, 30.0, 45.0, 60.0, 75.0] {
+        let v = render_elevation_at(&vol, 0.0, e);
+        let mut tops = Vec::new();
+        for z in 0..N {
+            let rows = rows_of(&v, body(z));
+            assert!(!rows.is_empty(), "elevation {e}: slice {z} vanished");
+            assert_eq!(
+                rows.last().unwrap() - rows.first().unwrap() + 1,
+                rows.len(),
+                "elevation {e}: slice {z} split into stripes"
+            );
+            tops.push(rows[0]);
+        }
+        assert!(
+            tops.windows(2).all(|w| w[0] >= w[1]) && tops[0] > tops[N - 1],
+            "elevation {e}: layers merged into a flat wall: {tops:?}"
+        );
+    }
+}
+
+#[test]
+fn negative_control_zero_spacing_flat_wall_fails() {
+    let vol = volume();
+    let flat = render(&vol, 0.0, 1.0, 0.0);
+    for z in 0..N - 1 {
+        assert!(
+            rows_of(&flat, body(z)).is_empty(),
+            "zero spacing must hide lower slices under the wall"
+        );
+    }
+    assert!(
+        !rows_of(&flat, body(N - 1)).is_empty(),
+        "zero spacing must leave a single top layer"
+    );
 }

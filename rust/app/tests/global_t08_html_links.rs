@@ -7,7 +7,8 @@ const PAIRS: [(&str, &str); 2] = [
     ("github star me", "https://github.com/walsykerem/walsy-3d"),
 ];
 const MARKER: &str = "/*__EMBEDDED_STACK__*/null";
-
+// Shipped artifacts stay inside the Rust + HTML toolchain surfaces the brand gate scans.
+const SCAN_EXT: &[&str] = &["rs", "html", "md", "toml", "json"];
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -41,11 +42,45 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("<!--") {
+        out.push_str(&rest[..i]);
+        match rest[i..].find("-->") {
+            Some(j) => rest = &rest[i + j + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn has_anchor(text: &str, label: &str, url: &str) -> bool {
+    let html = strip_comments(text);
+    let href = format!("href=\"{url}\"");
+    let tail = format!(">{label}</a>");
+    html.match_indices(&href).any(|(i, _)| {
+        let rest = &html[i + href.len()..];
+        rest.find('>')
+            .is_some_and(|j| rest[j..].starts_with(&tail))
+    })
+}
+
+// Shipped pages need a real link; tests/ fixtures keep the text-marker contract.
+fn is_shipped(path: &Path) -> bool {
+    path.strip_prefix(root())
+        .is_ok_and(|rel| !rel.components().any(|c| c.as_os_str() == "tests"))
+}
+
 fn check(path: &Path, text: &str) -> Result<(), String> {
     for (label, url) in PAIRS {
         let exact = format!("{label} → {url}");
         if !text.contains(&exact) {
             return Err(format!("{}: missing {url} for {label}", path.display()));
+        }
+        if is_shipped(path) && !has_anchor(text, label, url) {
+            return Err(format!("{}: {exact} is not a real link", path.display()));
         }
     }
     Ok(())
@@ -102,6 +137,24 @@ fn negative_control_html_missing_one_url_fails_with_path_and_url() {
     fs::remove_file(&path).unwrap();
 }
 
+#[test]
+fn negative_control_comment_pair_is_not_a_shipped_link() {
+    let page = root().join("examples/__negative_control__.html");
+    let commented = format!(
+        "<!doctype html><body><!-- {} → {} --><!-- {} → {} --></body>",
+        PAIRS[0].0, PAIRS[0].1, PAIRS[1].0, PAIRS[1].1
+    );
+    let error = check(&page, &commented).unwrap_err();
+    assert!(error.contains("is not a real link"), "{error}");
+
+    let linked = format!(
+        "<!doctype html><body><!-- {} → {} · {} → {} --><a href=\"{}\">{}</a><a href=\"{}\">{}</a></body>",
+        PAIRS[0].0, PAIRS[0].1, PAIRS[1].0, PAIRS[1].1,
+        PAIRS[0].1, PAIRS[0].0, PAIRS[1].1, PAIRS[1].0
+    );
+    assert!(check(&page, &linked).is_ok(), "positive control must pass");
+}
+
 fn has_word(lower: &str, word: &str) -> bool {
     lower.match_indices(word).any(|(i, _)| {
         let before = lower[..i].chars().last();
@@ -120,18 +173,16 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
         !all.iter().any(|p| p.extension().is_some_and(|e| e == "py")),
         "shipped .py artifact outside the Rust + HTML toolchain"
     );
-    // Checker holds the banned tokens; scanning itself would always fail.
     all.retain(|p| {
-        p.file_name().and_then(|n| n.to_str()) != Some("global_t08_html_links.rs")
-            && matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("rs" | "html" | "md" | "toml" | "json")
-            )
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| SCAN_EXT.contains(&e))
     });
+    assert!(!all.is_empty(), "scan set is empty");
 
     // Reversed literals: the source holds no forward token for the lint to find.
     let reverse = |s: &str| s.chars().rev().collect::<String>();
-    let words: Vec<String> = "trop,srot,detrop,gnitrop,nohtyp,yalper,gnihtyna-tsur,dmcyrt,tiderc,noitibutta"
+    let words: Vec<String> = "trop,strop,detrop,gnitrop,nohtyp,yalper,gnihtyna-tsur,dmcyrt,tiderc,noitibutta"
         .split(',')
         .map(reverse)
         .collect();
@@ -139,6 +190,12 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
         .split(',')
         .map(reverse)
         .collect();
+
+    // Negative control: a synthetic banned term must be detected.
+    assert!(
+        has_word(&format!("x {} y", words[0]).to_ascii_lowercase(), &words[0]),
+        "scan must detect a synthetic banned term"
+    );
 
     let mut offenders = Vec::new();
     for path in all {
@@ -156,3 +213,4 @@ fn shipped_artifacts_are_rust_html_only_without_forbidden_terms() {
     }
     assert!(offenders.is_empty(), "{}", offenders.join("\n"));
 }
+

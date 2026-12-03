@@ -36,9 +36,11 @@ fn global_a2_side_nose_left_and_right_both_carve() {
     assert!(right.status.success(), "stderr: {}", String::from_utf8_lossy(&right.stderr));
     let left_stdout = String::from_utf8_lossy(&left.stdout).into_owned();
     let right_stdout = String::from_utf8_lossy(&right.stdout).into_owned();
-    assert_eq!(left_stdout.split(" slices of ").next(), right_stdout.split(" slices of ").next());
+    let left_prefix = left_stdout.split(" -> ").next().unwrap();
+    let right_prefix = right_stdout.split(" -> ").next().unwrap();
+    assert_eq!(left_prefix, right_prefix, "left/right carve geometry differs");
     assert!(
-        left_stdout.contains("8 slices of"),
+        left_prefix.starts_with("8 slices of "),
         "unexpected stdout: {left_stdout}"
     );
     fs::remove_dir_all(&dir).unwrap();

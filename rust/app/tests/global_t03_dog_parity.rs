@@ -82,6 +82,15 @@ fn assert_rgb_png(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn assert_rgba_png(path: &Path) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let (_, _, colour) = ihdr(&bytes)?;
+    if colour != 6 {
+        return Err(format!("expected colour type 6, got colour type {colour}"));
+    }
+    Ok(())
+}
+
 fn same_bytes(actual: &Path, expected: &Path) {
     let a = fs::read(actual).unwrap();
     let b = fs::read(expected).unwrap();
@@ -109,16 +118,13 @@ fn sheet_reproduces_all_outputs() {
     assert!(w > 0 && h > 0);
     assert_eq!(colour, 2);
     assert_rgb_png(&dir.join("check.png")).unwrap();
-    assert_eq!(
-        ihdr(&fs::read(dir.join("normals.png")).unwrap()).unwrap().2,
-        6,
-        "normals keep alpha"
-    );
-    assert_eq!(
-        ihdr(&fs::read(dir.join("emissive.png")).unwrap()).unwrap().2,
-        6,
-        "emissive keeps alpha"
-    );
+    let (sw, sh, _) = ihdr(&fs::read(dir.join("slices.png")).unwrap()).unwrap();
+    for name in ["normals.png", "emissive.png"] {
+        let path = dir.join(name);
+        let (mw, mh, _) = ihdr(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((mw, mh), (sw, sh), "{name} must match strip geometry");
+        assert_rgba_png(&path).unwrap();
+    }
 
     let html = fs::read_to_string(dir.join("viewer.html")).unwrap();
     let line = html
@@ -163,12 +169,23 @@ fn rgba_check_is_rejected_with_colour_type_six() {
     let dir = fresh_dir("negative");
     simulate(&dir);
 
-    // The carved strip is RGBA; it cannot stand in for the RGB preview.
-    fs::copy(dir.join("slices.png"), dir.join("check.png")).unwrap();
-    let (_, _, colour) = ihdr(&fs::read(dir.join("check.png")).unwrap()).unwrap();
-    assert_eq!(colour, 6, "substituted image must be RGBA");
-    let err = assert_rgb_png(&dir.join("check.png")).unwrap_err();
+    // Single-byte IHDR mutation: RGB preview becomes RGBA.
+    let check = dir.join("check.png");
+    let mut bytes = fs::read(&check).unwrap();
+    assert_eq!(bytes[25], 2, "preview must start as RGB");
+    bytes[25] = 6;
+    fs::write(&check, &bytes).unwrap();
+    let err = assert_rgb_png(&check).unwrap_err();
     assert!(err.contains("colour type 6"), "unexpected failure: {err}");
+
+    // Single-byte IHDR mutation: normal map loses alpha.
+    let normals = dir.join("normals.png");
+    let mut bytes = fs::read(&normals).unwrap();
+    assert_eq!(bytes[25], 6, "normals must start as RGBA");
+    bytes[25] = 2;
+    fs::write(&normals, &bytes).unwrap();
+    let err = assert_rgba_png(&normals).unwrap_err();
+    assert!(err.contains("colour type 2"), "unexpected failure: {err}");
 
     fs::remove_dir_all(&dir).unwrap();
 }

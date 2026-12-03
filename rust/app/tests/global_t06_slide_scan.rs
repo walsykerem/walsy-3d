@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 const EXPECTED_SCAN_SEQUENCE: &str = "0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13,14,14,15,15,16,16,17,17,18,18,19,19,20,20,21,21,22,22,23,23,24,24,25,25,26,26,27,27,28,28,29,29,30,30,31,31,32,32,33,33,34,34,35,35";
 const EXPECTED_CONTROL_SEQUENCE: &str = "34,0,1,1,0,2,3,3,2,4,5,5,4,6,7,7,6,8,9,9,8,10,11,11,10,12,13,13,12,14,15,15,14,16,17,17,16,18,19,19,18,20,21,21,20,22,23,23,22,24,25,25,24,26,27,27,26,28,29,29,28,30,31,31,30,32,33,33,32,34,35,35";
 
@@ -13,9 +15,27 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome() -> PathBuf {
-    env::var("CHROME_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    if let Ok(path) = env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    for candidate in [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            return path;
+        }
+    }
+    for candidate in ["google-chrome", "chromium"] {
+        if Command::new(candidate).arg("--version").output().is_ok() {
+            return PathBuf::from(candidate);
+        }
+    }
+    panic!("no Chrome binary found; set WALSY_CHROME");
 }
 
 struct TempCopy(PathBuf);
@@ -46,29 +66,48 @@ fn run_harness(root: &Path, control: bool) -> Value {
         _temp = TempCopy(PathBuf::new());
         source
     };
-    let url = format!("file://{}", html.display());
-    let output = Command::new(chrome())
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--allow-file-access-from-files",
-            "--hide-scrollbars",
-            "--window-size=900,700",
-            "--virtual-time-budget=8000",
-            "--dump-dom",
-            &url,
-        ])
-        .output()
-        .expect("run chrome harness");
-    assert!(
-        output.status.success(),
-        "chrome exit {:?}: {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let dom = String::from_utf8_lossy(&output.stdout);
+    let url = common::file_url(&html);
     let tag = "<pre id=\"t06-result\">";
+    // A loaded machine can leave headless Chrome with a truncated DOM; one retry.
+    let mut dom = String::new();
+    for attempt in 0..2 {
+        // Parallel binaries share the default Chrome profile and kill each other on it.
+        let profile = std::env::temp_dir().join(format!(
+            "walsy-t06-{}-{control}-{attempt}",
+            std::process::id()
+        ));
+        let output = common::chrome_dump(
+            &chrome(),
+            &[
+                "--headless".into(),
+                "--disable-gpu".into(),
+                "--no-sandbox".into(),
+                "--no-first-run".into(),
+                "--no-default-browser-check".into(),
+                "--allow-file-access-from-files".into(),
+                "--hide-scrollbars".into(),
+                "--window-size=900,700".into(),
+                "--virtual-time-budget=8000".into(),
+                "--dump-dom".into(),
+                format!("--user-data-dir={}", profile.display()),
+                url.clone(),
+            ],
+            common::CHROME_DEADLINE,
+        );
+        let _ = fs::remove_dir_all(&profile);
+        // Recent Chrome writes the DOM and then exits 2 from its teardown watchdog;
+        // the dumped result is the evidence, not the exit code.
+        assert!(
+            output.exited_cleanly(output.stdout.contains(tag)),
+            "chrome exit {:?}: {}",
+            output.code,
+            output.stderr
+        );
+        dom = output.stdout;
+        if dom.contains(tag) || attempt == 1 {
+            break;
+        }
+    }
     let start = dom.find(tag).expect("t06-result missing").into();
     let rest = &dom[start..];
     let body_start = rest.find('>').expect("t06-result open tag") + 1;
@@ -135,4 +174,89 @@ fn global_t06_slide_scan() {
     let observed = sequence(&fail);
     println!("CONTROL SEQUENCE: {observed}");
     assert_eq!(observed, EXPECTED_CONTROL_SEQUENCE);
+}
+
+// --- Source-drift guard for the shipped viewer template, folded from
+// global_f01_slide_scan_regression: the template is HTML/JS, not a Rust module, so
+// the checks stay source-based; the behavioural run above drives it in Chrome.
+const VIEWER: &str = include_str!("../../scripts-rs/src/viewer.html");
+
+fn failures(html: &str) -> Vec<&'static str> {
+    let mut out = Vec::new();
+
+    if !html.contains("function scanIndex(n){") {
+        out.push("angle-derived scan index helper");
+    }
+    if !html.contains("return Math.floor((((state.angle % 360) + 360) % 360) * n / 360) % n;") {
+        out.push("scan index tied to view angle");
+    }
+    if html.contains("state.scan") {
+        out.push("no competing scan timer or phase");
+    }
+    if !html.contains("const off = Math.round(z * S) - Math.round(mid * S);") {
+        out.push("pixel-snapped slice lift");
+    }
+    if !html.contains("const off = Math.round(z * S) - Math.round(half * S);") {
+        out.push("pixel-snapped ground lift");
+    }
+    if !html.contains("Object.assign(state, DEFAULTS, { slices: payloadSlices });") {
+        out.push("restart keeps the angle-derived scan phase");
+    }
+    if !html.contains("https://www.linkedin.com/in/kerem-urhan-225870436/")
+        || !html.contains("https://github.com/walsykerem/walsy-3d")
+    {
+        out.push("exact links preserved");
+    }
+
+    if let Some(start) = html.find("els.stage.addEventListener('wheel'") {
+        let end = html[start..]
+            .find("}, { passive: false });")
+            .map(|i| start + i)
+            .unwrap_or(html.len());
+        if html[start..end].contains("scan") {
+            out.push("wheel zoom leaves scan phase untouched");
+        }
+    } else {
+        out.push("wheel zoom handler present");
+    }
+
+    out
+}
+
+#[test]
+fn fixed_viewer_passes_every_guard() {
+    let fails = failures(VIEWER);
+    assert!(fails.is_empty(), "viewer guards failed: {fails:?}");
+}
+
+#[test]
+fn negative_control_old_wobbly_viewer_fails() {
+    let old = VIEWER
+        .replace(
+            "const off = Math.round(z * S) - Math.round(mid * S);",
+            "const off = (z - mid) * S;",
+        )
+        .replace(
+            "const off = Math.round(z * S) - Math.round(half * S);",
+            "const off = (z - half) * S;",
+        )
+        .replace(
+            "return Math.floor((((state.angle % 360) + 360) % 360) * n / 360) % n;",
+            "return state.scan;",
+        )
+        .replace(
+            "Object.assign(state, DEFAULTS, { slices: payloadSlices });",
+            "Object.assign(state, DEFAULTS, { slices: payloadSlices, scan: 0 });",
+        );
+
+    let fails = failures(&old);
+    for expected in [
+        "pixel-snapped slice lift",
+        "pixel-snapped ground lift",
+        "scan index tied to view angle",
+        "no competing scan timer or phase",
+        "restart keeps the angle-derived scan phase",
+    ] {
+        assert!(fails.contains(&expected), "negative control missed {expected}: {fails:?}");
+    }
 }

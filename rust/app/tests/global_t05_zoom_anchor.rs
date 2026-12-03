@@ -1,12 +1,15 @@
 use serde_json::Value;
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+
+mod common;
+use common::file_url;
 
 const LINKEDIN: &str = "my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/";
 const GITHUB: &str = "github star me: https://github.com/walsykerem/walsy-3d";
-const ANCHOR: &str = "        state.cx = ax + (view.width / 2 - px) / k1;\n        state.cy = ay + (view.height / 2 - py) / k1;\n";
+const SHIPPED_ANCHOR: &str = "  state.cx = ax + (view.width / 2 - px) / k1;\n  state.cy = ay + (view.height / 2 - py) / k1;\n";
+const SHIPPED_ZOOM: &str = "state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);";
 const FRAME_SRC: &str = "src=\"../../examples/dancing-dog/dancing-dog.html\"";
 
 fn repo_root() -> PathBuf {
@@ -17,24 +20,27 @@ fn repo_root() -> PathBuf {
 }
 
 fn chrome_path() -> PathBuf {
-    if let Ok(p) = std::env::var("CHROME_PATH") {
-        let p = PathBuf::from(p);
-        if p.exists() {
-            return p;
+    if let Ok(path) = std::env::var("WALSY_CHROME") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
         }
     }
-    let candidates = [
+    for candidate in [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/usr/bin/google-chrome",
         "/usr/bin/chromium",
-    ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if p.exists() {
-            return p;
+    ] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            return path;
         }
     }
-    panic!("no Chrome binary found; set CHROME_PATH");
+    for candidate in ["google-chrome", "chromium"] {
+        if Command::new(candidate).arg("--version").output().is_ok() {
+            return PathBuf::from(candidate);
+        }
+    }
+    panic!("no Chrome binary found; set WALSY_CHROME");
 }
 
 fn as_bool(v: &Value, key: &str) -> bool {
@@ -45,13 +51,11 @@ fn as_f64(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
 
-fn file_url(path: &Path) -> String {
-    format!("file://{}", path.to_string_lossy())
-}
-
 fn run_harness(html_path: &Path, profile: &Path) -> Value {
-    let mut child = Command::new(chrome_path())
-        .args([
+    // Chrome occasionally dumps nothing when the machine is loaded; one retry, fresh profile.
+    let mut dumped = None;
+    for attempt in 0..2 {
+        let mut args: Vec<String> = [
             "--headless=new",
             "--no-sandbox",
             "--disable-gpu",
@@ -61,30 +65,29 @@ fn run_harness(html_path: &Path, profile: &Path) -> Value {
             "--virtual-time-budget=4000",
             "--window-size=900,700",
             "--dump-dom",
-        ])
-        .arg(format!("--user-data-dir={}", profile.to_string_lossy()))
-        .arg(file_url(html_path))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn Chrome");
-    let mut dumped = None;
-    if let Some(stdout) = child.stdout.take() {
-        let open = "<pre id=\"result\">";
-        for line in BufReader::new(stdout).lines() {
-            let line = line.expect("read Chrome stdout");
-            if let Some(i) = line.find(open) {
-                let tail = &line[i + open.len()..];
-                let end = tail.find("</pre>").expect("result end tag");
-                dumped = Some(tail[..end].to_string());
-                break;
-            }
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.push(format!("--user-data-dir={}-{attempt}", profile.display()));
+        args.push(file_url(html_path));
+        let dump = common::chrome_dump(&chrome_path(), &args, common::CHROME_DEADLINE);
+        dumped = result_json(&dump.stdout);
+        if dumped.is_some() {
+            break;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
     let text = dumped.expect("harness did not emit <pre id=\"result\">");
     serde_json::from_str(&text).expect("harness result is not JSON")
+}
+
+// A loaded machine can leave headless Chrome alive with no output; without a deadline
+// the pipe read hangs until the runner's global 300 s cap.
+fn result_json(dom: &str) -> Option<String> {
+    let open = "<pre id=\"result\">";
+    let rest = &dom[dom.find(open)? + open.len()..];
+    let end = rest.find("</pre>")?;
+    Some(rest[..end].to_string())
 }
 
 #[test]
@@ -94,10 +97,25 @@ fn global_t05_zoom_anchor() {
     let source = fs::read_to_string(&harness).expect("read harness");
     assert!(source.contains(LINKEDIN), "missing exact linkedin pair");
     assert!(source.contains(GITHUB), "missing exact github pair");
-    assert!(source.contains(ANCHOR), "missing pointer-anchor block");
+    assert!(
+        !source.contains("function wheel(e)") && !source.contains("addEventListener('wheel'"),
+        "harness must not install its own wheel handler: the shipped viewer must handle every event"
+    );
+    assert!(source.contains(FRAME_SRC), "harness must load the shipped viewer");
+
+    let shipped_path = root.join("examples/dancing-dog/dancing-dog.html");
+    let viewer = fs::read_to_string(&shipped_path).expect("read shipped viewer");
+    assert!(
+        viewer.contains("els.stage.addEventListener('wheel'"),
+        "shipped viewer lost its wheel zoom handler"
+    );
+    assert!(viewer.contains(SHIPPED_ANCHOR), "shipped viewer lost pointer-local anchor");
+    assert!(viewer.contains(SHIPPED_ZOOM), "shipped viewer zoom clamp/curve regressed");
 
     let tmp = std::env::temp_dir().join(format!("walsy-global-t05-{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);
+    // A panicking assertion must not leave the scratch dir (and its Chrome profiles) behind.
+    let _cleanup = TempDir(tmp.clone());
 
     let positive = run_harness(&harness, &tmp.join("positive"));
     assert_eq!(positive.get("error").and_then(Value::as_str), None);
@@ -115,12 +133,19 @@ fn global_t05_zoom_anchor() {
     assert!(as_bool(&positive, "ok"), "positive result not ok: {positive}");
     eprintln!("positive max drift: {drift}px");
 
-    // Negative control: temp copy swaps the pointer re-anchor for center zoom.
-    let shipped = file_url(&root.join("examples/dancing-dog/dancing-dog.html"));
+    // Negative control: a copy of the SHIPPED viewer whose pointer re-anchor is a no-op.
+    // The shipped wheel handler still zooms, so the art point under the cursor drifts.
+    let mutant = tmp.join("dancing-dog-negative.html");
+    let mutated = viewer.replace(
+        SHIPPED_ANCHOR,
+        "  state.cx = state.cx; // center zoom\n  state.cy = state.cy; // center zoom\n",
+    );
+    assert_ne!(mutated, viewer, "shipped anchor replacement failed");
+    fs::write(&mutant, &mutated).expect("write mutated viewer");
+
     let negative_html = source
         .replace("const NEGATIVE = false;", "const NEGATIVE = true;")
-        .replace(ANCHOR, "        state.cx = state.cx; // center zoom\n        state.cy = state.cy; // center zoom\n")
-        .replace(FRAME_SRC, &format!("src=\"{shipped}\""));
+        .replace(FRAME_SRC, &format!("src=\"{}\"", file_url(&mutant)));
     assert_ne!(negative_html, source, "negative control replacement failed");
     let negative_path = tmp.join("t05-zoom-anchor-negative.html");
     fs::write(&negative_path, &negative_html).expect("write negative copy");
@@ -131,6 +156,50 @@ fn global_t05_zoom_anchor() {
     assert!(neg_drift > 1.0, "negative control did not drift: {neg_drift}px");
     assert!(!as_bool(&negative, "ok"), "negative control unexpectedly passed");
     eprintln!("negative control max drift: {neg_drift}px (expected failure)");
+}
 
-    let _ = fs::remove_dir_all(&tmp);
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+// --- Source-drift guard for the shipped zoom anchor, folded from
+// global_f02_zoom_anchor_regression: exact wiring and the relayout invariant stay
+// source-based; the behavioural run above drives the shipped handler in Chrome.
+fn html() -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dancing-dog/dancing-dog.html");
+    fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
+}
+
+#[test]
+fn relayout_keeps_anchor_after_moving_stack() {
+    // layout() rebuilds art but must preserve art-space cx/cy.
+    let s = html();
+    let layout = s
+        .split("function layout(){")
+        .nth(1)
+        .expect("layout()")
+        .split("\nfunction ")
+        .next()
+        .unwrap();
+    assert!(
+        !layout.contains("state.cx =") && !layout.contains("state.cy ="),
+        "layout recentred the zoom anchor"
+    );
+}
+
+#[test]
+fn html_wires_anchor_and_keeps_exact_links() {
+    let s = html();
+    assert!(s.contains("state.cx = ax + (view.width / 2 - px) / k1;"));
+    assert!(s.contains("state.cy = ay + (view.height / 2 - py) / k1;"));
+    assert!(s.contains("state.zoom = clampN(state.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);"));
+    assert_eq!(s.matches("state.cx = artW / 2;").count(), 2, "centre only in boot/restart");
+    assert_eq!(s.matches("state.cy = artH / 2;").count(), 2, "centre only in boot/restart");
+    assert!(!s.contains("state.cx = artW / 2;\n  state.cy = artH / 2;\n  resize();"), "layout must not recentre");
+    assert!(s.contains("https://www.linkedin.com/in/kerem-urhan-225870436/"));
+    assert!(s.contains("https://github.com/walsykerem/walsy-3d"));
 }

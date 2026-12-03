@@ -12,9 +12,9 @@ body{margin:0;padding:20px;background:#eceef1}
 main{max-width:880px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 h1{font-size:17px;font-weight:600;margin:0;letter-spacing:.01em}
-#meta{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#6b7480}
+#meta{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673}
 .links{display:flex;gap:12px;white-space:nowrap;margin-left:auto}
-.links a{font-size:12px;color:#4a7f8c;text-decoration:none}
+.links a{font-size:12px;color:#3d6d79;text-decoration:none}
 .links a:hover{text-decoration:underline}
 .stage{display:flex;justify-content:center;overflow:auto;border:1px solid #d7dbe0;border-radius:10px;background:#f7f8f9;padding:8px;transition:background .2s}
 canvas{display:block;image-rendering:crisp-edges;image-rendering:pixelated;touch-action:none;cursor:grab;border-radius:4px}
@@ -22,16 +22,16 @@ canvas.dragging{cursor:grabbing}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:12px 16px;margin-top:14px;align-items:end}
 label{font-size:12px;color:#5d6673;display:flex;flex-direction:column;gap:5px}
 label.check{flex-direction:row;align-items:center;gap:6px;font-size:12px}
-.out{font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8b939e;margin-left:auto}
+.out{font:11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673;margin-left:auto}
 .checks{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-bottom:4px}
 input[type=range]{width:100%;accent-color:#4a7f8c}
 input[type=number],select{width:100%;padding:4px 6px;border:1px solid #d7dbe0;border-radius:5px;background:#fff;color:inherit;font:inherit;font-size:12px}
 input[type=file]{font-size:11px;color:#5d6673;max-width:100%}
 button{background:#37414c;color:#f4f6f8;border:0;border-radius:7px;padding:8px 14px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;width:100%}
 button:hover{filter:brightness(1.12)}
-#play.playing{background:#4a7f8c}
+#play.playing{background:#3d6d79}
 #readout{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#5d6673;margin-top:10px;min-height:18px}
-footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
+footer{font-size:11px;color:#5d6673;margin-top:8px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -41,7 +41,7 @@ footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
   <div id="meta">loading…</div>
   <div class="links"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" target="_blank" rel="noopener">my linkedin</a><a href="https://github.com/walsykerem/walsy-3d" target="_blank" rel="noopener">github star me</a></div>
 </header>
-<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="View mode"></canvas></div>
+<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="Rotatable 3D view of the slices. Drag to rotate, shift-drag to move the sun, W A S D to turn; Space pauses."></canvas></div>
 <div id="readout">loading…</div>
 <div class="grid">
   <div><button id="play" type="button" class="playing" title="Space: pause / play">Pause</button></div>
@@ -82,12 +82,18 @@ const DEG = Math.PI / 180;
 const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
 const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
-const DEFAULTS = {
-  angle: 35, squash: 0.75, spacing: 1, scale: 6, slices: 0, // 0 = embedded strip's slice count
-  playing: true, time: 40, sun: 315, light: true, shadow: true, outline: true,
-  mode: 'stack'
+const Q = new URLSearchParams(location.search);
+const qnum = (key, fallback, min, max) => {
+  const v = Q.has(key) ? Number(Q.get(key)) : fallback;
+  return Number.isFinite(v) ? clampN(v, min, max) : fallback;
 };
-const state = { ...DEFAULTS, dirty: true, lastMs: 0 };
+const MAX_CANVAS_SIDE = 16384, MAX_CANVAS_AREA = 16384 * 16384, MAX_VOXELS = 1 << 23, MAX_ART_PX = 1 << 22;
+const DEFAULTS = {
+  angle: qnum('angle', 35, 0, 360), squash: qnum('squash', 0.75, MIN_SQ, 1), spacing: qnum('spacing', 1, 0, 4), scale: qnum('scale', 6, 2, 14), slices: qnum('slices', 0, 0, 256), // 0 = embedded strip's slice count
+  playing: Q.get('playing') !== '0', time: qnum('time', 40, 0, 100), sun: qnum('sun', 315, 0, 360), light: true, shadow: true, outline: true,
+  mode: Q.get('mode') || 'stack'
+};
+const state = { ...DEFAULTS, dirty: true, lastMs: 0, capNote: '', drawNote: '' };
 const ids = ['title','meta','readout','play','restart','angle','angleOut','squash','squashOut','spacing','spacingOut','scale','scaleOut','slices','time','timeOut','sun','sunOut','chkLight','chkShadow','chkOutline','mode','file','export','stage','view'];
 const els = {};
 for (const id of ids) els[id] = document.getElementById(id);
@@ -142,9 +148,15 @@ function loadImage(src){
 }
 
 function pixels(img){
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  // Chrome blanks a canvas past 16384 px a side or 268 M px total: a strip that large
+  // reads back transparent and the viewer would silently render an empty volume.
+  if (w < 1 || h < 1 || w > MAX_CANVAS_SIDE || h > MAX_CANVAS_SIDE || w * h > MAX_CANVAS_AREA){
+    throw new Error('image ' + w + 'x' + h + ' exceeds the canvas limit; resize the strip');
+  }
   const cv = document.createElement('canvas');
-  cv.width = img.naturalWidth || img.width;
-  cv.height = img.naturalHeight || img.height;
+  cv.width = w;
+  cv.height = h;
   const cc = cv.getContext('2d', { willReadFrequently: true });
   cc.drawImage(img, 0, 0);
   return { data: cc.getImageData(0, 0, cv.width, cv.height).data, width: cv.width, height: cv.height };
@@ -152,8 +164,17 @@ function pixels(img){
 
 function buildVolume(){
   if (!sheetData) return;
-  const n = clampN(state.slices | 0 || payloadSlices, 1, 256);
+  // Volume arrays cost 9 bytes per voxel; a legal 10000-px slice strip would
+  // otherwise allocate gigabytes before anything is drawn.
+  // One slice already over the budget means no slice count fits; flooring maxN at 1
+  // would allocate 9 bytes per voxel for the whole oversized slice anyway.
+  if (sliceW * sliceH > MAX_VOXELS) throw new Error('slice ' + sliceW + 'x' + sliceH + ' exceeds the voxel budget');
+  const maxN = Math.floor(MAX_VOXELS / (sliceW * sliceH));
+  const want = state.slices | 0 || payloadSlices;
+  const n = clampN(want, 1, Math.min(256, maxN));
+  state.capNote = n < want ? 'Slices capped at ' + n + ' to fit the voxel budget' : '';
   state.slices = n;
+  els.slices.value = String(n);
   const w = sliceW, h = sliceH, len = w * h * n;
   const minX = new Int16Array(n), maxX = new Int16Array(n), minY = new Int16Array(n), maxY = new Int16Array(n);
   vol = {
@@ -244,8 +265,20 @@ function layout(){
   }
   const maxHalfW = mx + 6;
   const maxHalfH = halfH + halfW * MAX_SINP + (vol.n - 1) * S * MAX_SINP * 0.5 + 8;
-  artW = Math.ceil(maxHalfW * 2) + 4;
-  artH = Math.ceil(maxHalfH * 2) + 4;
+  const nextW = Math.ceil(maxHalfW * 2) + 4, nextH = Math.ceil(maxHalfH * 2) + 4;
+  // artData, solid and three Float32 glow planes cost ~17 bytes per art pixel.
+  // Refuse before touching artW/artH: leaving them grown while artData keeps its
+  // old size makes the next frame index past every buffer and draw a garbage frame.
+  if (nextW * nextH > MAX_ART_PX){
+    // The note has to outlive the frame: updateReadout rewrites the readout on
+    // every draw, so a one-shot write here would be visible for zero frames.
+    state.drawNote = 'Too large to draw: ' + nextW + 'x' + nextH + ' art; lower spacing or slices';
+    els.readout.textContent = state.drawNote;
+    return;
+  }
+  state.drawNote = '';
+  artW = nextW;
+  artH = nextH;
   art = document.createElement('canvas');
   art.width = artW;
   art.height = artH;
@@ -259,12 +292,32 @@ function layout(){
 
 function resize(){
   if (!artData) return;
-  const s = clampN(Math.round(state.scale) || 6, 2, 14);
+  const want = clampN(Math.round(state.scale) || 6, 2, 14);
+  // Chrome blanks a canvas past 16384 px a side or 268 M px total; lower the
+  // backing scale instead of letting the strip render empty.
+  const maxScale = Math.max(1, Math.floor(Math.min(
+    MAX_CANVAS_SIDE / artW,
+    MAX_CANVAS_SIDE / artH,
+    Math.sqrt(MAX_CANVAS_AREA / (artW * artH))
+  )));
+  const s = Math.min(want, maxScale);
+  if (s !== state.scale){
+    state.scale = s;
+    els.scale.value = String(s);
+    els.scaleOut.textContent = s + 'x';
+  }
+  // Fit the strip into the stage box; null rect/style stubs (JS harness) skip the fit.
+  const rect = typeof els.stage.getBoundingClientRect === 'function' ? els.stage.getBoundingClientRect() : null;
+  const boxW = rect ? Math.max(1, els.stage.clientWidth - 18) : 0;
+  const boxH = rect ? Math.max(1, window.innerHeight - rect.top - 24) : 0;
+  const k = boxW && boxH ? Math.min(1, boxW / (artW * s), boxH / (artH * s)) : 1;
   view.width = artW * s;
   view.height = artH * s;
-  view.style.width = (artW * s) + 'px';
-  view.style.height = (artH * s) + 'px';
+  view.style.width = (artW * s * k) + 'px';
+  view.style.height = (artH * s * k) + 'px';
   ctx.imageSmoothingEnabled = false;
+  panX = panY = 0;
+  view.style.transform = '';
   state.dirty = true;
 }
 
@@ -542,6 +595,10 @@ function updateReadout(env){
       ' · sun ' + (Math.round(state.sun) % 360) + '°';
   }
   s += ' · ' + env.name + ' · ' + state.lastMs.toFixed(1) + ' ms';
+  // Caps are applied in silence otherwise: the user asked for 256 slices and the
+  // readout must say why it shows fewer.
+  if (state.drawNote) s += ' · ' + state.drawNote;
+  if (state.capNote) s += ' · ' + state.capNote;
   els.readout.textContent = s;
 }
 
@@ -682,16 +739,19 @@ els.stage.addEventListener('wheel', (e) => {
   const after = clampN(before + (e.deltaY < 0 ? 1 : -1), 2, 14);
   if (after === before) return;
   const r = view.getBoundingClientRect();
-  const ax = (e.clientX - r.left) / before, ay = (e.clientY - r.top) / before;
+  const k = r.width / artW;
+  const ax = (e.clientX - r.left) / k, ay = (e.clientY - r.top) / k;
   state.scale = after;
   resize();
   const r2 = view.getBoundingClientRect();
-  panX += e.clientX - (r2.left + ax * after);
-  panY += e.clientY - (r2.top + ay * after);
+  const offX = r.left - r2.left, offY = r.top - r2.top;
+  panX += offX + ax * (r.width / artW - r2.width / artW);
+  panY += offY + ay * (r.height / artH - r2.height / artH);
   view.style.transform = 'translate(' + panX + 'px,' + panY + 'px)';
-  els.scale.value = String(after);
-  els.scaleOut.textContent = after + 'x';
+  els.scale.value = String(state.scale);
+  els.scaleOut.textContent = state.scale + 'x';
 }, { passive: false });
+for (const type of ['gesturestart', 'gesturechange']) els.stage.addEventListener(type, e => e.preventDefault(), { passive: false });
 els.slices.addEventListener('change', () => {
   state.slices = clampN(parseInt(els.slices.value, 10) || payloadSlices, 1, 256);
   els.slices.value = String(state.slices);
@@ -727,8 +787,8 @@ els.file.addEventListener('change', async () => {
     sheetW = raw.width;
     sliceH = raw.height;
     payloadSlices = Math.max(1, Math.round(raw.width / sliceW));
-    state.slices = payloadSlices;
-    els.slices.value = String(payloadSlices);
+    state.slices = DEFAULTS.slices || payloadSlices;
+    els.slices.value = String(state.slices);
     buildVolume();
     layout();
   } catch (err){
@@ -738,37 +798,48 @@ els.file.addEventListener('change', async () => {
 
 function exportStrip(){
   if (!vol) return;
+  const w = artW * 16;
+  // Chrome blanks a canvas past 16384 px a side or 268 M px total; a blank
+  // toDataURL is the 6-byte string "data:,", so refuse instead of downloading it.
+  if (w > MAX_CANVAS_SIDE || artH > MAX_CANVAS_SIDE || w * artH > MAX_CANVAS_AREA){
+    els.readout.textContent = 'Export too large: ' + w + 'x' + artH + 'px';
+    return;
+  }
   const keepAngle = state.angle, keepPlaying = state.playing;
   state.playing = false;
-  const strip = document.createElement('canvas');
-  strip.width = artW * 16;
-  strip.height = artH;
-  const sc = strip.getContext('2d');
-  for (let i = 0; i < 16; i++){
-    state.angle = i * 22.5;
+  try {
+    const strip = document.createElement('canvas');
+    strip.width = w;
+    strip.height = artH;
+    const sc = strip.getContext('2d');
+    for (let i = 0; i < 16; i++){
+      state.angle = i * 22.5;
+      walsyDrawFrame();
+      sc.putImageData(artCtx.getImageData(0, 0, artW, artH), i * artW, 0);
+    }
+    const name = (EMBEDDED && EMBEDDED.title) || 'walsy-3d-turntable';
+    const a = document.createElement('a');
+    a.download = name + '-16dir.png';
+    a.href = strip.toDataURL('image/png');
+    a.click();
+  } finally {
+    state.angle = keepAngle;
+    state.playing = keepPlaying;
+    state.dirty = true;
+    sync();
     walsyDrawFrame();
-    sc.putImageData(artCtx.getImageData(0, 0, artW, artH), i * artW, 0);
   }
-  const name = (EMBEDDED && EMBEDDED.title) || 'walsy-3d-turntable';
-  const a = document.createElement('a');
-  a.download = name + '-16dir.png';
-  a.href = strip.toDataURL('image/png');
-  a.click();
-  state.angle = keepAngle;
-  state.playing = keepPlaying;
-  state.dirty = true;
-  sync();
-  walsyDrawFrame();
 }
 els.export.addEventListener('click', exportStrip);
 
 let drag = null;
-function stopDrag(){
-  if (!drag) return;
+function stopDrag(e){
+  if (!drag || (e && e.pointerId !== drag.id)) return;
   drag = null;
   view.classList.remove('dragging');
 }
-view.addEventListener('pointerdown', (e) => {
+els.stage.addEventListener('pointerdown', (e) => {
+  if (drag) return;
   state.playing = false;
   sync();
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle: state.angle, sun: state.sun, squash: state.squash, shift: e.shiftKey };
@@ -777,7 +848,7 @@ view.addEventListener('pointerdown', (e) => {
   e.preventDefault();
 });
 view.addEventListener('pointermove', (e) => {
-  if (!drag) return;
+  if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x;
   const dy = e.clientY - drag.y;
   if (drag.shift || e.shiftKey){
@@ -793,13 +864,32 @@ view.addEventListener('pointerup', stopDrag);
 view.addEventListener('pointercancel', stopDrag);
 view.addEventListener('lostpointercapture', stopDrag);
 
+const NON_TEXT_INPUTS = ['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'];
 function typing(e){
   const t = e.target;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.isContentEditable);
+  if (!t) return false;
+  if (t.isContentEditable || t.tagName === 'TEXTAREA') return true;
+  return t.tagName === 'INPUT' && !NON_TEXT_INPUTS.includes((t.type || 'text').toLowerCase());
+}
+
+window.addEventListener('resize', () => resize());
+
+// Focused controls that activate themselves with Space/Enter/arrows keep that key.
+function nativeKeyTarget(t){
+  if (!t) return false;
+  if (t.tagName === 'SELECT' || t.tagName === 'BUTTON') return true;
+  const type = (t.type || 'text').toLowerCase();
+  return t.tagName === 'INPUT' && NON_TEXT_INPUTS.includes(type) && type !== 'range';
 }
 
 window.addEventListener('keydown', (e) => {
   if (typing(e)) return;
+  const t = e.target;
+  if (nativeKeyTarget(t)) return;
+  // A focused slider keeps its native arrow/Home/End stepping; Space still pauses.
+  if (t && t.tagName === 'INPUT' && (t.type || '').toLowerCase() === 'range'
+      && (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'Space' || e.key === ' '){
     e.preventDefault();
     togglePlay();
@@ -821,6 +911,7 @@ window.addEventListener('keyup', (e) => {
 });
 window.addEventListener('blur', () => {
   keys.up = keys.down = keys.left = keys.right = false;
+  stopDrag();
 });
 
 async function boot(){
@@ -841,15 +932,21 @@ async function boot(){
   const title = data.title || 'walsy-3d Turntable';
   els.title.textContent = title;
   document.title = title;
-  state.slices = payloadSlices;
-  els.slices.value = String(payloadSlices);
+  // 0 in DEFAULTS.slices means "use the embedded strip's count"; a ?slices= value wins.
+  state.slices = DEFAULTS.slices || payloadSlices;
+  els.slices.value = String(state.slices);
   buildVolume();
   layout();
   sync();
   walsyDrawFrame();
+  document.documentElement.dataset.walsyReady = String(((Math.round(state.angle) % 360) + 360) % 360);
+  document.documentElement.dataset.walsyRender = 'ok';
 }
 
-boot().catch(err => { els.readout.textContent = 'Load failed: ' + err.message; });
+boot().catch(err => {
+  document.documentElement.dataset.walsyRender = 'error';
+  els.readout.textContent = 'Load failed: ' + err.message;
+});
 requestAnimationFrame(walsyTick);
 </script>
 </body>

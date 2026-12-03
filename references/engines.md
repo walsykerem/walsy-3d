@@ -2,10 +2,10 @@
 
 Every engine runs the loop from `SKILL.md` step 3:
 
-1. Rotate each slice about `(w - 1) * 0.5, (h - 1) * 0.5`, with `Math.round(...)` to whole art pixels.
+1. Rotate each slice about `(w - 1) * 0.5, (h - 1) * 0.5`. Round only that pivot when rasterising, never the per-slice rise.
 2. Scale y by `squash`.
 3. Lift by `-z * spacing` in floating-point screen px.
-4. Draw at a whole-pixel position with nearest filtering.
+4. Draw with nearest filtering; snap only the final blit to whole pixels.
 
 `Math.floor(... + w / 2)` shifts even-width pivots by 0.5 art px and wobbles at 90°/180°/270°. Never mix centre conventions.
 
@@ -13,7 +13,7 @@ Shared numbers: `squash = sin(elevation)`, `spacing = cos(elevation)` at art-pix
 
 ## Web: Canvas 2D
 
-`imageSmoothingEnabled = false`; CSS `image-rendering: pixelated`. One canvas element; draw from the render effect or animation frame, never a second pipeline. Keep bobbing, orbit and child projection in screen-space floats; round once at `drawImage`.
+`imageSmoothingEnabled = false`; CSS `image-rendering: pixelated`. One canvas element; draw from the render effect or animation frame, never a second pipeline. Keep bobbing, orbit and child projection in screen-space floats; snap once at the final blit.
 
 ```ts
 function walsyDrawStack(
@@ -33,7 +33,7 @@ function walsyDrawStack(
   ctx.imageSmoothingEnabled = false;
   for (let z = 0; z < count; z++) {
     ctx.save();
-    ctx.translate(Math.round(x), Math.round(y - z * spacing));
+    ctx.translate(x, y - z * spacing);
     ctx.scale(1, squash);
     ctx.rotate(turn);
     ctx.drawImage(sheet, z * w, 0, w, h, -ox, -oy, w, h);
@@ -111,7 +111,7 @@ func _draw() -> void:
 	var rect := Rect2(-roundf((w - 1.0) * 0.5), -roundf((h - 1.0) * 0.5), w, h)
 	var spin := Transform2D(turn, Vector2.ZERO)
 	for z in slices:
-		var lift := Transform2D(Vector2(1, 0), Vector2(0, squash), Vector2(0, -roundf(z * spacing)))
+		var lift := Transform2D(Vector2(1, 0), Vector2(0, squash), Vector2(0, -z * spacing))
 		draw_set_transform_matrix(lift * spin)
 		draw_texture_rect_region(sheet, rect, Rect2(z * w, 0, w, h))
 ```
@@ -120,11 +120,11 @@ For an outer outline, draw the stack into a `SubViewport` at 1x art-pixel size, 
 
 ## Unity
 
-One child `SpriteRenderer` per slice, ascending sorting order, Point filter mode. Snap the parent to whole pixels. Rotate each slice about `(w - 1) * 0.5, (h - 1) * 0.5`, scale y by `squash`, lift `-round(z * spacing)`. For an outline, draw all slices into a `RenderTexture` at 1x art-pixel size, outline that texture once, then scale by an integer factor with Point filtering. Y-sort stacks by ground point.
+One child `SpriteRenderer` per slice, ascending sorting order, Point filter mode. Snap the parent to whole pixels, never per slice. Rotate each slice about `(w - 1) * 0.5, (h - 1) * 0.5`, scale y by `squash`, lift `-z * spacing` in floating-point screen px. For an outline, draw all slices into a `RenderTexture` at 1x art-pixel size, outline that texture once, then scale by an integer factor with Point filtering. Y-sort stacks by ground point.
 
 ## Phaser, other engines
 
-Same loop: rotate about `(w - 1) * 0.5, (h - 1) * 0.5`, scale y by `squash`, lift by `-round(z * spacing)`, nearest filtering. Snap at the final blit; outline the finished stack once at 1x art-pixel size.
+Same loop: rotate about `(w - 1) * 0.5, (h - 1) * 0.5`, scale y by `squash`, lift by `-z * spacing` in floating-point screen px, nearest filtering. Snap at the final blit; outline the finished stack once at 1x art-pixel size.
 
 ## Spherical bodies and world-space terminator lighting
 

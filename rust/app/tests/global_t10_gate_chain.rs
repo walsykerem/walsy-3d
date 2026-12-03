@@ -61,8 +61,8 @@ fn section_bounds(text: &str, heading: &str) -> Option<(usize, usize)> {
             n > 0 && n <= level && line[n..].starts_with(' ')
         })
         .map_or(lines.len(), |(i, _)| i);
-    let begin = lines[..start].iter().map(|l| l.len() + 1).sum();
-    let stop: usize = lines[..end].iter().map(|l| l.len() + 1).sum();
+    let begin = line_offset(text, start);
+    let stop = line_offset(text, end.min(lines.len()));
     Some((begin, stop.min(text.len())))
 }
 
@@ -80,9 +80,14 @@ fn step_block<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
         .skip(start + 1)
         .find(|(_, line)| line.trim_start().starts_with("## Step "))
         .map_or(lines.len(), |(i, _)| i);
-    let begin: usize = lines[..start].iter().map(|l| l.len() + 1).sum();
-    let stop: usize = lines[..end].iter().map(|l| l.len() + 1).sum();
+    let begin = line_offset(text, start);
+    let stop = line_offset(text, end.min(lines.len()));
     Some(&text[begin..stop.min(text.len())])
+}
+
+fn line_offset(text: &str, line: usize) -> usize {
+    // split_inclusive keeps the real terminator, so CRLF files do not shift offsets.
+    text.split_inclusive('\n').take(line).map(str::len).sum()
 }
 
 fn ordered(text: &str, tokens: &[&str]) -> bool {
@@ -251,7 +256,7 @@ fn validate(text: &str) -> Vec<String> {
     require(
         &mut errors,
         CHECKS[11],
-        text.lines().count() <= 260
+        (200..=260).contains(&text.lines().count())
             && text.contains("Long recipes stay in `references/engines.md`; do not copy them here."),
         format!("body lines {}", text.lines().count()),
     );
@@ -371,7 +376,7 @@ fn negative_control_missing_goal_gate_section_fails_by_name() {
 }
 
 #[test]
-fn negative_control_overlong_skill_body_fails_by_name() {
+fn negative_control_body_length_out_of_range_fails_by_name() {
     let text = read_skill();
     let overlong = format!("{text}{}", "\n// padding\n".repeat(10));
     assert!(overlong.lines().count() > 260);
@@ -381,5 +386,31 @@ fn negative_control_overlong_skill_body_fails_by_name() {
         errors.contains(&expected),
         "expected exact failure {expected:?}, got:\n{}",
         errors.join("\n")
+    );
+
+    // Lower edge of the shared (200..=260) bound: a body under 200 lines fails here too.
+    let short: String = text.lines().take(150).collect::<Vec<_>>().join("\n");
+    assert!(short.lines().count() < 200);
+    let expected = format!("lean_body: body lines {}", short.lines().count());
+    let errors = validate(&short);
+    assert!(
+        errors.contains(&expected),
+        "expected exact failure {expected:?}, got:\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn crlf_sections_keep_offsets() {
+    let text = "intro\r\n## Goal and Gate\r\nbody line\r\n## Step 1 - carve\r\nstep body\r\n";
+    let (begin, end) = section_bounds(text, "## Goal and Gate").expect("section");
+    assert_eq!(&text[begin..end], "## Goal and Gate\r\nbody line\r\n");
+    assert_eq!(
+        step_block(text, "## Goal and Gate"),
+        Some("## Goal and Gate\r\nbody line\r\n")
+    );
+    assert_eq!(
+        step_block(text, "## Step 1 - carve"),
+        Some("## Step 1 - carve\r\nstep body\r\n")
     );
 }
