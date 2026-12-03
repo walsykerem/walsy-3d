@@ -424,8 +424,15 @@ fn slice_count_scales_the_strip_without_moving_the_colours() {
 
 #[test]
 fn carving_the_same_spec_twice_is_byte_identical() {
-    let (first, a) = carve(PINNED_SPEC, "det-a");
-    let (second, b) = carve(PINNED_SPEC, "det-b");
+    let (mut first, a) = carve(PINNED_SPEC, "det-a");
+    let (mut second, b) = carve(PINNED_SPEC, "det-b");
+    // The verdict also names the artifacts it wrote, and those paths are the
+    // only field that must differ between two runs in two temp dirs.
+    for verdict in [&mut first, &mut second] {
+        if let Some(fields) = verdict.as_object_mut() {
+            fields.remove("files");
+        }
+    }
     assert_eq!(first, second);
     assert_eq!(a, b, "the strip bytes drifted between identical carves");
     assert_eq!(a.len(), 1965);
