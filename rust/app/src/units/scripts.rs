@@ -14,11 +14,13 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-verdict]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-strict] [--walsy-verdict]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-strict] [--walsy-verdict]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG (size, colours, coverage,\n                        sibling specs.json size) and exit\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
 
 const MAX_DIM: usize = 10_000;
+// Decoded-pixel budget: a 405 KB PNG can still expand to a 10000x10000 RGBA buffer.
+const MAX_PIXELS: usize = 1 << 25;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
 const MAX_SLICES: i64 = 128;
 
@@ -43,6 +45,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-normals", "WALSY_NORMALS"),
     ("--walsy-emissive", "WALSY_EMISSIVE"),
     ("--walsy-spec", "WALSY_SPEC"),
+    ("--walsy-frames", "WALSY_FRAMES"),
+    ("--walsy-inspect", "WALSY_INSPECT"),
+    ("--walsy-strict", ""),
     ("--walsy-verdict", ""),
 ];
 
@@ -69,6 +74,9 @@ struct Options {
     normals: Option<String>,
     emissive: Option<String>,
     spec: Option<String>,
+    frames: Option<usize>,
+    inspect: Option<String>,
+    strict: bool,
     verdict: bool,
 }
 
@@ -190,6 +198,9 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             if flag == "--walsy-verdict" {
                 o.verdict = true;
             }
+            if flag == "--walsy-strict" {
+                o.strict = true;
+            }
             i += 1;
             continue;
         } else {
@@ -197,9 +208,16 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 Some(v) => v,
                 None => {
                     i += 1;
-                    raw.get(i)
+                    let v = raw
+                        .get(i)
                         .map(|v| v.to_string_lossy().into_owned())
-                        .ok_or_else(|| format!("argument {flag}: expected one argument"))?
+                        .ok_or_else(|| format!("argument {flag}: expected one argument"))?;
+                    // A known flag is not a path: `--walsy-spec --walsy-html` used
+                    // to swallow the next flag as a filename and drop both silently.
+                    if resolve_flag(&v).is_ok() {
+                        return Err(format!("argument {flag}: expected one argument"));
+                    }
+                    v
                 }
             }
         };
@@ -255,9 +273,27 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             "--walsy-html" => o.html = Some(value),
             "--walsy-normals" => o.normals = Some(value),
             "--walsy-emissive" => o.emissive = Some(value),
+            "--walsy-frames" => {
+                let n: usize = value
+                    .parse()
+                    .map_err(|_| format!("argument {flag}: invalid int value: '{value}'"))?;
+                if !(1..=32).contains(&n) {
+                    return Err(format!("argument {flag}: out of range: '{value}' (1..32)"));
+                }
+                o.frames = Some(n);
+            }
+            "--walsy-inspect" => o.inspect = Some(value),
             _ => return Err(format!("unrecognized arguments: {word}")),
         }
         i += 1;
+    }
+    if o.inspect.is_some() {
+        // inspect reads one PNG and exits; anything else on the line would
+        // otherwise be dropped without a word.
+        if o.explicit.iter().any(|flag| *flag != "--walsy-inspect") || !positional.is_empty() {
+            return Err("argument --walsy-inspect: conflicts with other arguments".into());
+        }
+        return Ok(Some(o));
     }
     if o.shape.is_some() && o.compose.is_some() {
         return Err("argument --walsy-shape: conflicts with --walsy-compose".into());
@@ -345,8 +381,11 @@ fn check_dims(w: usize, h: usize) -> Result<usize, String> {
     if w > MAX_DIM || h > MAX_DIM {
         return Err("image too large".into());
     }
-    w.checked_mul(h)
-        .ok_or_else(|| "image too large".into())
+    let count = w.checked_mul(h).ok_or_else(|| "image too large".to_string())?;
+    if count > MAX_PIXELS {
+        return Err("image too large".into());
+    }
+    Ok(count)
 }
 
 fn next_token(bytes: &[u8], at: &mut usize) -> Result<Vec<u8>, String> {
@@ -446,7 +485,9 @@ fn at_byte(buf: &[u8], at: usize) -> Result<u8, String> {
         .ok_or_else(|| "bad PNG".into())
 }
 
-fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+// Returns the decoded scanlines and their layout untouched: callers read pixels
+// through `rgba_at`, so a stats-only pass never materialises an RGBA copy.
+fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>, png::OutputInfo), String> {
     let mut decoder = Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -458,37 +499,34 @@ fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     let size = reader.output_buffer_size().ok_or("bad PNG size")?;
     let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    let mut px = Vec::with_capacity(w * h);
-    for y in 0..h {
-        for x in 0..w {
-            let at = (y * w + x) * info.color_type.samples();
-            let rgba = match info.color_type {
-                ColorType::Rgba => [
-                    at_byte(&buf, at)?,
-                    at_byte(&buf, at + 1)?,
-                    at_byte(&buf, at + 2)?,
-                    at_byte(&buf, at + 3)?,
-                ],
-                ColorType::Rgb => [
-                    at_byte(&buf, at)?,
-                    at_byte(&buf, at + 1)?,
-                    at_byte(&buf, at + 2)?,
-                    255,
-                ],
-                ColorType::GrayscaleAlpha => {
-                    let g = at_byte(&buf, at)?;
-                    [g, g, g, at_byte(&buf, at + 1)?]
-                }
-                ColorType::Grayscale => {
-                    let g = at_byte(&buf, at)?;
-                    [g, g, g, 255]
-                }
-                ColorType::Indexed => return Err("palette not expanded".into()),
-            };
-            px.push(rgba);
+    Ok((w, h, buf, info))
+}
+
+fn rgba_at(buf: &[u8], info: &png::OutputInfo, index: usize) -> Result<[u8; 4], String> {
+    let at = index * info.color_type.samples();
+    Ok(match info.color_type {
+        ColorType::Rgba => [
+            at_byte(buf, at)?,
+            at_byte(buf, at + 1)?,
+            at_byte(buf, at + 2)?,
+            at_byte(buf, at + 3)?,
+        ],
+        ColorType::Rgb => [
+            at_byte(buf, at)?,
+            at_byte(buf, at + 1)?,
+            at_byte(buf, at + 2)?,
+            255,
+        ],
+        ColorType::GrayscaleAlpha => {
+            let g = at_byte(buf, at)?;
+            [g, g, g, at_byte(buf, at + 1)?]
         }
-    }
-    Ok((w, h, px))
+        ColorType::Grayscale => {
+            let g = at_byte(buf, at)?;
+            [g, g, g, 255]
+        }
+        ColorType::Indexed => return Err("palette not expanded".into()),
+    })
 }
 
 // shortcut: macOS-only raster conversion; add a cross-platform decoder when other hosts matter.
@@ -524,30 +562,71 @@ fn raster_to_png(path: &str) -> Result<Vec<u8>, String> {
     png
 }
 
-fn load_image(path: &str) -> Result<Value, String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    let (w, h, pixels) = if bytes.starts_with(b"P3") && bytes.get(2).is_some_and(u8::is_ascii_whitespace)
-    {
-        ppm_ascii(&bytes)?
-    } else if bytes.starts_with(b"P6") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
-        ppm_binary(&bytes)?
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        decode_png(&bytes)?
-    } else {
-        decode_png(&raster_to_png(path)?)?
-    };
+fn rows_from(
+    w: usize,
+    h: usize,
+    get: impl Fn(usize) -> Result<[u8; 4], String>,
+) -> Result<Value, String> {
     let mut rows = Vec::with_capacity(h);
     for y in 0..h {
         let mut row = Vec::with_capacity(w);
         for x in 0..w {
-            let px = pixels
-                .get(y * w + x)
-                .ok_or_else(|| "bad image size".to_owned())?;
+            let px = get(y * w + x)?;
             row.push(Value::Array(px.iter().map(|v| json!(v)).collect()));
         }
         rows.push(Value::Array(row));
     }
     Ok(Value::Array(rows))
+}
+
+// A sheet or strip is a few MB; opening it as a regular file keeps a device or
+// FIFO from streaming forever, and the read is capped in case it grows.
+const MAX_IMAGE_BYTES: u64 = 64 << 20;
+
+fn read_capped(path: &str) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a regular file"));
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(format!("{path}: file too large"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!("{path}: file too large"));
+    }
+    Ok(bytes)
+}
+
+fn load_image(path: &str) -> Result<Value, String> {
+    let bytes = read_capped(path)?;
+    if bytes.starts_with(b"P3") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
+        let (w, h, px) = ppm_ascii(&bytes)?;
+        rows_from(w, h, |i| {
+            px.get(i)
+                .copied()
+                .ok_or_else(|| "bad image size".to_owned())
+        })
+    } else if bytes.starts_with(b"P6") && bytes.get(2).is_some_and(u8::is_ascii_whitespace) {
+        let (w, h, px) = ppm_binary(&bytes)?;
+        rows_from(w, h, |i| {
+            px.get(i)
+                .copied()
+                .ok_or_else(|| "bad image size".to_owned())
+        })
+    } else {
+        let png = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            bytes
+        } else {
+            raster_to_png(path)?
+        };
+        let (w, h, buf, info) = decode_png(&png)?;
+        rows_from(w, h, |i| rgba_at(&buf, &info, i))
+    }
 }
 
 fn write_image(path: &str, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(), String> {
@@ -681,13 +760,65 @@ fn view_agreement(views: &Value) -> f64 {
     if n == 0.0 { 0.0 } else { (sum / n * 1000.0).round() / 1000.0 }
 }
 
+// Visible pixels and distinct RGB colours in one pass over the scanlines. A 2 MB
+// bitmask over the 24-bit colour space keeps memory constant on any input size.
+fn stats(w: usize, h: usize, buf: &[u8], info: &png::OutputInfo) -> Result<(usize, usize), String> {
+    let pixels = w.checked_mul(h).ok_or("bad image size")?;
+    let mut seen = vec![0u8; 1 << 21];
+    let mut visible = 0usize;
+    for i in 0..pixels {
+        let p = rgba_at(buf, info, i)?;
+        if p[3] > 0 {
+            visible += 1;
+            let idx = (usize::from(p[0]) << 16) | (usize::from(p[1]) << 8) | usize::from(p[2]);
+            seen[idx >> 3] |= 1 << (idx & 7);
+        }
+    }
+    let colours: usize = seen.iter().map(|b| b.count_ones() as usize).sum();
+    Ok((visible, colours))
+}
+
+fn inspect(path: &str) -> Result<(), String> {
+    let bytes = read_capped(path)?;
+    let (w, h, buf, info) = decode_png(&bytes)?;
+    let (visible, colours) = stats(w, h, &buf, &info)?;
+    let total = (w * h).max(1) as f64;
+    let coverage = (visible as f64 / total * 1000.0).round() / 1000.0;
+    // Only the size: a specs.json planted beside a strip is untrusted text and
+    // echoing it would hand an agent a prompt.
+    let spec = Path::new(path)
+        .parent()
+        .map(|dir| dir.join("specs.json"))
+        .filter(|p| p.is_file())
+        .and_then(|p| fs::metadata(p).ok())
+        .map(|m| json!({ "bytes": m.len() }))
+        .unwrap_or(Value::Null);
+    println!(
+        "{}",
+        json!({
+            "ok": visible > 0,
+            "w": w,
+            "h": h,
+            "bytes": bytes.len(),
+            "colours": colours,
+            "coverage": coverage,
+            "spec": spec,
+        })
+    );
+    Ok(())
+}
+
 fn execute(o: &mut Options) -> Result<(), String> {
+    if let Some(path) = o.inspect.clone() {
+        return inspect(&path);
+    }
     let sheet = if let Some(path) = o.shape.clone() {
         // A shape spec is already laid out in reading order.
         if !o.explicit.contains(&"--walsy-order") {
             o.order = "reading".into();
         }
-        let (w, h, pixels) = scripts_rs::compose::shape(&path)?;
+        let (w, h, pixels) =
+            scripts_rs::compose::shape(&path).map_err(|e| format!("ERR: {e}"))?;
         write_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else if let Some(kind) = o.compose.clone() {
@@ -762,7 +893,8 @@ fn execute(o: &mut Options) -> Result<(), String> {
         println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
     }
 
-    for run in scripts_rs::engine::thin_runs(&volume, 3)? {
+    let thin = scripts_rs::engine::thin_runs(&volume, 3)?;
+    for run in &thin {
         let a = run
             .get(0)
             .and_then(Value::as_u64)
@@ -801,6 +933,14 @@ fn execute(o: &mut Options) -> Result<(), String> {
         scripts_rs::engine::build_preview(&volume, &views, &json!(path))?;
         if !o.verdict {
             println!("preview -> {path}");
+        }
+    }
+    if let Some(count) = o.frames {
+        let path = beside(&o.out, "-frames", "png");
+        ensure_parent(&path)?;
+        scripts_rs::engine::frames_sheet(&volume, count, &json!(path))?;
+        if !o.verdict {
+            println!("frames -> {path} ({count} steps)");
         }
     }
     if let Some(path) = &o.html {
@@ -845,8 +985,32 @@ fn execute(o: &mut Options) -> Result<(), String> {
             println!("spec -> {path}");
         }
     }
+    let agreement = view_agreement(&views);
+    if o.strict {
+        let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
+        let mut failures = Vec::new();
+        if z < 2 {
+            failures.push("fewer than 2 slices".to_string());
+        }
+        if strip_bytes == 0 {
+            failures.push("empty strip".to_string());
+        }
+        if agreement < 0.6 {
+            failures.push(format!("view agreement {agreement:.3} below 0.6"));
+        }
+        if !thin.is_empty() {
+            failures.push(format!("{} one-pixel-thin run(s)", thin.len()));
+        }
+        if !failures.is_empty() {
+            return Err(format!("ERR: strict: {}", failures.join("; ")));
+        }
+    }
     if o.verdict {
         let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
+        let frames_bytes = o
+            .frames
+            .map(|_| beside(&o.out, "-frames", "png"))
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
         let preview_bytes = o
             .preview
             .as_ref()
@@ -868,10 +1032,11 @@ fn execute(o: &mut Options) -> Result<(), String> {
                 "w": strip_w,
                 "h": strip_h,
                 "strip_bytes": strip_bytes,
+                "frames_bytes": frames_bytes,
                 "preview_bytes": preview_bytes,
                 "viewer_bytes": viewer_bytes,
                 "views": views_n,
-                "agreement": view_agreement(&views),
+                "agreement": agreement,
                 "spec": &o.spec,
             })
         );
@@ -891,12 +1056,13 @@ struct PipelineRow {
     entry: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 24] = [
+const PIPELINE_TESTS: [&str; 25] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
+    "global_a2_frames_strict_inspect",
     "global_a2_front_back_mirror",
     "global_a2_shape_spec",
     "global_a2_shape_stdin_verdict",
@@ -1674,7 +1840,8 @@ pub fn run(_matches: &ArgMatches) -> ExitCode {
     let started = Instant::now();
     if let Err(e) = execute(&mut opts) {
         eprintln!("{NAME}: {e}");
-        return ExitCode::FAILURE;
+        let code = if e.starts_with("ERR: strict: ") { 3 } else { 1 };
+        return ExitCode::from(code);
     }
     let execute_us = started.elapsed().as_micros();
     if opts.autopipeline.is_some()
@@ -1721,6 +1888,13 @@ mod tests {
             ppm_binary(b"P6\n10001 1\n255\n"),
             Err("image too large".into())
         );
+        assert_eq!(check_dims(10001, 1), Err("image too large".into()));
+    }
+
+    #[test]
+    fn rejects_over_budget_pixel_count() {
+        assert_eq!(check_dims(8192, 4096), Ok(MAX_PIXELS));
+        assert_eq!(check_dims(8193, 4096), Err("image too large".into()));
     }
 
     #[test]
@@ -1830,6 +2004,40 @@ mod tests {
         let o = parse(&refs).unwrap().unwrap();
         assert_eq!(o.sheet, "-");
         assert_eq!(o.out, "out.png");
+    }
+
+    #[test]
+    fn parse_rejects_inspect_next_to_a_carve() {
+        // inspect reads one PNG and exits; a carve flag in the same line would
+        // otherwise be silently ignored.
+        let args = raw(&["--walsy-inspect", "strip.png", "--walsy-strict"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("argument --walsy-inspect: conflicts with other arguments".into())
+        );
+    }
+
+    #[test]
+    fn inspect_refuses_a_non_file_path() {
+        // A device or FIFO would stream forever; the type check fails first.
+        assert_eq!(
+            inspect(".").err(),
+            Some(".: not a regular file".into())
+        );
+        // The positional sheet takes the same bounded reader.
+        assert_eq!(load_image(".").err(), Some(".: not a regular file".into()));
+    }
+
+    #[test]
+    fn parse_refuses_a_boolean_flag_as_a_value() {
+        // `--walsy-spec --walsy-html` used to write a file named `--walsy-html`.
+        let args = raw(&["--walsy-spec", "--walsy-html", "out.png"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert_eq!(
+            parse(&refs).err(),
+            Some("argument --walsy-spec: expected one argument".into())
+        );
     }
 
     #[test]

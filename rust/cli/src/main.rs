@@ -12,8 +12,10 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
 
   walsy-cli                                  this reference
   walsy-cli --walsy-flags                    flag and gate reference
+  walsy-cli --walsy-shape-spec               sheet-spec grammar (references/walsy_shape.gbnf)
   walsy-cli --walsy-gates                    global tests + unit suites + lint check
   walsy-cli --walsy-verify                   lint verify on a pinned, warm target
+  walsy-cli --walsy-inspect <strip.png>      read a strip back as one JSON line
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
 
@@ -23,12 +25,17 @@ still fails the gate. --walsy-verify runs lint verify only, no tests.
 The pipeline report lands in <dir>/autopipeline-report.md.
 ";
 
-const TESTS: [&str; 24] = [
+/// The sheet-spec grammar ships inside the binary, so a reader can print it
+/// without a checkout and the shipped tree needs no path lookup.
+const SHAPE_GRAMMAR: &str = include_str!("../../../references/walsy_shape.gbnf");
+
+const TESTS: [&str; 25] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
+    "global_a2_frames_strict_inspect",
     "global_a2_front_back_mirror",
     "global_a2_shape_spec",
     "global_a2_shape_stdin_verdict",
@@ -577,21 +584,67 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
     Ok(())
 }
 
+/// Reading a strip back is the app's job (it owns the decoder); the CLI only
+/// forwards the path and reports the helper's exit.
+fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
+    // Exactly one path: the app refuses inspect beside other work, so dropping
+    // extra flags here would quietly turn a mistake into a read.
+    let rest = match rest.first().map(String::as_str) {
+        Some("--") => &rest[1..],
+        _ => rest,
+    };
+    let [path] = rest else {
+        return Err("usage: --walsy-inspect <strip.png>".into());
+    };
+    let app = helper(
+        workspace,
+        "WALSY_CLI",
+        "env/skill-builds/app/target/release/views_to_slices",
+        "rust/app/target/release/views_to_slices",
+    )?;
+    // The helper runs from the workspace root, so a caller's relative path must be
+    // resolved against the caller's cwd or it names a file that is not there.
+    let resolved = if Path::new(path).is_absolute() {
+        PathBuf::from(path)
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("inspect: cwd: {e}"))?
+            .join(path)
+    };
+    let mut command = Command::new(app);
+    command
+        .arg("--walsy-inspect")
+        .arg(resolved)
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(workspace);
+    // The JSON line is the result: forwarding it is the whole mode.
+    let (status, out, err) = bounded(command, step_timeout()).map_err(|e| format!("inspect: {e}"))?;
+    print!("{out}");
+    if !status.success() {
+        return Err(format!("inspect: exit {}; {err}", status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
 /// The mode a run dispatches on. Parsing it separately keeps the dispatch
 /// exhaustive: a renamed handler cannot slip past an unused arm.
 #[derive(Debug)]
 enum Mode {
     Flags,
+    ShapeSpec,
     Gates,
     Verify,
+    Inspect,
     Pipeline,
 }
 
 fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
     match arg.unwrap_or("--walsy-flags") {
         "--walsy-flags" | "-h" | "--help" => Ok(Mode::Flags),
+        "--walsy-shape-spec" => Ok(Mode::ShapeSpec),
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
+        "--walsy-inspect" => Ok(Mode::Inspect),
         "--walsy-pipeline" => Ok(Mode::Pipeline),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
     }
@@ -606,8 +659,13 @@ fn main() -> ExitCode {
             print!("{HELP}");
             Ok(())
         }
+        Ok(Mode::ShapeSpec) => {
+            print!("{SHAPE_GRAMMAR}");
+            Ok(())
+        }
         Ok(Mode::Gates) => gates(&workspace, &target),
         Ok(Mode::Verify) => verify(&workspace, &target),
+        Ok(Mode::Inspect) => inspect(&workspace, &target, &argv[1..]),
         Ok(Mode::Pipeline) => pipeline(&workspace, &target, &argv[1..]),
         Err(message) => Err(message),
     };
@@ -687,6 +745,8 @@ mod tests {
             "--walsy-verify",
             "--walsy-pipeline",
             "--walsy-autorun",
+            "--walsy-shape-spec",
+            "--walsy-inspect",
         ] {
             assert!(HELP.contains(mode), "missing {mode}");
         }

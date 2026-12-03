@@ -75,7 +75,7 @@ All 19 items mandatory. `rust/lint-skill/src/main.rs` audits this table via `che
 | 14 | Platform traps + false positives | `### Traps and false positives` |
 | 15 | Cheap probes first; approval before expensive work | `### Cheap probes` |
 | 16 | Trust results, not logs | `Trust results, not logs` |
-| 17 | Avoid needless re-runs | `re-run a passing gate` |
+| 17 | Avoid needless re-runs | `re-run a passing gate`, `carve v3+` |
 | 18 | Cost and spend visibility | `Cost visibility` |
 | 19 | Self-auditing lint script inside the skill | `cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check` |
 
@@ -165,15 +165,15 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
 | `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: draw the four-view sheet in Rust, then carve it; pass only `<out>`, never a positional `sheet`; the preset supplies carve flags unless overridden |
-| `--walsy-shape` | off | Path to a sheet spec, or `-` to read it from stdin in the same call that carves: pass only `<out>`, never a positional `sheet`; `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`; ≤4 views, laid left→right in reading order; with `--walsy-spec` the drawn sheet is saved as `<out stem>-sheet.png` |
+| `--walsy-shape` | off | Path to a sheet spec, or `-` to read it from stdin in the same call that carves: pass only `<out>`, never a positional `sheet`; `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`, `circle cx,cy r`, `ellipse cx,cy rx ry`; exactly 4 views (top, side, front, back), laid left→right in reading order; with `--walsy-spec` the drawn sheet is saved as `<out stem>-sheet.png` |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
 | `--walsy-bg-tol` | `28` | Raise a little if JPEG noise leaves a fringe |
 | `--walsy-preview` | *(none)* | Path for `check.png`: four extracted views, four turntable angles, exploded view |
 | `--walsy-html` | *(none)* | Path for the HTML viewer |
-| `--walsy-normals` | *(none)* | Save a matching 3D normal-map strip PNG |
-| `--walsy-emissive` | *(none)* | Save an auto-detected emissive mask strip PNG |
+| `--walsy-normals` / `--walsy-emissive` | *(none)* | Save a matching 3D normal-map strip PNG / an auto-detected emissive-mask strip PNG |
+| `--walsy-frames` / `--walsy-inspect` / `--walsy-strict` | *(none)* | `1..32` turn frames on one baseline beside `<out>` as `<stem>-frames.png`; inspect prints one JSON line about an existing PNG and does not carve; strict exits 3 when the strip is degenerate, thin or the views agree below 0.6 |
 | `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
 | `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
 

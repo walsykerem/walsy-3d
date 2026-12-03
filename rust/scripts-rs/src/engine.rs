@@ -1291,6 +1291,10 @@ pub fn elevation_projection(elevation_deg: f64) -> (f64, f64) {
 
 // A caller's spacing and squash scale straight into canvas size, so the canvas
 // is bounded before either RGBA plane allocates (two RGBA planes = 8 bytes/px).
+fn stack_diag(w: usize, h: usize) -> usize {
+    (w as f64).hypot(h as f64).ceil() as usize + 8
+}
+
 fn stack_canvas(
     diag: usize,
     n: usize,
@@ -1317,7 +1321,7 @@ fn paint_stack(
     outline: bool,
 ) -> Result<Plane, String> {
     let (n, h, w) = (vol.depth, vol.rows, vol.cols);
-    let diag = (w as f64).hypot(h as f64).ceil() as usize + 8;
+    let diag = stack_diag(w, h);
     let (canvas_h, canvas_w) = stack_canvas(diag, n, squash, spacing)?;
     let centre_x = (canvas_w / 2) as i64;
     let base_y = canvas_h as i64 - (diag as f64 * squash / 2.0).ceil() as i64 - 6;
@@ -1828,6 +1832,37 @@ pub fn build_preview(
     }
     std::fs::write(path, png_bytes_rgb(sheet.cols, sheet.rows, &rgb))
         .map_err(|e| format!("{e}"))
+}
+
+/// A frames sheet: `count` views of the same stack, one yaw step apart, laid
+/// left to right on a shared baseline for motion work.
+pub fn frames_sheet(vol: &Value, count: usize, out_path: &Value) -> Result<(), String> {
+    let block = block_from(vol).map_err(|_| index_error(vol, "Ellipsis"))?;
+    let count = count.max(1);
+    let (squash, spacing) = elevation_projection(30.0);
+    // A cell canvas depends only on the block and projection, never on the angle,
+    // so bound the whole sheet before one plane allocates: a big `count` on a wide
+    // block must fail cheap instead of building ~900 MB first.
+    let diag = (block.cols as f64).hypot(block.rows as f64).ceil() as usize + 8;
+    let (rows, cols) = stack_canvas(diag, block.depth, squash, spacing)?;
+    let width = cols.checked_mul(count).ok_or("frames sheet too large")?;
+    check_cells(rows as u64 * width as u64, "frames sheet too large")?;
+    let mut sheet = Plane::new(rows, width, 4);
+    for i in 0..count {
+        let angle = 360.0 * i as f64 / count as f64;
+        let cell = paint_stack(&block, angle, squash, spacing, false, true)?;
+        let (x0, y0) = (i * cols, rows - cell.rows);
+        for y in 0..cell.rows {
+            for x in 0..cell.cols {
+                let p = cell.rgba(y, x);
+                if p[3] > 0 {
+                    sheet.paint(y0 + y, x0 + x, p);
+                }
+            }
+        }
+    }
+    let path = out_path.as_str().ok_or_else(|| interface_error(out_path))?;
+    std::fs::write(path, encode_png(&sheet)).map_err(|e| format!("{path}: {e}"))
 }
 
 pub fn compute_normals(vol: &serde_json::Value) -> Result<serde_json::Value, String> {

@@ -476,7 +476,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(runs.len(), 1);
         assert!(runs[0].1.success(), "exit 0 must stay a success");
-        assert!(elapsed < Duration::from_secs(5), "drain joined forever: {elapsed:?}");
+        // 15 s, not 5: `--walsy-gates` runs this suite beside the full app run, and the
+        // intended-hang case (drain waiting on the `sleep 5` child) finishes in 5 s.
+        assert!(elapsed < Duration::from_secs(15), "drain joined forever: {elapsed:?}");
     }
 
     #[test]

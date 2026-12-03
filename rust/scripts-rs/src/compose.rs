@@ -141,19 +141,43 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
 ///   line 38,18 38,34 stroke=#a87040
 /// `//` starts a comment.
 pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
+    // A spec is a few KB; the cap keeps a forged or streaming source from
+    // growing the read without bound.
+    const MAX_SPEC_BYTES: u64 = 1 << 20;
     let text = if path == "-" {
         // `-` reads the spec from stdin so a caller can author and carve in one
         // call without a file write.
         use std::io::Read;
         let mut text = String::new();
         std::io::stdin()
+            .take(MAX_SPEC_BYTES + 1)
             .read_to_string(&mut text)
             .map_err(|e| format!("stdin: {e}"))?;
         text
     } else {
-        std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
+        use std::io::Read;
+        // A device or FIFO reports no useful length and never ends, so the type
+        // check comes before any read and `take` bounds a file that grows.
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("{path}: not a regular file"));
+        }
+        if meta.len() > MAX_SPEC_BYTES {
+            return Err(format!("{path}: spec too large"));
+        }
+        let mut text = String::new();
+        file.take(MAX_SPEC_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| format!("{path}: {e}"))?;
+        text
     };
+    if text.len() as u64 > MAX_SPEC_BYTES {
+        return Err(format!("{path}: spec too large"));
+    }
     let mut views: Vec<(usize, usize, Vec<[u8; 4]>)> = Vec::new();
+    // Paint budget per block, in vertices multiplied by the block's pixels.
+    let mut weights: Vec<usize> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
         let line = match line.strip_prefix("//") {
@@ -184,23 +208,80 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                 return Err(bad(format!("view {w}x{h} is too large")));
             }
             views.push((w, h, blank(w, h, WHITE)));
+            weights.push(0);
             continue;
         }
+        let index = views.len() - 1;
+        let (vw, vh) = {
+            let (w, h, _) = &views[index];
+            (*w, *h)
+        };
         let Some((w, h, px)) = views.last_mut() else {
             return Err(bad(format!("'{cmd}' before any view block")));
         };
+        // `paint` tests every vertex against every pixel, so the cost of a block
+        // is its pixel count times the vertices it draws. A 1 MiB spec of many
+        // 256-point polys would otherwise run for minutes with flat memory.
+        const MAX_PAINT_OPS: usize = 1 << 29;
+        let mut charge = |cost: usize| -> Result<(), String> {
+            weights[index] = weights[index].saturating_add(cost);
+            if weights[index].saturating_mul(vw.saturating_mul(vh)) > MAX_PAINT_OPS {
+                return Err(bad("spec draws too much for its view size".into()));
+            }
+            Ok(())
+        };
         let mut fill = None;
         let mut edge = None;
-        let mut points = Vec::new();
+        let mut raw = Vec::new();
         for tok in toks {
             match tok.split_once('=') {
                 Some(("fill", v)) => fill = Some(hex(v).map_err(|e| bad(e))?),
                 Some(("edge", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
                 Some(("stroke", v)) => edge = Some(hex(v).map_err(|e| bad(e))?),
                 Some((k, _)) => return Err(bad(format!("unknown attribute '{k}'"))),
-                None => points.push(point(tok).map_err(|e| bad(e))?),
+                None => raw.push(tok),
             }
         }
+        if cmd == "circle" || cmd == "ellipse" {
+            // circle cx,cy r | ellipse cx,cy rx,ry
+            let wanted = if cmd == "circle" { 2 } else { 3 };
+            if raw.len() != wanted {
+                return Err(bad(format!(
+                    "{cmd} needs a centre point plus {} radius value{}",
+                    wanted - 1,
+                    if wanted == 3 { "s" } else { "" }
+                )));
+            }
+            let c = point(raw[0]).map_err(|e| bad(e))?;
+            let mut radii = Vec::new();
+            for tok in &raw[1..] {
+                let r: f64 = tok
+                    .parse()
+                    .map_err(|_| bad(format!("bad radius '{tok}'")))?;
+                if !(r.is_finite() && r > 0.0) {
+                    return Err(bad(format!("radius needs > 0: '{tok}'")));
+                }
+                radii.push(r);
+            }
+            let fill = fill.ok_or_else(|| bad(format!("{cmd} needs fill=#rrggbb")))?;
+            let edge = edge.unwrap_or(fill);
+            let (rx, ry) = if radii.len() == 2 {
+                (radii[0], radii[1])
+            } else {
+                (radii[0], radii[0])
+            };
+            paint(
+                px,
+                *w,
+                *h,
+                |x, y| ((x - c.0) / rx).powi(2) + ((y - c.1) / ry).powi(2) <= 1.0,
+                fill,
+                edge,
+            );
+            charge(1)?;
+            continue;
+        }
+        let points = points_of(&raw).map_err(|e| bad(e))?;
         match cmd {
             "poly" => {
                 if points.len() < 3 {
@@ -208,6 +289,7 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                 }
                 let fill = fill.ok_or_else(|| bad("poly needs fill=#rrggbb".into()))?;
                 let edge = edge.unwrap_or(fill);
+                charge(points.len())?;
                 paint(px, *w, *h, |x, y| in_poly(&points, x, y), fill, edge);
             }
             "line" => {
@@ -226,6 +308,7 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                     (b.0 as i32, b.1 as i32),
                     stroke,
                 );
+                charge(1)?;
             }
             "rect" => {
                 if points.len() != 2 {
@@ -245,6 +328,7 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
                     fill,
                     edge,
                 );
+                charge(1)?;
             }
             _ => return Err(bad(format!("unknown command '{cmd}'"))),
         }
@@ -258,6 +342,13 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     const GAP: usize = 48;
     let h = views.iter().map(|v| v.1).max().unwrap_or(1);
     let w = views.iter().map(|v| v.0).sum::<usize>() + 3 * GAP;
+    // Aggregate bound: four full-size views would otherwise nest millions of
+    // serde values and dwarf the decoded pixel budget. 4096 per axis stays under
+    // this because each view is capped at 4M px, so a full sheet is refused.
+    const MAX_SHEET_PX: usize = 1 << 25;
+    if w.saturating_mul(h) > MAX_SHEET_PX {
+        return Err(format!("{path}: sheet too large ({w}x{h})"));
+    }
     let mut px = blank(w, h, WHITE);
     let mut x = 0;
     for (vw, vh, vpx) in views {
@@ -270,6 +361,16 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
         x += vw + GAP;
     }
     Ok((w, h, px))
+}
+
+fn points_of(raw: &[&str]) -> Result<Vec<(f64, f64)>, String> {
+    // Every point costs a containment test per pixel in `paint`, so a 1 MiB spec
+    // full of points would hold memory flat and burn minutes of CPU.
+    const MAX_POINTS: usize = 256;
+    if raw.len() > MAX_POINTS {
+        return Err(format!("{} points (max {MAX_POINTS})", raw.len()));
+    }
+    raw.iter().map(|t| point(*t)).collect()
 }
 
 fn hex(value: &str) -> Result<[u8; 4], String> {
@@ -1174,7 +1275,51 @@ fn paint(
     }
 }
 
+// A spec coordinate may saturate to i32::MAX and the walk length is set by the
+// endpoints, so every loop runs over a span clipped to the canvas. A shape whose
+// span is empty is skipped: clamping each endpoint instead would park a dot in
+// the corner for a shape that never touches the sheet.
+fn span(lo: i32, hi: i32, len: usize) -> Option<(i32, i32)> {
+    if len == 0 {
+        return None;
+    }
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let last = len as i32 - 1;
+    let (lo, hi) = (lo.max(0), hi.min(last));
+    (lo <= hi).then_some((lo, hi))
+}
+
 fn seg(px: &mut [Rgb], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: Rgb) {
+    // Liang-Barsky: the visible part of the segment, or nothing.
+    let (x0, y0) = (a.0 as f64, a.1 as f64);
+    // Saturating i32 casts put a far point at i32::MIN/MAX, where subtraction
+    // overflows; widening first keeps the delta finite.
+    let (dx, dy) = (b.0 as f64 - x0, b.1 as f64 - y0);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [
+        (-dx, x0),
+        (dx, (w as f64 - 1.0) - x0),
+        (-dy, y0),
+        (dy, (h as f64 - 1.0) - y0),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    if t0 > t1 {
+        return;
+    }
+    let at = |t: f64| ((x0 + dx * t).round() as i32, (y0 + dy * t).round() as i32);
+    let (a, b) = (at(t0), at(t1));
     let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
     for i in 0..=n {
         put(px, w, h, a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n, c);
@@ -1182,9 +1327,15 @@ fn seg(px: &mut [Rgb], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: Rgb)
 }
 
 fn rect(px: &mut [Rgb], w: usize, h: usize, x0: i32, y0: i32, x1: i32, y1: i32, fill: Rgb, edge: Rgb) {
+    // The outline belongs on the requested corners, not the clipped ones: a rect
+    // that leaves the canvas must not grow an edge along the canvas border.
+    let (ox0, ox1, oy0, oy1) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+    let (Some((x0, x1)), Some((y0, y1))) = (span(x0, x1, w), span(y0, y1, h)) else {
+        return;
+    };
     for y in y0..=y1 {
         for x in x0..=x1 {
-            let ring = x == x0 || y == y0 || x == x1 || y == y1;
+            let ring = x == ox0 || y == oy0 || x == ox1 || y == oy1;
             put(px, w, h, x, y, if ring { edge } else { fill });
         }
     }
@@ -1616,5 +1767,62 @@ mod tests {
         std::fs::write(&path, "view 10 10\nview 10 10\nview 10 10\n").unwrap();
         let err = shape(path.to_str().unwrap()).expect_err("three views are not a sheet");
         assert!(err.contains("need 4 view blocks"), "unexpected error: {err}");
+
+        // A saturated cast used to walk 2^31 steps per axis; clamping keeps it finite.
+        std::fs::write(&path, "view 10 10\nrect 0,0 1e300,1e300 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("still not four views");
+        assert!(err.contains("need 4 view blocks"), "unexpected error: {err}");
+
+        // `paint` costs one containment test per vertex per pixel, so vertices
+        // are budgeted against the view's area instead of only per draw.
+        let flood = |pts: usize| {
+            format!(
+                "view 4000 1000\npoly {} fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\nview 10 10\nrect 2,2 8,8 fill=#ffffff\n",
+                "1,1 ".repeat(pts)
+            )
+        };
+        std::fs::write(&path, flood(256)).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("paint budget is bounded");
+        assert!(
+            err.contains("draws too much for its view size"),
+            "unexpected error: {err}"
+        );
+
+        std::fs::write(&path, format!("//{}", "x".repeat(1 << 21))).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("spec must stay small");
+        assert!(err.contains("spec too large"), "unexpected error: {err}");
+
+        // Points cost a per-pixel test each, so a forest of them is refused before it runs.
+        let many = "1,1 ".repeat(300);
+        std::fs::write(&path, format!("view 10 10\npoly {many} fill=#ffffff\n")).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("point count is bounded");
+        assert!(err.contains("points (max 256)"), "unexpected error: {err}");
+
+        // A shape entirely off the canvas must paint nothing, not its nearest corner.
+        std::fs::write(
+            &path,
+            "view 10 10\nrect 200,200 300,300 fill=#ff0000\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        let (w, _, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!(px[9 * w + 9], WHITE, "off-canvas rect must not touch the corner");
+
+        // A rect that leaves the canvas keeps its outline on its own corners, so
+        // no edge is painted along the canvas border it crosses.
+        std::fs::write(
+            &path,
+            "view 10 10\nrect -5,-5 4,4 fill=#ff0000 edge=#0000ff\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        let (_, _, px) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!(px[0], [255, 0, 0, 255], "clipped rect draws no canvas-border edge");
+
+        // Saturated casts put an end at i32::MIN/MAX; subtracting there used to panic.
+        std::fs::write(
+            &path,
+            "view 10 10\nline -1e300,-1e300 1e300,1e300 stroke=#ff0000\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\nview 10 10\nrect 2,2 8,8 fill=#00ff00\n",
+        )
+        .unwrap();
+        shape(path.to_str().unwrap()).expect("a far line clips instead of overflowing");
     }
 }

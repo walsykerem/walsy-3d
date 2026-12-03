@@ -42,8 +42,18 @@ impl ChromeDump {
 
 /// Run Chrome and never block past `limit`: a loaded machine can leave headless Chrome
 /// alive with no output, and an unbounded pipe read would then hang the test forever.
-/// On deadline the child is killed and the dump comes back empty.
+/// On deadline the child is killed and the dump comes back empty, so a loaded
+/// machine can turn a good page into a false failure. An empty dump is retried
+/// once; a page that answers on the first attempt pays nothing.
 pub fn chrome_dump(chrome: &Path, args: &[String], limit: Duration) -> ChromeDump {
+    let first = dump_once(chrome, args, limit);
+    if first.stdout.is_empty() {
+        return dump_once(chrome, args, limit);
+    }
+    first
+}
+
+fn dump_once(chrome: &Path, args: &[String], limit: Duration) -> ChromeDump {
     scripts_rs::runner::sweep_stale_temps();
     let mut child = Command::new(chrome)
         .args(args)

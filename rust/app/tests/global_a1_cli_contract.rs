@@ -63,6 +63,9 @@ const FLAGS: &[&str] = &[
     "--walsy-emissive",
     "--walsy-spec",
     "--walsy-verdict",
+    "--walsy-frames",
+    "--walsy-inspect",
+    "--walsy-strict",
 ];
 
 #[test]

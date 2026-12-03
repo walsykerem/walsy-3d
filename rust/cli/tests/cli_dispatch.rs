@@ -12,9 +12,29 @@ fn the_binary_prints_its_flag_reference() {
     let out = cli().arg("--walsy-flags").output().expect("run walsy-cli");
     assert!(out.status.success(), "exit {:?}", out.status);
     let text = String::from_utf8_lossy(&out.stdout);
-    for flag in ["--walsy-flags", "--walsy-gates", "--walsy-verify", "--walsy-pipeline"] {
+    for flag in [
+        "--walsy-flags",
+        "--walsy-gates",
+        "--walsy-verify",
+        "--walsy-pipeline",
+        "--walsy-shape-spec",
+        "--walsy-inspect",
+    ] {
         assert!(text.contains(flag), "missing {flag} in the printed reference");
     }
+}
+
+#[test]
+fn inspect_takes_exactly_one_path() {
+    // The app refuses inspect beside other work; the CLI must not drop the extra
+    // tokens and quietly read the first one.
+    let out = cli()
+        .args(["--walsy-inspect", "a.png", "b.png"])
+        .output()
+        .expect("run walsy-cli");
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("usage: --walsy-inspect <strip.png>"), "stderr was {text:?}");
 }
 
 #[test]
