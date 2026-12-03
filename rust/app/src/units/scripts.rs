@@ -355,6 +355,9 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
     {
         o.preview = Some(path);
     }
+    if o.four_up && o.preview.is_none() {
+        return Err("argument --walsy-view: requires --walsy-preview".into());
+    }
     if let Some(path) = autorun_path("viewer.html")
         && !o.explicit.contains(&"--walsy-html")
     {
@@ -2153,6 +2156,18 @@ mod tests {
         assert_eq!(
             parse(&refs).err(),
             Some("the following arguments are required: out".into())
+        );
+    }
+
+    #[test]
+    fn parse_autorun_satisfies_four_up_preview() {
+        let args = raw(&["--walsy-compose", "grape", "--walsy-autorun", "out", "--walsy-view"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().unwrap();
+        assert!(o.four_up);
+        assert_eq!(
+            o.preview.as_deref(),
+            Some(Path::new("out").join("check.png").to_string_lossy().as_ref())
         );
     }
 
