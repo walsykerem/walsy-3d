@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-verdict]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-verdict]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
 
 const MAX_DIM: usize = 10_000;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
@@ -42,6 +42,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-html", "WALSY_HTML"),
     ("--walsy-normals", "WALSY_NORMALS"),
     ("--walsy-emissive", "WALSY_EMISSIVE"),
+    ("--walsy-spec", "WALSY_SPEC"),
     ("--walsy-verdict", ""),
 ];
 
@@ -67,6 +68,7 @@ struct Options {
     html: Option<String>,
     normals: Option<String>,
     emissive: Option<String>,
+    spec: Option<String>,
     verdict: bool,
 }
 
@@ -207,6 +209,7 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 o.compose = Some(value);
             }
             "--walsy-shape" => o.shape = Some(value),
+            "--walsy-spec" => o.spec = Some(value),
             "--walsy-autorun" => o.autorun = Some(value),
             "--walsy-autopipeline" => {
                 one_of(flag, &value, scripts_rs::compose::PRESETS)?;
@@ -551,6 +554,32 @@ fn write_image(path: &str, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(),
     fs::write(path, scripts_rs::engine::png_bytes(w, h, pixels)).map_err(|e| e.to_string())
 }
 
+// Written only when --walsy-spec is set; the sheet holds all four views.
+fn write_spec_sheet(o: &Options, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(), String> {
+    if o.spec.is_none() {
+        return Ok(());
+    }
+    let path = beside(&o.out, "-sheet", "png");
+    ensure_parent(&path)?;
+    write_image(&path, w, h, pixels)
+}
+
+fn beside(path: &str, suffix: &str, ext: &str) -> String {
+    let stem = path.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(path);
+    format!("{stem}{suffix}.{ext}")
+}
+
+fn png_dims(path: &str) -> Option<(usize, usize)> {
+    let mut head = [0u8; 24];
+    fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if head[..8] != *b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let w = u32::from_be_bytes(head[16..20].try_into().ok()?) as usize;
+    let h = u32::from_be_bytes(head[20..24].try_into().ok()?) as usize;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 fn sheet_value(w: usize, h: usize, pixels: &[[u8; 4]]) -> Value {
     Value::Array(
         (0..h)
@@ -659,6 +688,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
             o.order = "reading".into();
         }
         let (w, h, pixels) = scripts_rs::compose::shape(&path)?;
+        write_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else if let Some(kind) = o.compose.clone() {
         let d = scripts_rs::compose::defaults(&kind)
@@ -691,6 +721,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
             o.bg_tol = d.bg_tol;
         }
         let (w, h, pixels) = scripts_rs::compose::sheet(&kind)?;
+        write_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else {
         load_image(&o.sheet)?
@@ -722,9 +753,11 @@ fn execute(o: &mut Options) -> Result<(), String> {
     let z = planes.len();
     let h = planes.first().and_then(Value::as_array).map_or(0, Vec::len);
     let (strip_w, strip_h, pixels) = flatten(&volume)?;
-    let slice_w = strip_w / z.max(1);
     ensure_parent(&o.out)?;
     write_image(&o.out, strip_w, strip_h, &pixels)?;
+    // Spec truth comes from the strip on disk, not from the sheet spec.
+    let (strip_w, strip_h) = png_dims(&o.out).unwrap_or((strip_w, strip_h));
+    let slice_w = strip_w / z.max(1);
     if !o.verdict {
         println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
     }
@@ -781,6 +814,37 @@ fn execute(o: &mut Options) -> Result<(), String> {
             println!("viewer -> {path}");
         }
     }
+    if let Some(path) = &o.spec {
+        let title = Path::new(&o.out)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sheet = if o.shape.is_some() || o.compose.is_some() {
+            beside(&o.out, "-sheet", "png")
+        } else {
+            o.sheet.clone()
+        };
+        let spec = json!({
+            "title": title,
+            "slices": z,
+            "sliceWidth": slice_w,
+            "sliceHeight": strip_h,
+            "sheet": &sheet,
+            "top": &sheet,
+            "side": &sheet,
+            "front": &sheet,
+            "back": &sheet,
+            "strip": &o.out,
+            "check": &o.preview,
+            "viewer": &o.html,
+        });
+        ensure_parent(path)?;
+        let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
+        fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+        if !o.verdict {
+            println!("spec -> {path}");
+        }
+    }
     if o.verdict {
         let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
         let preview_bytes = o
@@ -799,6 +863,8 @@ fn execute(o: &mut Options) -> Result<(), String> {
             json!({
                 "ok": ok,
                 "slices": z,
+                "sliceW": slice_w,
+                "sliceH": strip_h,
                 "w": strip_w,
                 "h": strip_h,
                 "strip_bytes": strip_bytes,
@@ -806,6 +872,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
                 "viewer_bytes": viewer_bytes,
                 "views": views_n,
                 "agreement": view_agreement(&views),
+                "spec": &o.spec,
             })
         );
     }

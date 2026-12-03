@@ -172,6 +172,7 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     // carve derives the check sheet and viewer beside `out`, so seed all three.
     std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
     std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
+    std::fs::write(dir.join("out-specs.json"), b"{}").expect("seed spec");
     // carve derives check sheet and viewer beside `out`; seed them so the
     // artifact check passes while the stub CLI writes nothing.
     std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
@@ -200,6 +201,8 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             dir.join("out-check.png").to_str().expect("utf8 check"),
             "--walsy-html",
             dir.join("out-viewer.html").to_str().expect("utf8 viewer"),
+            "--walsy-spec",
+            dir.join("out-specs.json").to_str().expect("utf8 spec"),
             "--walsy-verdict",
             "--",
             sheet,

@@ -89,6 +89,62 @@ fn global_a2_shape_stdin_verdict_carves_and_reports_one_json_line() {
 }
 
 #[test]
+fn global_a2_shape_stdin_spec_writes_generated_truth() {
+    let dir = temp_dir("spec");
+    let strip = dir.join("slices.png");
+    let check = dir.join("check.png");
+    let viewer = dir.join("viewer.html");
+    let spec_path = dir.join("specs.json");
+
+    let mut child = Command::new(BIN)
+        .args([
+            "--walsy-shape",
+            "-",
+            strip.to_str().unwrap(),
+            "--walsy-spec",
+            spec_path.to_str().unwrap(),
+            "--walsy-preview",
+            check.to_str().unwrap(),
+            "--walsy-html",
+            viewer.to_str().unwrap(),
+            "--walsy-verdict",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("stdin carve binary must spawn");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(SPEC.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    let text = fs::read_to_string(&spec_path).expect("carve writes specs.json");
+    let spec: serde_json::Value = serde_json::from_str(&text).expect("specs.json parses");
+    let slices = spec["slices"].as_u64().expect("slices");
+    let slice_w = spec["sliceWidth"].as_u64().expect("sliceWidth");
+    let png = fs::read(&strip).unwrap();
+    let strip_w = u32::from_be_bytes(png[16..20].try_into().unwrap()) as u64;
+    assert_eq!(slices * slice_w, strip_w, "slices * sliceWidth = strip width: {spec}");
+    assert!(spec["sliceHeight"].as_u64().unwrap() > 0, "sliceHeight: {spec}");
+    assert_eq!(spec["sheet"], spec["top"], "one generated sheet holds all views");
+    for key in ["sheet", "strip", "check", "viewer"] {
+        let path = spec[key].as_str().unwrap_or_else(|| panic!("{key}: {spec}"));
+        assert!(!fs::read(path).expect(key).is_empty(), "{key}: {path}");
+    }
+    let verdict: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).expect("verdict JSON");
+    assert_eq!(verdict["spec"], spec_path.to_str().unwrap(), "verdict: {verdict}");
+    assert_eq!(verdict["sliceW"], spec["sliceWidth"], "verdict: {verdict}");
+    assert_eq!(verdict["sliceH"], spec["sliceHeight"], "verdict: {verdict}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn global_a2_shape_stdin_verdict_ok_is_false_without_preview() {
     let dir = temp_dir("no-preview");
     let strip = dir.join("slices.png");

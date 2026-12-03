@@ -229,7 +229,7 @@ fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "walsy_carve",
-            "description": "Carve a slice strip from a four-view sheet; with preview/html it writes the check sheet and viewer too, and omitting slices derives the count from the sheet",
+            "description": "Carve a slice strip from a four-view sheet; it also writes specs.json with the real slice size and artifact paths, and omitting slices derives the count from the sheet",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -245,7 +245,8 @@ fn tools() -> Vec<Value> {
                     "shade": {"type": "number"},
                     "round": {"type": "boolean", "description": "Round the slice ends"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
-                    "html": {"type": "string", "description": "Path for the HTML viewer"}
+                    "html": {"type": "string", "description": "Path for the HTML viewer"},
+                    "spec": {"type": "string", "description": "Path for the generated specs.json (slices, slice size, artifact paths); default beside the strip"}
                 },
                 "required": []
             }
@@ -594,6 +595,17 @@ fn carve(args: &Value) -> Result<String, String> {
         argv.push("--walsy-html".to_owned());
         argv.push(path.clone());
     }
+    // specs.json is generated from the carve, so the agent never hand-guesses
+    // slice sizes or view paths that were never written.
+    let spec = args
+        .get("spec")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| (out != "-").then(|| beside(&out, "-specs", "json")));
+    if let Some(path) = &spec {
+        argv.push("--walsy-spec".to_owned());
+        argv.push(path.clone());
+    }
     // The verdict line is machine-readable, so MCP output alone tells the agent
     // whether to look at the check sheet instead of spending a vision turn.
     argv.push("--walsy-verdict".to_owned());
@@ -609,7 +621,7 @@ fn carve(args: &Value) -> Result<String, String> {
     }
     let bytes = artifact_ok(&out)?;
     let mut details = vec![format!("strip {out} ({bytes} bytes)")];
-    for (label, path) in [("preview", preview), ("viewer", html)] {
+    for (label, path) in [("preview", preview), ("viewer", html), ("spec", spec)] {
         if let Some(path) = path {
             let bytes = artifact_ok(&path)?;
             details.push(format!("{label} {path} ({bytes} bytes)"));

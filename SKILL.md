@@ -90,7 +90,7 @@ Text between `<!-- walsy:user-begin -->` and `<!-- walsy:user-end -->` is user-o
 Fixed order, exact names, no ad-hoc renames: `BRIEF.md → specs.json → PLAN.md → src/outputs/`.
 
 - `BRIEF.md`: subject, views, target engine, delivery size, motion.
-- `specs.json`: payload keys `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back` plus output paths. Machine-checkable: `sheet.width === slices * sliceWidth`, `sheet.height === sliceHeight`, every named input exists.
+- `specs.json`: written by the carve (`--walsy-spec`), never by hand. Keys `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back,strip,check,viewer`; drop any earlier estimate and trust these — slice width is the carved silhouette span, unknowable before carving.
 - `PLAN.md`: ordered steps, each with its gate; names only files in this chain.
 - `src/outputs/`: strip PNG, `check.png`, `viewer.html`, engine integration files.
 - Cleanup before exit: remove format/resolution/file residue — stray scales, wrong-size exports, temporary sheets, duplicate viewers, misnamed files.
@@ -106,12 +106,11 @@ What do you have?
 ├── Sheet ──────────────▶ Step 1 gate ▶ Step 2 ▶ Step 3
 └── Prompt or idea ─────▶ Step 1 ▶ Step 2 ▶ Step 3
 ```
-
 **Entry gate:** `BRIEF.md` exists. In an existing project, read the renderer first: engine, pixel scale, sprite draw/sort order, which objects turn. Fit the strip into that renderer; never add a second canvas or render pipeline.
 
 ## Done when
 
-**Step 0:** path chosen; `specs.json` keys present; target renderer identified.
+**Step 0:** path chosen; target renderer identified; `specs.json` comes from the Step 2 carve, not from this step.
 
 ## Step 1. Get the four views
 
@@ -136,7 +135,7 @@ Slicer keeps a voxel only where all views cover it:
 
 ## Done when
 
-**Step 1:** sheet path recorded in `specs.json`; orientation, size, edges, gaps verified against pixels.
+**Step 1:** orientation, size, edges, gaps verified against pixels; sheet path ready for `--walsy-spec` in Step 2.
 
 ## Step 2. Carve and inspect
 
@@ -147,13 +146,13 @@ cd rust/app && cargo build --offline --release
 target/release/views_to_slices <sheet> <out> [flags]
 
 target/release/views_to_slices views.png slices.png \
-  --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html
+  --walsy-shade 0.2 --walsy-preview check.png --walsy-html viewer.html \
+  --walsy-spec specs.json
 
 target/release/views_to_slices --walsy-compose apple slices.png \
-  --walsy-preview check.png --walsy-html viewer.html
-
+  --walsy-preview check.png --walsy-html viewer.html --walsy-spec specs.json
 target/release/views_to_slices --walsy-shape examples/sword.shape slices.png \
-  --walsy-preview check.png --walsy-html viewer.html
+  --walsy-preview check.png --walsy-html viewer.html --walsy-spec specs.json
 ```
 
 Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 px view outlines, quantizes to one shared palette, carves slices, writes the strip to `<out>`. `--walsy-preview` writes the check sheet; `--walsy-html` writes the HTML viewer. No authoring runtime ships: Rust tools plus `viewer.html` as the only non-Rust payload.
@@ -165,8 +164,8 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-top-nose` | `auto` | Auto reads car cabins; pass `down` for anything not a vehicle, `up`/`down` to flip a car |
 | `--walsy-side-nose` | `left` | `right` if SIDE faces right |
 | `--walsy-colours` | `24` | 32–48 for detailed liveries, `0` to keep every colour |
-| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: generate the four-view sheet in Rust; pass only `<out>`, preset supplies carve flags unless overridden |
-| `--walsy-shape` | off | Path to a sheet spec, or `-` to read it from stdin in the same call that carves: `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`; ≤4 views, laid out left→right in reading order |
+| `--walsy-compose` | off | `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`: draw the four-view sheet in Rust, then carve it; pass only `<out>`, never a positional `sheet`; the preset supplies carve flags unless overridden |
+| `--walsy-shape` | off | Path to a sheet spec, or `-` to read it from stdin in the same call that carves: pass only `<out>`, never a positional `sheet`; `view W H`, `poly x,y … fill=#rrggbb [edge=…]`, `rect x0,y0 x1,y1 fill=…`, `line x0,y0 x1,y1 stroke=…`; ≤4 views, laid left→right in reading order; with `--walsy-spec` the drawn sheet is saved as `<out stem>-sheet.png` |
 | `--walsy-shade` | `0.2` | 0.12–0.15 for richly shaded views, 0.25 for flat ones, 0 for none |
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
@@ -175,7 +174,8 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-html` | *(none)* | Path for the HTML viewer |
 | `--walsy-normals` | *(none)* | Save a matching 3D normal-map strip PNG |
 | `--walsy-emissive` | *(none)* | Save an auto-detected emissive mask strip PNG |
-| `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`) so a proven carve skips the vision check on `check.png` |
+| `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
+| `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
 
 Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code.
 
@@ -254,7 +254,7 @@ Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt 
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `{"sheet":"views.png","out":"slices.png","shade":0.2,"preview":"check.png","html":"viewer.html"}`; also `order`, `top_nose`, `side_nose`, `preview`, `html`, `round`, `compose` (`apple`/`banana`/`grape`/`koltuk`/`orange`/`pear`/`sandalye`/`sword`), `shape` (spec path) or `shape_text` (spec body, sent over stdin): one call authors and carves | `"36 slices; strip slices.png (N bytes)"`, the verdict JSON line plus check sheet and viewer derived beside `out` |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`; it writes `specs.json` beside the strip by default |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |
