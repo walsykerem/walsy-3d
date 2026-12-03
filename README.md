@@ -62,6 +62,7 @@ path. With `--walsy-compose`, `--walsy-shape` or `--walsy-autorun` the positiona
 become optional. `-h`/`--help` print the usage block and exit 0; bare invocation
 prints it with `error: the following arguments are required: sheet, out` and exits 2.
 Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
+`--version` / `-V` print `views_to_slices 0.1.0` — the app binary's own version line, not `walsy-cli`'s.
 
 | Flag | Default | Effect |
 | --- | --- | --- |
@@ -87,6 +88,10 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | `--walsy-inspect PATH` | — | read a strip back as one JSON line; conflicts with every other flag |
 | `--walsy-strict` | off | refuse a degenerate carve with exit 3 |
 | `--walsy-verdict` | off | print one line of JSON instead of human progress lines |
+| `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; adds `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` to `specs.json` |
+| `--walsy-view` | off | write `check.png` as a 2×2 four-up page (top, side, front, back) instead of the isometric preview; needs `--walsy-preview` |
+| `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
+| `--walsy-svg PATH` | — | write the four carved views as one SVG |
 
 `walsy-cli` — one entry point for the gate chain. Every long flag uses the
 `--walsy-` prefix and is matched in full (no abbreviations).
@@ -137,11 +142,13 @@ Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 | `specs.json` | `--walsy-spec` (MCP defaults to `<strip stem>-specs.json`) |
 | `<stem>-sheet.png` | drawn sheet for `--walsy-compose` / `--walsy-shape` when `--walsy-spec` is set |
 | `<dir>/slices.png`, `check.png`, `viewer.html` | `--walsy-autorun DIR` |
+| svg path | `--walsy-svg` |
 | `<dir>/autopipeline-report.md`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log` | `--walsy-autopipeline` |
 
 `specs.json` keys: `title`, `slices`, `sliceWidth`, `sliceHeight`, `sheet`, `top`,
-`side`, `front`, `back`, `strip`, `check`, `viewer`. Slice size is read back from
-the strip on disk, so it is the truth the renderer needs.
+`side`, `front`, `back`, `strip`, `check`, `viewer`, plus `mmPerPx`,
+`sliceWidthMm`, `sliceHeightMm` when `--walsy-mm-per-px` is set. Slice size is
+read back from the strip on disk, so it is the truth the renderer needs.
 
 ## Gate
 

@@ -57,14 +57,19 @@ suites, the HTML gesture harness (needs a Chrome-family browser and `node`) and
 | `--walsy-inspect PATH` | — | read a strip as one JSON line; exclusive |
 | `--walsy-strict` | off | degenerate carve → exit 3 |
 | `--walsy-verdict` | off | one JSON line instead of progress |
+| `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; adds `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` to `specs.json` |
+| `--walsy-view` | off | `check.png` as a 2×2 four-up page instead of the isometric preview; needs `--walsy-preview` |
+| `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
+| `--walsy-svg PATH` | — | four carved views as one SVG |
 
 Presets: `apple` `banana` `grape` `koltuk` `orange` `pear` `sandalye` `sword`.
 `walsy-cli` modes: bare/`-h`/`--help`, `--walsy-flags`, `--walsy-shape-spec`,
 `--walsy-gates`, `--walsy-verify`, `--walsy-inspect <strip.png>`,
 `--walsy-pipeline <preset> --walsy-autorun <dir>`. Mode names are matched in
 full. `views_to_slices` accepts unique flag prefixes; `walsy-cli` modes must be
-exact. Neither binary has a version mode, and there is no raw grammar dump mode
-(the grammar is the `--walsy-shape-spec` text).
+exact. `views_to_slices --version` / `-V` prints `views_to_slices 0.1.0`; that is
+the app binary's own line, separate from `walsy-cli`. `walsy-cli` has no version
+mode, and no raw grammar dump mode (the grammar is the `--walsy-shape-spec` text).
 
 ## MCP tools (`rust/mcp`, stdio JSON-RPC 2.0, protocol `2024-11-05`)
 
@@ -90,9 +95,10 @@ Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 ## Artifacts
 
 `<out>` strip; `<out>` base + `-frames.png`; preview / viewer / normals /
-emissive paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
+emissive / svg paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
 `sliceHeight`, `sheet`, `top`, `side`, `front`, `back`, `strip`, `check`,
-`viewer`); `<stem>-sheet.png` for drawn sheets with `--walsy-spec`;
+`viewer`, plus `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` with
+`--walsy-mm-per-px`); `<stem>-sheet.png` for drawn sheets with `--walsy-spec`;
 `<dir>/slices.png|check.png|viewer.html` for `--walsy-autorun`; for
 `--walsy-autopipeline` also `<dir>/autopipeline-report.md`,
 `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`,
