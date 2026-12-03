@@ -61,6 +61,7 @@ const FLAGS: &[&str] = &[
     "--walsy-html",
     "--walsy-normals",
     "--walsy-emissive",
+    "--walsy-verdict",
 ];
 
 #[test]

@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-verdict]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-verdict       print one line of JSON with the carve verdict\n";
 
 const MAX_DIM: usize = 10_000;
 // shortcut: sheet resizing is O(slices^2); 128 covers documented dense strips, add a faster engine before raising.
@@ -42,6 +42,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-html", "WALSY_HTML"),
     ("--walsy-normals", "WALSY_NORMALS"),
     ("--walsy-emissive", "WALSY_EMISSIVE"),
+    ("--walsy-verdict", ""),
 ];
 
 #[derive(Default)]
@@ -66,6 +67,7 @@ struct Options {
     html: Option<String>,
     normals: Option<String>,
     emissive: Option<String>,
+    verdict: bool,
 }
 
 fn fail(message: &str) -> ExitCode {
@@ -182,6 +184,9 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             }
             if flag == "--walsy-round" {
                 o.rounded = true;
+            }
+            if flag == "--walsy-verdict" {
+                o.verdict = true;
             }
             i += 1;
             continue;
@@ -616,6 +621,37 @@ fn ensure_parent(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn view_dims(view: &Value) -> Option<(usize, usize)> {
+    let rows = view.as_array()?;
+    let cols = rows.first()?.as_array()?.len();
+    (cols > 0).then_some((rows.len(), cols))
+}
+
+// Pairwise 1 - relative difference on each view's rows and cols; 1.0 means the
+// extracted views agree on size, which is the cheap signal that carving is sane.
+fn view_agreement(views: &Value) -> f64 {
+    let dims: Vec<(usize, usize)> = views
+        .as_array()
+        .map(|a| a.iter().filter_map(view_dims).collect())
+        .unwrap_or_default();
+    if dims.len() < 2 {
+        return 0.0;
+    }
+    let (mut sum, mut n) = (0.0_f64, 0.0_f64);
+    for i in 0..dims.len() {
+        for j in i + 1..dims.len() {
+            for (a, b) in [(dims[i].0, dims[j].0), (dims[i].1, dims[j].1)] {
+                let max = a.max(b) as f64;
+                if max > 0.0 {
+                    sum += 1.0 - (a as f64 - b as f64).abs() / max;
+                    n += 1.0;
+                }
+            }
+        }
+    }
+    if n == 0.0 { 0.0 } else { (sum / n * 1000.0).round() / 1000.0 }
+}
+
 fn execute(o: &mut Options) -> Result<(), String> {
     let sheet = if let Some(path) = o.shape.clone() {
         // A shape spec is already laid out in reading order.
@@ -689,7 +725,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     let slice_w = strip_w / z.max(1);
     ensure_parent(&o.out)?;
     write_image(&o.out, strip_w, strip_h, &pixels)?;
-    println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
+    if !o.verdict {
+        println!("{z} slices of {slice_w} x {h} px -> {}", o.out);
+    }
 
     for run in scripts_rs::engine::thin_runs(&volume, 3)? {
         let a = run
@@ -700,9 +738,11 @@ fn execute(o: &mut Options) -> Result<(), String> {
             .get(1)
             .and_then(Value::as_u64)
             .ok_or("bad run")?;
-        println!(
-            "warning: slices {a}-{b} hold a 1px-thin part; it will blink as the stack turns. Draw posts, ropes and antennas at least 2px wide in the views."
-        );
+        if !o.verdict {
+            println!(
+                "warning: slices {a}-{b} hold a 1px-thin part; it will blink as the stack turns. Draw posts, ropes and antennas at least 2px wide in the views."
+            );
+        }
     }
 
     if let Some(path) = &o.normals {
@@ -710,19 +750,25 @@ fn execute(o: &mut Options) -> Result<(), String> {
         let norm = scripts_rs::engine::compute_normals(&volume)?;
         let (w, h, px) = flatten(&norm)?;
         write_image(path, w, h, &px)?;
-        println!("normals -> {path}");
+        if !o.verdict {
+            println!("normals -> {path}");
+        }
     }
     if let Some(path) = &o.emissive {
         ensure_parent(path)?;
         let glow = scripts_rs::engine::detect_emissive(&volume)?;
         let (w, h, px) = flatten(&glow)?;
         write_image(path, w, h, &px)?;
-        println!("emissive -> {path}");
+        if !o.verdict {
+            println!("emissive -> {path}");
+        }
     }
     if let Some(path) = &o.preview {
         ensure_parent(path)?;
         scripts_rs::engine::build_preview(&volume, &views, &json!(path))?;
-        println!("preview -> {path}");
+        if !o.verdict {
+            println!("preview -> {path}");
+        }
     }
     if let Some(path) = &o.html {
         ensure_parent(path)?;
@@ -731,7 +777,37 @@ fn execute(o: &mut Options) -> Result<(), String> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         scripts_rs::engine::build_html_viewer(&volume, &views, &json!(path), title)?;
-        println!("viewer -> {path}");
+        if !o.verdict {
+            println!("viewer -> {path}");
+        }
+    }
+    if o.verdict {
+        let strip_bytes = fs::metadata(&o.out).map(|m| m.len()).unwrap_or(0);
+        let preview_bytes = o
+            .preview
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let viewer_bytes = o
+            .html
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let views_n = views.as_array().map_or(0, Vec::len);
+        let preview_ok = o.preview.is_none() || preview_bytes.is_some_and(|b| b > 0);
+        let ok = z > 1 && strip_bytes > 0 && preview_ok;
+        println!(
+            "{}",
+            json!({
+                "ok": ok,
+                "slices": z,
+                "w": strip_w,
+                "h": strip_h,
+                "strip_bytes": strip_bytes,
+                "preview_bytes": preview_bytes,
+                "viewer_bytes": viewer_bytes,
+                "views": views_n,
+                "agreement": view_agreement(&views),
+            })
+        );
     }
     Ok(())
 }
@@ -748,7 +824,7 @@ struct PipelineRow {
     entry: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 23] = [
+const PIPELINE_TESTS: [&str; 24] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
@@ -756,6 +832,7 @@ const PIPELINE_TESTS: [&str; 23] = [
     "global_a1_autopipeline_gates",
     "global_a2_front_back_mirror",
     "global_a2_shape_spec",
+    "global_a2_shape_stdin_verdict",
     "global_a2_side_nose",
     "global_a2_slices_max",
     "global_a2_slices_one",

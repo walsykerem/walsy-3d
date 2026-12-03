@@ -23,7 +23,7 @@ still fails the gate. --walsy-verify runs lint verify only, no tests.
 The pipeline report lands in <dir>/autopipeline-report.md.
 ";
 
-const TESTS: [&str; 23] = [
+const TESTS: [&str; 24] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a1_global_html",
@@ -31,6 +31,7 @@ const TESTS: [&str; 23] = [
     "global_a1_autopipeline_gates",
     "global_a2_front_back_mirror",
     "global_a2_shape_spec",
+    "global_a2_shape_stdin_verdict",
     "global_a2_side_nose",
     "global_a2_slices_max",
     "global_a2_slices_one",

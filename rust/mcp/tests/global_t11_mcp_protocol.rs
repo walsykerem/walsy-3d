@@ -87,8 +87,8 @@ fn global_t11_binary_protocol_errors_and_notifications() {
 #[test]
 fn global_t11_binary_rejects_invalid_params_with_protocol_errors() {
     let lines = vec![
-        call(1, "walsy_carve", json!({})),
-        call(2, "walsy_carve", json!({"sheet":"in.png"})),
+        call(1, "walsy_carve", json!({"sheet":"in.png","unexpected":true})),
+        call(2, "walsy_carve", json!({"sheet":5})),
         call(3, "walsy_lint", json!({})),
         call(4, "walsy_lint", json!({"mode":"bogus"})),
         call(5, "nope", json!({})),
@@ -151,7 +151,7 @@ fn global_t11_binary_carve_schema_matches_the_helper_contract() {
         .find(|tool| tool["name"] == "walsy_carve")
         .expect("carve tool")["inputSchema"]
         .clone();
-    assert_eq!(schema["required"], json!(["sheet", "out"]));
+    assert_eq!(schema["required"], json!([]));
     assert_eq!(schema["properties"]["side_nose"]["enum"], json!(["left", "right"]));
     assert_eq!(schema["properties"]["slices"]["minimum"], 0);
     assert_eq!(schema["properties"]["slices"]["maximum"], 128);
@@ -200,6 +200,7 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             dir.join("out-check.png").to_str().expect("utf8 check"),
             "--walsy-html",
             dir.join("out-viewer.html").to_str().expect("utf8 viewer"),
+            "--walsy-verdict",
             "--",
             sheet,
             out.to_str().expect("utf8 out"),

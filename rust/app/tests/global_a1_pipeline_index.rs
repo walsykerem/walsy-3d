@@ -84,10 +84,10 @@ fn pipeline_index_has_unique_entries() {
 }
 
 #[test]
-fn pipeline_index_has_25_suites_across_three_crates() {
+fn pipeline_index_has_26_suites_across_three_crates() {
     let counts = suite_counts(&source());
-    assert_eq!(counts, (23, 1, 1));
-    assert_eq!(counts.0 + counts.1 + counts.2, 25);
+    assert_eq!(counts, (24, 1, 1));
+    assert_eq!(counts.0 + counts.1 + counts.2, 26);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn suite_count_check_has_negative_control() {
                 const MCP_PIPELINE_TESTS: [&str; 1] = [\"c\"];\n\
                 const LINT_PIPELINE_TESTS: [&str; 1] = [\"d\"];";
     assert_eq!(suite_counts(fake), (2, 1, 1));
-    assert_ne!(suite_counts(fake), (22, 1, 1));
+    assert_ne!(suite_counts(fake), (23, 1, 1));
 }
 
 #[test]

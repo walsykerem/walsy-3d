@@ -141,7 +141,18 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
 ///   line 38,18 38,34 stroke=#a87040
 /// `//` starts a comment.
 pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = if path == "-" {
+        // `-` reads the spec from stdin so a caller can author and carve in one
+        // call without a file write.
+        use std::io::Read;
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| format!("stdin: {e}"))?;
+        text
+    } else {
+        std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
+    };
     let mut views: Vec<(usize, usize, Vec<[u8; 4]>)> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();

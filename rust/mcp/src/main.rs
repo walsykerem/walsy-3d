@@ -237,6 +237,7 @@ fn tools() -> Vec<Value> {
                     "out": {"type": "string", "description": "Path for the carved slice strip"},
                     "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
                     "shape": {"type": "string", "description": "Path to a plain-text shape spec (view/poly/rect/line, see SKILL.md) that draws the four-view sheet before carving; pass \"-\" for sheet"},
+                    "shape_text": {"type": "string", "description": "Plain-text shape spec sent on stdin; draws the four-view sheet and carves in one call. Pass \"-\" for sheet. Do not combine with shape"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
                     "side_nose": {"type": "string", "enum": ["left", "right"]},
@@ -246,7 +247,7 @@ fn tools() -> Vec<Value> {
                     "preview": {"type": "string", "description": "Path for the check sheet"},
                     "html": {"type": "string", "description": "Path for the HTML viewer"}
                 },
-                "required": ["sheet", "out"]
+                "required": []
             }
         }),
         json!({
@@ -368,13 +369,22 @@ fn helper_error(label: &str, stderr: &str) -> String {
     }
 }
 
-fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String> {
+fn run(
+    binary: &Path,
+    args: &[String],
+    stdin_data: Option<&str>,
+) -> Result<(bool, String, String), String> {
     let mut command = Command::new(binary);
     command
         .args(args)
         // Never inherit the client pipe: a helper that reads stdin would eat the
-        // JSON-RPC request that follows this call.
-        .stdin(Stdio::null())
+        // JSON-RPC request that follows this call. A shape spec needs its own
+        // piped stdin, which is closed right after it is written.
+        .stdin(if stdin_data.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // Own process group so a deadline kill reaches the helper's grandchildren,
@@ -383,6 +393,11 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
     let mut child = command
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
+    if let Some(data) = stdin_data
+        && let Some(mut pipe) = child.stdin.take()
+    {
+        let _ = pipe.write_all(data.as_bytes());
+    }
     // Drain in threads: a helper that streams more than the 64 KiB pipe buffer,
     // or a grandchild that inherits the pipe, must not block the JSON-RPC loop.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -443,6 +458,14 @@ fn run(binary: &Path, args: &[String]) -> Result<(bool, String, String), String>
 }
 
 fn summary(stdout: &str) -> String {
+    // With --walsy-verdict the helper prints one JSON line; surface it verbatim
+    // so the agent can branch on ok/slices without another read.
+    if let Some(line) = stdout.lines().map(str::trim).find(|line| line.starts_with('{'))
+        && let Ok(value) = serde_json::from_str::<Value>(line)
+        && value.get("slices").and_then(Value::as_u64).is_some()
+    {
+        return line.to_owned();
+    }
     let Some(line) = stdout.lines().find(|line| line.contains(" slices of ")) else {
         return "slice count unavailable".to_owned();
     };
@@ -466,21 +489,51 @@ fn beside(path: &str, suffix: &str, ext: &str) -> String {
     format!("{stem}{suffix}.{ext}")
 }
 
+fn resolve_out(args: &Value, shape: Option<&str>, shape_text: bool) -> Result<String, String> {
+    match args.get("out").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+        Some(path) => Ok(path.to_owned()),
+        None if shape.is_some() => Ok(beside(shape.unwrap_or("-"), "-slices", "png")),
+        None if shape_text => Ok("slices.png".to_owned()),
+        None => Err("missing string argument: out".to_owned()),
+    }
+}
+
 fn carve(args: &Value) -> Result<String, String> {
     let compose = args.get("compose").and_then(Value::as_str).map(str::to_owned);
     let shape = args.get("shape").and_then(Value::as_str).map(str::to_owned);
-    let sheet = text_arg(args, "sheet")?;
-    let out = text_arg(args, "out")?;
+    let shape_text = args
+        .get("shape_text")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let sheet = args
+        .get("sheet")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     // A compose preset or a shape spec replaces the sheet, so a real sheet path
     // would be dropped without a word; the CLI rejects those combinations too.
     if compose.is_some() && shape.is_some() {
         return Err("compose and shape both draw the sheet; pick one".to_owned());
     }
-    if (compose.is_some() || shape.is_some()) && sheet != "-" {
+    if compose.is_some() && shape_text.is_some() {
+        return Err("compose and shape_text both draw the sheet; pick one".to_owned());
+    }
+    if shape.is_some() && shape_text.is_some() {
+        return Err("shape and shape_text both draw the sheet; pick one".to_owned());
+    }
+    if sheet.is_none() && compose.is_none() && shape.is_none() && shape_text.is_none() {
+        return Err("missing argument: sheet (or shape/shape_text)".to_owned());
+    }
+    if let Some(path) = &sheet
+        && (compose.is_some() || shape.is_some() || shape_text.is_some())
+        && path != "-"
+    {
         return Err(format!(
-            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): {sheet}"
+            "sheet must be \"-\" with compose, shape or shape_text (the preset or spec replaces it): {path}"
         ));
     }
+    // `out` is optional when a spec draws the sheet: write the strip beside the
+    // spec instead of forcing the caller to invent both a sentinel and a path.
+    let out = resolve_out(args, shape.as_deref(), shape_text.is_some())?;
     if let Some(slices) = args.get("slices") {
         let n = slices.as_i64().ok_or_else(|| format!("invalid slices: {slices}"))?;
         if !(0..=128).contains(&n) {
@@ -496,6 +549,11 @@ fn carve(args: &Value) -> Result<String, String> {
     if let Some(path) = shape.clone() {
         argv.push("--walsy-shape".to_owned());
         argv.push(path);
+    }
+    // shape_text goes over stdin as `--walsy-shape -`, so one call authors and carves.
+    if shape_text.is_some() {
+        argv.push("--walsy-shape".to_owned());
+        argv.push("-".to_owned());
     }
     for (key, flag) in [
         ("order", "--walsy-order"),
@@ -536,13 +594,16 @@ fn carve(args: &Value) -> Result<String, String> {
         argv.push("--walsy-html".to_owned());
         argv.push(path.clone());
     }
+    // The verdict line is machine-readable, so MCP output alone tells the agent
+    // whether to look at the check sheet instead of spending a vision turn.
+    argv.push("--walsy-verdict".to_owned());
     // Flags first, then `--`, so a positional that looks like a flag stays positional.
     argv.push("--".to_owned());
-    if compose.is_none() && shape.is_none() {
-        argv.push(sheet);
+    if compose.is_none() && shape.is_none() && shape_text.is_none() {
+        argv.push(sheet.ok_or("missing string argument: sheet")?);
     }
     argv.push(out.clone());
-    let (ok, stdout, stderr) = run(&binary, &argv)?;
+    let (ok, stdout, stderr) = run(&binary, &argv, shape_text.as_deref())?;
     if !ok {
         return Err(helper_error("carve", &stderr));
     }
@@ -579,7 +640,7 @@ fn artifact(args: &Value, flag: &str, label: &str) -> Result<String, String> {
         sheet,
         _scratch.0.clone(),
     ];
-    let (ok, _, stderr) = run(&binary, &argv)?;
+    let (ok, _, stderr) = run(&binary, &argv, None)?;
     if !ok {
         return Err(helper_error(label, &stderr));
     }
@@ -593,7 +654,7 @@ fn lint(args: &Value) -> Result<String, String> {
         return Err(format!("invalid mode: {mode}"));
     }
     let binary = helper("WALSY_LINT", "../lint-skill/target/release/lint-skill")?;
-    let (ok, _, stderr) = run(&binary, &[mode.clone()])?;
+    let (ok, _, stderr) = run(&binary, &[mode.clone()], None)?;
     if !ok {
         return Err(helper_error(&format!("lint {mode}"), &stderr));
     }
@@ -662,13 +723,22 @@ mod tests {
         for tool in tools() {
             let schema = &tool["inputSchema"];
             let required = schema["required"].as_array().unwrap();
+            if tool["name"] == json!("walsy_carve") {
+                // The carve schema accepts sheet, shape or shape_text instead, so
+                // the dependency is checked by carve() rather than a required list.
+                assert!(required.is_empty(), "carve required drift: {required:?}");
+                continue;
+            }
             assert!(!required.is_empty());
             for key in required {
                 assert!(schema["properties"].get(key.as_str().unwrap()).is_some());
             }
         }
         let carve = tools().into_iter().find(|t| t["name"] == "walsy_carve").unwrap();
-        assert_eq!(carve["inputSchema"]["required"], json!(["sheet", "out"]));
+        assert_eq!(carve["inputSchema"]["required"], json!([]));
+        for key in ["sheet", "out", "shape", "shape_text"] {
+            assert!(carve["inputSchema"]["properties"].get(key).is_some(), "carve schema missing {key}");
+        }
         assert_eq!(carve["inputSchema"]["properties"]["slices"]["minimum"], 0);
         assert_eq!(carve["inputSchema"]["properties"]["order"]["enum"], json!(["auto", "reading"]));
         assert_eq!(carve["inputSchema"]["properties"]["top_nose"]["enum"], json!(["auto", "up", "down"]));
@@ -699,7 +769,6 @@ mod tests {
         let good = json!({"sheet":"in.png","out":"out.png","side_nose":"right","slices":128});
         assert!(validate(&schema, &good).is_ok());
         let cases = [
-            (json!({"sheet":"in.png"}), "missing argument: out"),
             (json!({"sheet":"in.png","out":"out.png","side_nose":"middle"}), "invalid side_nose: \"middle\""),
             (json!({"sheet":"in.png","out":"out.png","slices":129}), "out of range slices: 129"),
             (json!({"sheet":"in.png","out":"out.png","slices":-1}), "out of range slices: -1"),
@@ -722,7 +791,7 @@ mod tests {
         let args = json!({"sheet":"sheet.png","out":"out.png","compose":"apple"});
         assert_eq!(
             carve(&args).unwrap_err(),
-            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): sheet.png"
+            "sheet must be \"-\" with compose, shape or shape_text (the preset or spec replaces it): sheet.png"
         );
         let args = json!({"sheet":"-","out":"out.png","compose":"apple","shape":"s.shape"});
         assert_eq!(
@@ -732,7 +801,35 @@ mod tests {
         let args = json!({"sheet":"sheet.png","out":"out.png","shape":"s.shape"});
         assert_eq!(
             carve(&args).unwrap_err(),
-            "sheet must be \"-\" with compose or shape (the preset or spec replaces it): sheet.png"
+            "sheet must be \"-\" with compose, shape or shape_text (the preset or spec replaces it): sheet.png"
+        );
+        let args = json!({"out":"out.png"});
+        assert_eq!(
+            carve(&args).unwrap_err(),
+            "missing argument: sheet (or shape/shape_text)"
+        );
+        let args = json!({"sheet":"in.png"});
+        assert_eq!(
+            carve(&args).unwrap_err(),
+            "missing string argument: out"
+        );
+    }
+
+    #[test]
+    fn carve_omits_the_sentinel_sheet_when_a_spec_draws_it() {
+        // A real run without `sheet` used to fail schema validation before carve ran;
+        // both spec forms must reach the helper and derive an output path.
+        let shape = json!({"shape":"/tmp/walsy-spec.shape"});
+        assert_eq!(
+            resolve_out(&shape, Some("/tmp/walsy-spec.shape"), false).unwrap(),
+            "/tmp/walsy-spec-slices.png",
+            "strip beside spec"
+        );
+        let text = json!({"shape_text":"view 40 40\n"});
+        assert_eq!(
+            resolve_out(&text, None, true).unwrap(),
+            "slices.png",
+            "shape_text default strip"
         );
     }
 
