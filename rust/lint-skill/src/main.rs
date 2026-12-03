@@ -813,16 +813,25 @@ fn verify(args: &[String]) -> i32 {
     let changed_only = args.iter().any(|a| a == "--changed-only");
     let app = root.join("rust/app");
     let manifest = app.join("Cargo.toml");
-    // An explicit CARGO_TARGET_DIR (the CLI gate's shared cache) wins, but the
-    // default must stay outside the skill tree: verify also runs inside the
-    // installed package, where a target/ here would be shipped junk.
-    let target = env::var_os("CARGO_TARGET_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env::temp_dir().join("walsy-verify-target"));
+    // An explicit CARGO_TARGET_DIR (the CLI gate's shared cache) wins. The
+    // default is a fresh, unpredictable, private directory per run, removed on
+    // exit: a fixed shared path could be pre-created by another user, or hold a
+    // binary built from another checkout that would let --changed-only skip
+    // verification of this tree.
+    let explicit_target = env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty());
+    let has_explicit_target = explicit_target.is_some();
+    let _private_target;
+    let target = match explicit_target {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let dir = verify_temp_dir();
+            _private_target = TempDir(dir.clone());
+            dir
+        }
+    };
     let binary = target.join("release/views_to_slices");
 
-    if changed_only && binary.exists() {
+    if changed_only && has_explicit_target && binary.exists() {
         let Ok(bin_mtime) = fs::metadata(&binary).and_then(|m| m.modified()) else {
             // fall through to build
             return run_verify(&root, &manifest, &binary, &target);
