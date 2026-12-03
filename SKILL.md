@@ -170,9 +170,9 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-round` | off | Towers, balloons, pots, bottles: clips each slice to the ellipse SIDE/FRONT spans describe; leave off for fins, wings, boxes |
 | `--walsy-dark-thresh` | `70` | `0` to keep outlines on very dark silhouettes |
 | `--walsy-bg-tol` | `28` | Raise a little if JPEG noise leaves a fringe |
-| `--walsy-preview` | *(none)* | Path for `check.png`: four extracted views, four turntable angles, exploded view |
+| `--walsy-preview` | *(none)* | Path for `check.png`: four extracted views, four turntable angles, exploded view; add `--walsy-view` for a 2×2 four-up page instead, `--walsy-size` 64..2048 for its cell edge |
 | `--walsy-html` | *(none)* | Path for the HTML viewer |
-| `--walsy-normals` / `--walsy-emissive` | *(none)* | Save a matching 3D normal-map strip PNG / an auto-detected emissive-mask strip PNG |
+| `--walsy-normals` / `--walsy-emissive` / `--walsy-svg` | *(none)* | Save a matching 3D normal-map strip PNG / an auto-detected emissive-mask strip PNG / the four carved views as one SVG |
 | `--walsy-frames` / `--walsy-inspect` / `--walsy-strict` | *(none)* | `1..32` turn frames on one baseline beside `<out>` as `<stem>-frames.png`; inspect prints one JSON line about an existing PNG and does not carve; strict exits 3 when the strip is degenerate, thin or the views agree below 0.6 |
 | `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
 | `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
