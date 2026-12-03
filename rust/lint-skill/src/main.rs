@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
-const USAGE: &str = "usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only]";
+const USAGE: &str = "usage: lint-skill [check [SKILL.md | --skill-md SKILL.md]] | verify [--changed-only] | --version";
 
 const DEFAULT_SKILL_MD: &str = "../../SKILL.md";
 
@@ -478,6 +478,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    match args.get(1).map(String::as_str) {
+        Some("--version") | Some("-V") => {
+            println!("lint-skill {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
+    }
     let mode = args.get(1).map(String::as_str).unwrap_or("check");
     let rest = args.get(2..).unwrap_or(&[]);
     let code = match mode {
@@ -806,15 +813,13 @@ fn verify(args: &[String]) -> i32 {
     let changed_only = args.iter().any(|a| a == "--changed-only");
     let app = root.join("rust/app");
     let manifest = app.join("Cargo.toml");
-    // Share the gate's warm cargo cache: an unset override must not send the
-    // release build to a private, perpetually-cold directory.
+    // An explicit CARGO_TARGET_DIR (the CLI gate's shared cache) wins, but the
+    // default must stay outside the skill tree: verify also runs inside the
+    // installed package, where a target/ here would be shipped junk.
     let target = env::var_os("CARGO_TARGET_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        // Default to the app crate's own target dir, which is warm after a
-        // plain `cargo build --release`. An explicit CARGO_TARGET_DIR (the CLI
-        // gate's shared cache) still wins.
-        .unwrap_or_else(|| app.join("target"));
+        .unwrap_or_else(|| env::temp_dir().join("walsy-verify-target"));
     let binary = target.join("release/views_to_slices");
 
     if changed_only && binary.exists() {
