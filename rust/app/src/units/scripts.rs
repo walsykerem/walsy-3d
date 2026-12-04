@@ -568,11 +568,32 @@ fn rgba_at(buf: &[u8], info: &png::OutputInfo, index: usize) -> Result<[u8; 4], 
 
 // shortcut: macOS-only raster conversion; add a cross-platform decoder when other hosts matter.
 fn raster_to_png(path: &str) -> Result<Vec<u8>, String> {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp = std::env::temp_dir().join(format!("walsy-{}-{nanos}.png", std::process::id()));
+    // Reserve a unique temp path with create_new so a pre-existing
+    // symlink/file cannot steer sips; retry on collisions, clean up on error.
+    use std::fs::OpenOptions;
+    use std::io::ErrorKind;
+    let mut attempts = 0u32;
+    let temp = loop {
+        attempts += 1;
+        if attempts > 100 {
+            return Err("cannot create temp file".into());
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let candidate = std::env::temp_dir().join(format!(
+            "walsy-{}-{}-{}.png",
+            std::process::id(),
+            nanos,
+            attempts
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(_) => break candidate,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot create temp file: {e}")),
+        }
+    };
     let output = Command::new("sips")
         .arg("-s")
         .arg("format")
@@ -583,7 +604,17 @@ fn raster_to_png(path: &str) -> Result<Vec<u8>, String> {
         .output()
         .map_err(|e| format!("cannot convert {path} to PNG: {e}"))?;
     let png = if output.status.success() {
-        fs::read(&temp).map_err(|e| format!("cannot read converted image: {e}"))
+        // Reopen without following symlinks; remove on any error below.
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(0x100) // O_NOFOLLOW on macOS
+            .open(&temp)
+            .map_err(|e| format!("cannot read converted image: {e}"))?;
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut buf)
+            .map_err(|e| format!("cannot read converted image: {e}"))?;
+        Ok(buf)
     } else {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         Err(format!(
