@@ -213,26 +213,58 @@ pub fn read_glb(bytes: &[u8]) -> Result<Mesh, String> {
 fn accessor_span(
     accessors: &[Value],
     views: &[Value],
+    bin: &[u8],
     index: usize,
     component_size: usize,
     components: usize,
+    max_count: usize,
 ) -> Result<(usize, usize, usize), String> {
     let acc = accessors.get(index).ok_or("GLB accessor missing")?;
-    let count = acc["count"].as_u64().ok_or("GLB accessor count missing")? as usize;
+    let count = acc["count"].as_u64().ok_or("GLB accessor count missing")?;
+    let count = usize::try_from(count).map_err(|_| "GLB accessor count too large")?;
+    if count > max_count {
+        return Err("GLB accessor count too large".into());
+    }
     let view = acc["bufferView"]
         .as_u64()
         .ok_or("GLB accessor has no bufferView")? as usize;
     let view = views.get(view).ok_or("GLB bufferView missing")?;
-    let stride = view["byteStride"]
-        .as_u64()
-        .map(|s| s as usize)
-        .unwrap_or(component_size * components);
-    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
-        + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
-    count
-        .checked_mul(stride)
-        .and_then(|need| start.checked_add(need))
+    let elem = component_size * components;
+    let stride = match view["byteStride"].as_u64() {
+        None | Some(0) => elem,
+        Some(s) => usize::try_from(s).map_err(|_| "GLB byteStride invalid")?,
+    };
+    if stride < elem || stride > 252 {
+        return Err("GLB byteStride invalid".into());
+    }
+    let view_start = usize::try_from(view["byteOffset"].as_u64().unwrap_or(0))
+        .map_err(|_| "GLB bufferView offset overflow")?;
+    let acc_offset = usize::try_from(acc["byteOffset"].as_u64().unwrap_or(0))
+        .map_err(|_| "GLB accessor offset overflow")?;
+    let start = view_start
+        .checked_add(acc_offset)
         .ok_or("GLB accessor overflow")?;
+    let end = if count == 0 {
+        start
+    } else {
+        (count - 1)
+            .checked_mul(stride)
+            .and_then(|span| span.checked_add(elem))
+            .and_then(|span| start.checked_add(span))
+            .ok_or("GLB accessor overflow")?
+    };
+    if let Some(len) = view["byteLength"].as_u64() {
+        let view_end = usize::try_from(len)
+            .ok()
+            .and_then(|len| view_start.checked_add(len))
+            .ok_or("GLB bufferView overflow")?;
+        if end > view_end {
+            return Err("GLB accessor runs past its bufferView".into());
+        }
+    }
+    if end > bin.len() {
+        return Err("GLB accessor runs past BIN".into());
+    }
     Ok((count, stride, start))
 }
 
@@ -246,10 +278,8 @@ fn glb_positions(
     if acc["componentType"].as_u64() != Some(5126) || acc["type"].as_str() != Some("VEC3") {
         return Err("GLB POSITION must be float VEC3".into());
     }
-    let (count, stride, start) = accessor_span(accessors, views, index, 4, 3)?;
-    if start + count.saturating_mul(stride) > bin.len() {
-        return Err("GLB positions run past BIN".into());
-    }
+    let (count, stride, start) =
+        accessor_span(accessors, views, bin, index, 4, 3, MAX_VERTICES)?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let at = start + i * stride;
@@ -279,10 +309,8 @@ fn glb_indices(
         5125 => 4,
         other => return Err(format!("GLB index component {other} unsupported")),
     };
-    let (count, stride, start) = accessor_span(accessors, views, index, size, 1)?;
-    if start + count.saturating_mul(stride) > bin.len() {
-        return Err("GLB indices run past BIN".into());
-    }
+    let (count, stride, start) =
+        accessor_span(accessors, views, bin, index, size, 1, 3 * MAX_VERTICES)?;
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let at = start + i * stride;
@@ -310,6 +338,28 @@ mod tests {
         assert_eq!(mesh.triangle_count(), 2, "quad fan");
         let flipped = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf -3 -2 -1\n";
         assert_eq!(read_obj(flipped).unwrap().triangle_count(), 1);
+    }
+
+    #[test]
+    fn glb_accessor_rejects_malformed_strides_and_overruns() {
+        let bin = vec![0u8; 64];
+        let accessor = |count: u64| serde_json::json!({"count": count, "bufferView": 0});
+        let view = |stride: u64| serde_json::json!({"byteOffset": 0, "byteStride": stride});
+        // Stride smaller than one VEC3 element (12 bytes).
+        let views = [view(4)];
+        let accs = [accessor(2)];
+        assert!(accessor_span(&accs, &views, &bin, 0, 4, 3, 100).is_err());
+        // Zero stride with a huge count must be refused before any allocation.
+        let views = [view(0)];
+        let accs = [accessor(u64::MAX)];
+        assert!(accessor_span(&accs, &views, &bin, 0, 4, 3, 100).is_err());
+        // Last element runs past the BIN chunk.
+        let views = [view(12)];
+        let accs = [accessor(10)];
+        assert!(accessor_span(&accs, &views, &bin, 0, 4, 3, 100).is_err());
+        // Valid tightly packed case.
+        let accs = [accessor(4)];
+        assert_eq!(accessor_span(&accs, &views, &bin, 0, 4, 3, 100).unwrap().0, 4);
     }
 
     #[test]
