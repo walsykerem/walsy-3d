@@ -66,6 +66,11 @@ const FLAGS: &[&str] = &[
     "--walsy-frames",
     "--walsy-inspect",
     "--walsy-strict",
+ "--walsy-mm-per-px",
+ "--walsy-view",
+ "--walsy-size",
+ "--walsy-svg",
+ "--version",
 ];
 
 #[test]

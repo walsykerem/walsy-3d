@@ -2110,6 +2110,126 @@ pub fn build_html_viewer(
         .map_err(|e| format!("{e}"))
 }
 
+/// The four views as a 2x2 check sheet, each fitted into a `size` box, for
+/// `--walsy-view`/`--walsy-size`.
+pub fn build_four_up(
+    vol: &serde_json::Value,
+    views: &serde_json::Value,
+    out_path: &serde_json::Value,
+    size: usize,
+) -> Result<(), String> {
+    block_from(vol)?;
+    let extracted: Vec<Plane> = view_list(views)?
+        .iter()
+        .map(|v| plane_from(v).map_err(|_| index_error(v, "Ellipsis")))
+        .collect::<Result<_, _>>()?;
+    if extracted.len() < 4 {
+        return Err(format!("need four views, got {}", extracted.len()));
+    }
+    let size = size.clamp(64, 2048);
+    let cells = (size as u64) * (size as u64) * 4;
+    check_cells(cells, "four-up sheet too large")?;
+    let mut sheet = Plane::new(size * 2, size * 2, 4);
+    for y in 0..size * 2 {
+        for x in 0..size * 2 {
+            sheet.paint(y, x, [242, 245, 249, 255]);
+        }
+    }
+    for (i, im) in extracted.iter().take(4).enumerate() {
+        let scale = (size as f64 / im.cols.max(1) as f64)
+            .min(size as f64 / im.rows.max(1) as f64)
+            .max(1.0 / 64.0);
+        let w = ((im.cols as f64 * scale).round() as usize).clamp(1, size);
+        let h = ((im.rows as f64 * scale).round() as usize).clamp(1, size);
+        let fit = resize(im, w as i64, h as i64);
+        let (x0, y0) = ((i % 2) * size, (i / 2) * size);
+        let ox = x0 + (size - w) / 2;
+        let oy = y0 + (size - h) / 2;
+        for y in 0..fit.rows {
+            for x in 0..fit.cols {
+                if fit.alpha(y, x) > 0 {
+                    sheet.paint(oy + y, ox + x, fit.rgba(y, x));
+                }
+            }
+        }
+    }
+    let path = out_path
+        .as_str()
+        .ok_or_else(|| format!("expected str, got {}", type_name(out_path)))?;
+    let mut rgb = Vec::with_capacity(sheet.rows * sheet.cols);
+    for y in 0..sheet.rows {
+        for x in 0..sheet.cols {
+            let p = sheet.rgba(y, x);
+            rgb.push([p[0], p[1], p[2]]);
+        }
+    }
+    std::fs::write(path, png_bytes_rgb(sheet.cols, sheet.rows, &rgb))
+        .map_err(|e| format!("{e}"))
+}
+
+// Cap on the vector output: 200k one-pixel-tall runs keeps a big stack legible
+// while bounding the file.
+const MAX_SVG_RECTS: usize = 200_000;
+
+/// The four views side by side as one hand-built SVG: every opaque pixel run is
+/// a rect, so the file scales without soft edges.
+pub fn build_svg(
+    views: &serde_json::Value,
+    out_path: &serde_json::Value,
+) -> Result<(), String> {
+    let extracted: Vec<Plane> = view_list(views)?
+        .iter()
+        .map(|v| plane_from(v).map_err(|_| index_error(v, "Ellipsis")))
+        .collect::<Result<_, _>>()?;
+    let gap = 8usize;
+    let total_w: usize = extracted.iter().map(|im| im.cols).sum::<usize>()
+        + gap * extracted.len().saturating_sub(1);
+    let total_h = extracted.iter().map(|im| im.rows).max().unwrap_or(0);
+    if total_w == 0 || total_h == 0 {
+        return Err("empty views".into());
+    }
+    let mut rects = String::new();
+    let mut count = 0usize;
+    let mut x0 = 0usize;
+    for im in &extracted {
+        for y in 0..im.rows {
+            let mut x = 0;
+            while x < im.cols {
+                let p = im.rgba(y, x);
+                if im.alpha(y, x) == 0 {
+                    x += 1;
+                    continue;
+                }
+                let mut end = x + 1;
+                while end < im.cols && im.alpha(y, end) > 0 && im.rgba(y, end) == p {
+                    end += 1;
+                }
+                count += 1;
+                if count > MAX_SVG_RECTS {
+                    return Err(format!("SVG needs more than {MAX_SVG_RECTS} rects"));
+                }
+                rects.push_str(&format!(
+                    "<rect x=\"{}\" y=\"{y}\" width=\"{}\" height=\"1\" fill=\"#{:02x}{:02x}{:02x}\"/>",
+                    x0 + x,
+                    end - x,
+                    p[0],
+                    p[1],
+                    p[2]
+                ));
+                x = end;
+            }
+        }
+        x0 += im.cols + gap;
+    }
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"{total_h}\" viewBox=\"0 0 {total_w} {total_h}\"><desc>walsy-3d four orthographic views. https://github.com/walsykerem/walsy-3d https://www.linkedin.com/in/kerem-urhan-225870436/</desc>{rects}</svg>"
+    );
+    let path = out_path
+        .as_str()
+        .ok_or_else(|| format!("expected str, got {}", type_name(out_path)))?;
+    std::fs::write(path, svg).map_err(|e| format!("{e}"))
+}
+
 #[cfg(test)]
 mod tests {
     const TEMPLATE: &str = include_str!("viewer.html");
