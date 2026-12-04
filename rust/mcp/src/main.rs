@@ -299,7 +299,11 @@ fn tools() -> Vec<Value> {
                     "frames": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Also write <out>-frames.png: that many yaw steps on one shared baseline"},
                     "strict": {"type": "boolean", "description": "Refuse a degenerate carve: exit 3 when there are under 2 slices, a slice is 1px thin, or the views disagree below 0.6"},
                     "normals": {"type": "string", "description": "Path for a normal-map PNG of the carve"},
-                    "emissive": {"type": "string", "description": "Path for an emissive-mask PNG of the carve"}
+                    "emissive": {"type": "string", "description": "Path for an emissive-mask PNG of the carve"},
+                    "export": {"type": "string", "description": "Path for .obj/.stl/.glb/.3mf/.step mesh export"},
+                    "turntable": {"type": "string", "description": "Path for a seven-frame turntable PNG"},
+                    "posterize": {"type": "integer", "minimum": 2, "maximum": 255, "description": "RGB levels per channel"},
+                    "quantize": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Shared palette colours"}
                 },
                 "required": []
             }
@@ -761,6 +765,18 @@ fn carve(args: &Value) -> Result<(String, Option<String>), String> {
         if let Some(path) = args.get(key).and_then(Value::as_str) {
             argv.push(flag.to_owned());
             argv.push(path.to_owned());
+        }
+    }
+    for (key, flag) in [("export", "--walsy-export"), ("turntable", "--walsy-turntable")] {
+        if let Some(path) = args.get(key).and_then(Value::as_str) {
+            argv.push(flag.to_owned());
+            argv.push(path.to_owned());
+        }
+    }
+    for (key, flag) in [("posterize", "--walsy-posterize"), ("quantize", "--walsy-quantize")] {
+        if let Some(n) = args.get(key).and_then(Value::as_i64) {
+            argv.push(flag.to_owned());
+            argv.push(n.to_string());
         }
     }
     if let Some(n) = args.get("frames").filter(|value| !value.is_null()) {

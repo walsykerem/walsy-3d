@@ -31,9 +31,10 @@ The pipeline report lands in <dir>/autopipeline-report.md.
 /// without a checkout and the shipped tree needs no path lookup.
 const SHAPE_GRAMMAR: &str = include_str!("../../../references/walsy_shape.gbnf");
 
-const TESTS: [&str; 25] = [
+const TESTS: [&str; 26] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
+    "global_a3_mesh_bridge",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
@@ -127,16 +128,20 @@ fn target_dir(workspace: &Path) -> Result<PathBuf, String> {
     if let Some(value) = env::var_os("CARGO_TARGET_DIR") {
         if !value.is_empty() {
             let path = PathBuf::from(value);
-            safe_target_dir(&path)?;
+            // Child cargo commands run from the workspace, so a relative value
+            // must be resolved there before the checks see it.
+            let path = if path.is_absolute() { path } else { workspace.join(path) };
+            safe_target_dir(&path, workspace)?;
             return Ok(path);
         }
     }
     Ok(workspace.join("env/walsy-cli-target"))
 }
 
-/// Reject traversal segments and any symlink in an existing component so a
-/// `CARGO_TARGET_DIR` cannot escape the intended build tree.
-fn safe_target_dir(path: &Path) -> Result<(), String> {
+/// Reject traversal segments and any symlink beneath the workspace so a
+/// `CARGO_TARGET_DIR` cannot escape the intended build tree. Absolute target
+/// directories chosen by the operator are outside that tree by definition.
+fn safe_target_dir(path: &Path, workspace: &Path) -> Result<(), String> {
     for component in path.components() {
         match component {
             std::path::Component::ParentDir => {
@@ -149,6 +154,19 @@ fn safe_target_dir(path: &Path) -> Result<(), String> {
                 return Err(format!("CARGO_TARGET_DIR has an empty component: {}", path.display()));
             }
             _ => {}
+        }
+    }
+    let Ok(rest) = path.strip_prefix(workspace) else {
+        return Ok(());
+    };
+    for ancestor in rest.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+        let component = workspace.join(ancestor);
+        if fs::symlink_metadata(&component).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(format!(
+                "CARGO_TARGET_DIR must not use a symlink component: {} (at {})",
+                path.display(),
+                component.display()
+            ));
         }
     }
     Ok(())
@@ -898,12 +916,31 @@ mod tests {
     }
 
     #[test]
+    fn target_dir_rejects_symlink_components() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = env::temp_dir().join(format!("walsy-target-link-{}-{nanos}", std::process::id()));
+        let real = base.join("real");
+        let link = base.join("link");
+        fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = safe_target_dir(&link.join("nested"), &base).unwrap_err();
+        assert!(err.contains("symlink component"), "{err}");
+        assert!(safe_target_dir(&real.join("nested"), &base).is_ok());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn target_dir_rejects_traversal() {
         unsafe { env::set_var("CARGO_TARGET_DIR", "../escape"); }
         let ws = PathBuf::from("/tmp");
         assert!(target_dir(&ws).is_err());
         unsafe { env::set_var("CARGO_TARGET_DIR", "/tmp"); }
         assert_eq!(target_dir(&ws).unwrap(), PathBuf::from("/tmp"));
+        unsafe { env::set_var("CARGO_TARGET_DIR", "target"); }
+        assert_eq!(target_dir(&ws).unwrap(), ws.join("target"));
         unsafe { env::remove_var("CARGO_TARGET_DIR"); }
     }
 }

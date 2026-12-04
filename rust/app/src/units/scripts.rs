@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  -V, --version         print the version and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG (size, colours, coverage,\n                        sibling specs.json size) and exit\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n  --walsy-mm-per-px WALSY_MM_PER_PX\n                        real-world size of one generated pixel, in millimetres, at the\n                        sheet's native resolution (default: 1.0)\n  --walsy-view          write check.png as a four-up sheet (top, side, front, back on\n                        one 2x2 page) instead of the isometric preview; needs\n                        --walsy-preview\n  --walsy-size WALSY_SIZE\n                        four-up cell edge in pixels, 64..2048 (default: 512)\n  --walsy-svg WALSY_SVG\n                        write the four carved views as one hand-built SVG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  -V, --version         print the version and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG (size, colours, coverage,\n                        sibling specs.json size) and exit\n  --walsy-export WALSY_EXPORT\n                        write the carved volume as .obj/.stl/.glb/.3mf/.step mesh\n  --walsy-turntable WALSY_TURNTABLE\n                        write the seven-frame turntable sheet for the carved volume\n  --walsy-posterize WALSY_POSTERIZE\n                        snap RGB to 2..255 levels per channel before writing artifacts\n  --walsy-quantize WALSY_QUANTIZE\n                        share one 1..256 colour palette across every slice\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n  --walsy-mm-per-px WALSY_MM_PER_PX\n                        real-world size of one generated pixel, in millimetres, at the\n                        sheet's native resolution (default: 1.0)\n  --walsy-view          write check.png as a four-up sheet (top, side, front, back on\n                        one 2x2 page) instead of the isometric preview; needs\n                        --walsy-preview\n  --walsy-size WALSY_SIZE\n                        four-up cell edge in pixels, 64..2048 (default: 512)\n  --walsy-svg WALSY_SVG\n                        write the four carved views as one hand-built SVG\n";
 
 
 const MAX_DIM: usize = 10_000;
@@ -48,6 +48,11 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-spec", "WALSY_SPEC"),
     ("--walsy-frames", "WALSY_FRAMES"),
     ("--walsy-inspect", "WALSY_INSPECT"),
+    ("--walsy-export", "WALSY_EXPORT"),
+
+    ("--walsy-turntable", "WALSY_TURNTABLE"),
+    ("--walsy-posterize", "WALSY_POSTERIZE"),
+    ("--walsy-quantize", "WALSY_QUANTIZE"),
     ("--walsy-strict", ""),
     ("--walsy-verdict", ""),
     ("--walsy-mm-per-px", "WALSY_MM_PER_PX"),
@@ -82,6 +87,10 @@ struct Options {
     spec: Option<String>,
     frames: Option<usize>,
     inspect: Option<String>,
+    export: Option<String>,
+    turntable: Option<String>,
+    posterize: Option<u8>,
+    quantize: Option<i64>,
     strict: bool,
     verdict: bool,
     mm_per_px: f64,
@@ -306,6 +315,10 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
                 o.frames = Some(n);
             }
             "--walsy-inspect" => o.inspect = Some(value),
+            "--walsy-export" => o.export = Some(value),
+            "--walsy-turntable" => o.turntable = Some(value),
+            "--walsy-posterize" => o.posterize = Some(int_range(flag, &value, 2, 255)? as u8),
+            "--walsy-quantize" => o.quantize = Some(int_range(flag, &value, 1, 256)?),
             "--walsy-mm-per-px" => {
                 let n: f64 = value
                     .parse()
@@ -1036,7 +1049,16 @@ fn inspect(path: &str) -> Result<(), String> {
 
 fn execute(o: &mut Options) -> Result<(), String> {
     if let Some(path) = o.inspect.clone() {
-        return inspect(&path);
+        if Path::new(&path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            return inspect(&path);
+        }
+        let report = scripts_rs::scene::inspect(&path).map_err(|e| format!("ERR: {e}"))?;
+        println!("{report}");
+        return Ok(());
     }
     // The generated sheet is staged, not written: a strict refusal or a failed
     // strip write must leave any sheet the caller already has untouched.
@@ -1108,7 +1130,13 @@ fn execute(o: &mut Options) -> Result<(), String> {
         Some(Value::Array(v)) => Value::Array(v),
         _ => return Err("bad views".into()),
     };
-    let volume = pair.pop().ok_or("bad volume")?;
+    let mut volume = pair.pop().ok_or("bad volume")?;
+    if let Some(levels) = o.posterize {
+        volume = scripts_rs::scene::posterize(&volume, levels).map_err(|e| format!("ERR: {e}"))?;
+    }
+    if let Some(colours) = o.quantize {
+        volume = scripts_rs::scene::quantize(&volume, colours).map_err(|e| format!("ERR: {e}"))?;
+    }
     let planes = volume.as_array().ok_or("bad volume")?;
     let z = planes.len();
     let h = planes.first().and_then(Value::as_array).map_or(0, Vec::len);
@@ -1212,6 +1240,12 @@ fn execute(o: &mut Options) -> Result<(), String> {
     if let Some(path) = &o.svg {
         generated.push(path.clone());
     }
+    if let Some(path) = &o.export {
+        generated.push(path.clone());
+    }
+    if let Some(path) = &o.turntable {
+        generated.push(path.clone());
+    }
 
     if let Some(path) = &o.normals {
         ensure_parent(path)?;
@@ -1255,6 +1289,21 @@ fn execute(o: &mut Options) -> Result<(), String> {
         scripts_rs::engine::frames_sheet(&volume, count, &json!(path))?;
         if !o.verdict {
             println!("frames -> {path} ({count} steps)");
+        }
+    }
+    if let Some(path) = &o.export {
+        ensure_parent(path)?;
+        let mesh = scripts_rs::io::volume_to_mesh(&volume, o.mm_per_px).map_err(|e| format!("ERR: {e}"))?;
+        scripts_rs::io::write_mesh(path, &mesh).map_err(|e| format!("ERR: {e}"))?;
+        if !o.verdict {
+            println!("mesh -> {path}");
+        }
+    }
+    if let Some(path) = &o.turntable {
+        ensure_parent(path)?;
+        scripts_rs::frames::turntable(&volume, path).map_err(|e| format!("ERR: {e}"))?;
+        if !o.verdict {
+            println!("turntable -> {path} (7 frames)");
         }
     }
     if let Some(path) = &o.html {
@@ -1347,6 +1396,14 @@ fn execute(o: &mut Options) -> Result<(), String> {
             .svg
             .as_ref()
             .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let mesh_bytes = o
+            .export
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
+        let turntable_bytes = o
+            .turntable
+            .as_ref()
+            .map(|p| fs::metadata(p).map(|m| m.len()).unwrap_or(0));
         println!(
             "{}",
             json!({
@@ -1361,6 +1418,8 @@ fn execute(o: &mut Options) -> Result<(), String> {
                 "preview_bytes": preview_bytes,
                 "viewer_bytes": viewer_bytes,
                 "svg_bytes": svg_bytes,
+                "mesh_bytes": mesh_bytes,
+                "turntable_bytes": turntable_bytes,
                 "views": views_n,
                 "agreement": agreement,
                 "spec": &o.spec,
@@ -1386,9 +1445,10 @@ struct PipelineRow {
     entry: &'static str,
 }
 
-const PIPELINE_TESTS: [&str; 25] = [
+const PIPELINE_TESTS: [&str; 26] = [
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
+    "global_a3_mesh_bridge",
     "global_a1_global_html",
     "global_a1_skill_gate",
     "global_a1_autopipeline_gates",
