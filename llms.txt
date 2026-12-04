@@ -1,0 +1,125 @@
+# walsy-3d
+
+walsy-3d carves a four-view sheet (or a built-in preset, or a plain-text shape
+spec) into a horizontal slice strip and the artifacts that make it rotatable:
+a turntable frames sheet, a check sheet, an HTML viewer and a `specs.json`.
+PNG in, PNG out. A Rust workspace (`rust/app` engine, `rust/cli` gate entry,
+`rust/mcp` MCP server, `rust/lint-skill` checks, `rust/scripts-rs` presets and
+the viewer template), one shell script (`package.sh`), no runtime deps.
+
+## Commands
+
+```sh
+# build four binaries into a shared target dir (default: env/walsy-cli-target)
+export CARGO_TARGET_DIR="$PWD/env/walsy-cli-target"
+for c in app lint-skill mcp cli; do
+  cargo build --offline --release --manifest-path "rust/$c/Cargo.toml"
+done
+
+# carve: sheet in, strip out (+ optional artifacts)
+"$CARGO_TARGET_DIR/release/views_to_slices" sheet.png out/slices.png
+"$CARGO_TARGET_DIR/release/views_to_slices" --walsy-compose apple out/slices.png --walsy-verdict
+"$CARGO_TARGET_DIR/release/views_to_slices" --walsy-shape examples/sword.shape out/slices.png
+
+# gate
+"$CARGO_TARGET_DIR/release/walsy-cli" --walsy-gates      # exit 0 pass, 1 fail
+"$CARGO_TARGET_DIR/release/walsy-cli" --walsy-flags       # full flag/gate reference
+"$CARGO_TARGET_DIR/release/lint-skill" check                # tree lint only
+```
+
+`--walsy-gates` runs the app's 25 integration targets beside the mcp/lint/cli
+suites, the HTML gesture harness (needs a Chrome-family browser and `node`) and
+`lint check`. A warm run is about 20 s.
+
+## Flags (`views_to_slices [flags] sheet out`)
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--walsy-slices N` | auto | slice count, max 128; `0` keeps native |
+| `--walsy-top-nose auto\|up\|down` | auto | top-view nose end |
+| `--walsy-side-nose left\|right` | left | side-view facing |
+| `--walsy-order auto\|reading` | auto | sheet view order |
+| `--walsy-colours N` | 24 | palette cap, 0–256 |
+| `--walsy-compose PRESET` | — | draw a preset sheet; replaces the sheet positional |
+| `--walsy-shape PATH` | — | shape spec, `-` = stdin; conflicts with `--walsy-compose` |
+| `--walsy-autorun DIR` | — | derive `slices.png`, `check.png`, `viewer.html` in DIR |
+| `--walsy-autopipeline PRESET` | — | sheet→carve→preview→viewer→two angles→negative control→tests→lint→report; needs `--walsy-autorun` |
+| `--walsy-shade N` | 0.2 | side-shade strength, 0.0–1.0 |
+| `--walsy-round` | off | round slice ends |
+| `--walsy-dark-thresh N` | 70 | outline threshold, 0–255 |
+| `--walsy-bg-tol N` | 28 | background tolerance, 0–255 |
+| `--walsy-preview PATH` | — | check sheet |
+| `--walsy-html PATH` | — | HTML turntable viewer |
+| `--walsy-normals PATH` | — | normals PNG |
+| `--walsy-emissive PATH` | — | emissive-mask PNG |
+| `--walsy-spec PATH` | — | `specs.json` + drawn `<stem>-sheet.png` |
+| `--walsy-frames N` | — | `<out>-frames.png`, N yaw steps, 1–32 |
+| `--walsy-inspect PATH` | — | read a strip as one JSON line; exclusive |
+| `--walsy-strict` | off | degenerate carve → exit 3 |
+| `--walsy-verdict` | off | one JSON line instead of progress |
+| `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; adds `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` to `specs.json` |
+| `--walsy-view` | off | `check.png` as a 2×2 four-up page instead of the isometric preview; needs `--walsy-preview` |
+| `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
+| `--walsy-svg PATH` | — | four carved views as one SVG |
+
+Presets: `apple` `banana` `grape` `koltuk` `orange` `pear` `sandalye` `sword`.
+`walsy-cli` modes: bare/`-h`/`--help`, `--walsy-flags`, `--walsy-shape-spec`,
+`--walsy-gates`, `--walsy-verify`, `--walsy-inspect <strip.png>`,
+`--walsy-pipeline <preset> --walsy-autorun <dir>`. Mode names are matched in
+full. `views_to_slices` accepts unique flag prefixes; `walsy-cli` modes must be
+exact. `views_to_slices --version` / `-V` prints `views_to_slices 0.1.0`; that is
+the app binary's own line, separate from `walsy-cli`. `walsy-cli` has no version
+mode, and no raw grammar dump mode (the grammar is the `--walsy-shape-spec` text).
+
+## MCP tools (`rust/mcp`, stdio JSON-RPC 2.0, protocol `2024-11-05`)
+
+| Tool | Input | Output |
+| --- | --- | --- |
+| `walsy_carve` | `sheet`\|`compose`\|`shape`\|`shape_text`, `out`, any carve option | strip + `specs.json` (default `<stem>-specs.json`), optional preview/html/frames/normals/emissive |
+| `walsy_preview` | `sheet`, `out` | check sheet |
+| `walsy_viewer` | `sheet`, `out` | HTML viewer |
+| `walsy_lint` | `mode: "check"\|"verify"` | lint result |
+
+Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
+`WALSY_LINT`).
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | runtime error (unreadable input, unknown mode for `walsy-cli`, gate failure) |
+| 2 | usage error (missing positional, unknown flag or preset, out-of-range value) |
+| 3 | `--walsy-strict` refusal, stderr `ERR: strict: ...` |
+
+## Artifacts
+
+`<out>` strip; `<out>` base + `-frames.png`; preview / viewer / normals /
+emissive / svg paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
+`sliceHeight`, `sheet`, `top`, `side`, `front`, `back`, `strip`, `check`,
+`viewer`, plus `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` with
+`--walsy-mm-per-px`); `<stem>-sheet.png` for drawn sheets with `--walsy-spec`;
+`<dir>/slices.png|check.png|viewer.html` for `--walsy-autorun`; for
+`--walsy-autopipeline` also `<dir>/autopipeline-report.md`,
+`<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`,
+`tests.log`.
+
+## Verify
+
+```sh
+cargo build --offline --release --manifest-path rust/cli/Cargo.toml
+rust/cli/target/release/walsy-cli --walsy-gates
+sh bench/run.sh                      # appends bench/results.jsonl
+```
+
+Env: `WALSY_ROOT`, `WALSY_CLI`, `WALSY_LINT`, `WALSY_CHROME`, `WALSY_STEP_TIMEOUT_MS`
+(default 1800000), `CARGO_TARGET_DIR` (default `<root>/env/walsy-cli-target`).
+
+## Files
+
+`README.md` (human), `ROADMAP.md` (open work), `bench/` (wall bench),
+`references/cli.md`, `references/engines.md`, `references/walsy_shape.gbnf`,
+`examples/`, `tests/global/` (HTML harnesses), `bench/run.sh`.
+
+my linkedin: https://www.linkedin.com/in/kerem-urhan-225870436/
+github star me: https://github.com/walsykerem/walsy-3d
