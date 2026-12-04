@@ -1842,6 +1842,46 @@ mod tests {
     }
 
     #[test]
+    fn shape_spec_draws_circle_and_ellipse_with_fill_and_edge() {
+        let path = std::env::temp_dir().join(format!("walsy-shape-round-{}.shape", std::process::id()));
+        for spec in [
+            "circle 6,6 4 fill=#ff0000 edge=#0000ff",
+            "ellipse 6,6 5 3 fill=#ff0000 edge=#0000ff",
+        ] {
+            std::fs::write(
+                &path,
+                format!(
+                    "view 12 12\n{spec}\nview 12 12\nrect 2,2 8,8 fill=#00ff00\nview 12 12\nrect 2,2 8,8 fill=#00ff00\nview 12 12\nrect 2,2 8,8 fill=#00ff00\n"
+                ),
+            )
+            .unwrap();
+            let (w, h, px) = shape(path.to_str().unwrap()).unwrap();
+            assert_eq!((w, h), (192, 12));
+            let view = &px[..12 * w];
+            assert!(view.contains(&[255, 0, 0, 255]), "{spec}: no fill");
+            assert!(view.contains(&[0, 0, 255, 255]), "{spec}: no edge");
+            assert_eq!(px[0], WHITE, "{spec}: shape leaked into the corner");
+        }
+        let one = "view 12 12\n{body}\nview 12 12\nrect 2,2 8,8 fill=#00ff00\nview 12 12\nrect 2,2 8,8 fill=#00ff00\nview 12 12\nrect 2,2 8,8 fill=#00ff00\n";
+        std::fs::write(&path, one.replace("{body}", "circle 6,6 fill=#ff0000")).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("circle needs a radius");
+        assert!(
+            err.contains("circle needs a centre point plus 1 radius value"),
+            "unexpected: {err}"
+        );
+        std::fs::write(&path, one.replace("{body}", "circle 6,6 0 fill=#ff0000")).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("radius must be positive");
+        assert!(err.contains("radius needs > 0"), "unexpected: {err}");
+        std::fs::write(&path, one.replace("{body}", "ellipse 6,6 5 3")).unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("ellipse needs fill");
+        assert!(
+            err.contains("ellipse needs fill=#rrggbb"),
+            "unexpected: {err}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn shape_parser_edge_cases_and_errors() {
         let path = std::env::temp_dir().join(format!("walsy-shape-edge-{}.shape", std::process::id()));
         // inline comments are stripped
