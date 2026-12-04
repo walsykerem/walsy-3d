@@ -103,7 +103,7 @@ Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 ## Artifacts
 
 `<out>` strip; `<out>` base + `-frames.png`; preview / viewer / normals /
-emissive / svg paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
+emissive / svg / export / turntable paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
 `sliceHeight`, `sheet`, `top`, `side`, `front`, `back`, `strip`, `check`,
 `viewer`, plus `mmPerPx`, `sliceWidthMm`, `sliceHeightMm`, always
 written and scaled by `--walsy-mm-per-px`); `<stem>-sheet.png` for drawn sheets with `--walsy-spec`;

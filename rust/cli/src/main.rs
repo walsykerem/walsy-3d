@@ -177,7 +177,7 @@ fn safe_target_dir(path: &Path, workspace: &Path) -> Result<(), String> {
 fn run(label: &str, command: Command) -> Result<u128, String> {
     let started = Instant::now();
     let limit = step_timeout();
-    let (status, out, err) = bounded(command, limit).map_err(|e| format!("{label}: {e}"))?;
+    let (status, out, err) = bounded(command, limit, Stdio::null()).map_err(|e| format!("{label}: {e}"))?;
     let elapsed = started.elapsed().as_micros();
     if !status.success() {
         let tail = |text: &str| text.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
@@ -207,13 +207,16 @@ fn step_timeout() -> Duration {
 /// Spawn and reap under a deadline. Pipes are drained by threads so a child that
 /// writes more than the 64 KiB buffer cannot stall into a bogus timeout, and a
 /// grandchild that keeps the pipe open only costs a short grace on teardown.
-fn bounded(mut command: Command, limit: Duration) -> Result<(ExitStatus, String, String), String> {
-    // Never inherit the caller's stdin: a helper that reads it would block on the
-    // operator's TTY until the step deadline. Own process group so the deadline kill
-    // reaches cargo->rustc and Chrome->renderer grandchildren holding the pipes.
-    command
-        .stdin(Stdio::null())
-        .process_group(0);
+fn bounded(
+    mut command: Command,
+    limit: Duration,
+    stdin: Stdio,
+) -> Result<(ExitStatus, String, String), String> {
+    // Gate helpers pin stdin to null so a stray read cannot block on the TTY;
+    // mesh inherits it because its documented `-` mode reads a JSON spec.
+    // Own process group so the deadline kill reaches cargo->rustc and
+    // Chrome->renderer grandchildren holding the pipes.
+    command.stdin(stdin).process_group(0);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -397,7 +400,7 @@ fn a6_chrome(
         .arg(a6_file_url(&harness));
     // Nothing may hang the gate: a stalled renderer is killed at Chrome's limit.
     let (_, dom, err) =
-        bounded(command, CHROME_LIMIT).map_err(|e| format!("chrome spawn failed: {e}"))?;
+        bounded(command, CHROME_LIMIT, Stdio::null()).map_err(|e| format!("chrome spawn failed: {e}"))?;
     dom.split_once("<pre id=\"result\">")
         .and_then(|(_, rest)| rest.split_once("</pre>"))
         .map(|(json, _)| json.to_string())
@@ -609,8 +612,21 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
     Ok((preset, dir))
 }
 
+/// Helper processes run from the workspace root, so a caller's relative path
+/// must be resolved against the caller's cwd before it is forwarded.
+fn caller_path(path: &str) -> Result<PathBuf, String> {
+    if Path::new(path).is_absolute() {
+        Ok(PathBuf::from(path))
+    } else {
+        Ok(env::current_dir()
+            .map_err(|e| format!("cwd: {e}"))?
+            .join(path))
+    }
+}
+
 fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
     let (preset, dir) = pipeline_args(rest)?;
+    let dir = caller_path(&dir)?;
     let app = helper(
         workspace,
         "WALSY_CLI",
@@ -619,13 +635,16 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
     )?;
     let mut command = Command::new(app);
     command
-        .args(["--walsy-autopipeline", &preset, "--walsy-autorun", &dir])
+        .arg("--walsy-autopipeline")
+        .arg(&preset)
+        .arg("--walsy-autorun")
+        .arg(&dir)
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
     run("autopipeline", command)?;
     println!(
         "report -> {}",
-        Path::new(&dir).join("autopipeline-report.md").display()
+        dir.join("autopipeline-report.md").display()
     );
     Ok(())
 }
@@ -648,15 +667,7 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         "env/skill-builds/app/target/release/views_to_slices",
         "rust/app/target/release/views_to_slices",
     )?;
-    // The helper runs from the workspace root, so a caller's relative path must be
-    // resolved against the caller's cwd or it names a file that is not there.
-    let resolved = if Path::new(path).is_absolute() {
-        PathBuf::from(path)
-    } else {
-        std::env::current_dir()
-            .map_err(|e| format!("inspect: cwd: {e}"))?
-            .join(path)
-    };
+    let resolved = caller_path(path)?;
     let mut command = Command::new(app);
     command
         .arg("--walsy-inspect")
@@ -664,7 +675,8 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
     // The JSON line is the result: forwarding it is the whole mode.
-    let (status, out, err) = bounded(command, step_timeout()).map_err(|e| format!("inspect: {e}"))?;
+    let (status, out, err) =
+        bounded(command, step_timeout(), Stdio::null()).map_err(|e| format!("inspect: {e}"))?;
     print!("{out}");
     if !status.success() {
         return Err(format!("inspect: exit {}; {err}", status.code().unwrap_or(-1)));
@@ -673,6 +685,13 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
 }
 
 fn mesh(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
+    let rest = match rest.first().map(String::as_str) {
+        Some("--") => &rest[1..],
+        _ => rest,
+    };
+    let [spec] = rest else {
+        return Err("usage: --walsy-mesh <json|->".into());
+    };
     let app = helper(
         workspace,
         "WALSY_CLI",
@@ -680,12 +699,10 @@ fn mesh(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> 
         "rust/app/target/release/views_to_slices",
     )?;
     let mut cmd = Command::new(app);
-    cmd.arg("--walsy-mesh");
-    for arg in rest {
-        cmd.arg(arg);
-    }
+    cmd.arg("--walsy-mesh").arg(spec);
     cmd.env("CARGO_TARGET_DIR", target).current_dir(workspace);
-    let (status, out, err) = bounded(cmd, step_timeout()).map_err(|e| format!("mesh: {e}"))?;
+    let (status, out, err) =
+        bounded(cmd, step_timeout(), Stdio::inherit()).map_err(|e| format!("mesh: {e}"))?;
     print!("{out}");
     if !status.success() {
         return Err(format!("mesh: exit {}; {err}", status.code().unwrap_or(-1)));
@@ -720,7 +737,12 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = env::args().skip(1).collect();
+    // Lossy decoding keeps an invalid argv byte from panicking before dispatch;
+    // the app reports the replacement character as a normal argument error.
+    let argv: Vec<String> = env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     // Version answers without a checkout, a helper or a mode.
     if let Some(arg) = argv.first() {
         if matches!(arg.as_str(), "--version" | "-V" | "version") {
@@ -736,12 +758,22 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mode = match mode_of(argv.first().map(String::as_str)) {
+    let first = argv.first().map(String::as_str).unwrap_or("--walsy-flags");
+    let (flag, inline) = first.split_once('=').unwrap_or((first, ""));
+    let mode = match mode_of(Some(flag)) {
         Ok(mode) => mode,
         Err(message) => {
             eprintln!("walsy-cli: {message}");
             return ExitCode::from(2);
         }
+    };
+    // The app accepts `--flag=value`; the CLI must hand that value to the mode.
+    let rest: Vec<String> = if inline.is_empty() {
+        argv[1..].to_vec()
+    } else {
+        std::iter::once(inline.to_owned())
+            .chain(argv[1..].iter().cloned())
+            .collect()
     };
     let result = match mode {
         Mode::Flags => {
@@ -754,9 +786,9 @@ fn main() -> ExitCode {
         }
         Mode::Gates => gates(&workspace, &target),
         Mode::Verify => verify(&workspace, &target),
-        Mode::Inspect => inspect(&workspace, &target, &argv[1..]),
-        Mode::Mesh => mesh(&workspace, &target, &argv[1..]),
-        Mode::Pipeline => pipeline(&workspace, &target, &argv[1..]),
+        Mode::Inspect => inspect(&workspace, &target, &rest),
+        Mode::Mesh => mesh(&workspace, &target, &rest),
+        Mode::Pipeline => pipeline(&workspace, &target, &rest),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

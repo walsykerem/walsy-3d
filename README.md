@@ -85,7 +85,7 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | `--walsy-emissive PATH` | — | write an emissive-mask PNG of the carve |
 | `--walsy-spec PATH` | — | write `specs.json` and, beside the strip, the drawn `<stem>-sheet.png` |
 | `--walsy-frames N` | — | write `<out>-frames.png` with N yaw steps, 1–32 |
-| `--walsy-inspect PATH` | — | read a strip back as one JSON line; conflicts with every other flag |
+| `--walsy-inspect PATH` | — | read a PNG or an OBJ/STL/GLB mesh back as one JSON line; conflicts with every other flag |
 | `--walsy-mesh <json|->` | — | evaluate one mesh3d JSON spec (or stdin) and print one JSON line; conflicts with every other flag |
 | `--walsy-strict` | off | refuse a degenerate carve with exit 3 |
 | `--walsy-verdict` | off | print one line of JSON instead of human progress lines |
@@ -152,6 +152,8 @@ Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 | `<stem>-sheet.png` | drawn sheet for `--walsy-compose` / `--walsy-shape` when `--walsy-spec` is set |
 | `<dir>/slices.png`, `check.png`, `viewer.html` | `--walsy-autorun DIR` |
 | svg path | `--walsy-svg` |
+| export path | `--walsy-export` |
+| turntable path | `--walsy-turntable` |
 | `<dir>/autopipeline-report.md`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log` | `--walsy-autopipeline` |
 
 `specs.json` keys: `title`, `slices`, `sliceWidth`, `sliceHeight`, `sheet`, `top`,

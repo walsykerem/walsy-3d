@@ -1537,6 +1537,9 @@ pub fn walsy_decimate(mesh: &PolyMesh, cell: f64) -> PolyMesh {
 
 pub fn walsy_translate(mesh: &PolyMesh, delta: Vec3) -> PolyMesh {
     let mut out = mesh.clone();
+    if delta == Vec3::ZERO {
+        return out;
+    }
     for v in &mut out.verts {
         *v = v.add(delta);
     }
@@ -1546,6 +1549,9 @@ pub fn walsy_translate(mesh: &PolyMesh, delta: Vec3) -> PolyMesh {
 /// Rotate around Z by `angle` scaled by normalized Z height.
 pub fn walsy_twist(mesh: &PolyMesh, angle: f64) -> PolyMesh {
     let mut out = mesh.clone();
+    if angle.abs() <= 1e-12 {
+        return out;
+    }
     let Some(bb) = mesh.bounds() else {
         return out;
     };
@@ -1584,6 +1590,9 @@ pub fn walsy_bend(mesh: &PolyMesh, angle: f64) -> PolyMesh {
 /// Scale the two axes perpendicular to `axis` from 1 at the low end to `factor`.
 pub fn walsy_taper(mesh: &PolyMesh, axis: usize, factor: f64) -> PolyMesh {
     let mut out = mesh.clone();
+    if factor == 1.0 {
+        return out;
+    }
     let Some(bb) = mesh.bounds() else {
         return out;
     };

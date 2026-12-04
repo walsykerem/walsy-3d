@@ -16,7 +16,6 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 | `--walsy-shape-spec` | Print the embedded sheet-spec grammar (`references/walsy_shape.gbnf`) |
 | `--walsy-gbnf` | Print the same embedded grammar, byte-identical |
 | `--walsy-inspect <png-or-mesh>` | Read a PNG or an OBJ/STL/GLB mesh back as one JSON line (delegates to the app, which owns the decoders); does not carve |
-| `--walsy-mesh <json|->` | Evaluate one mesh3d JSON spec (or stdin) through the app and print one JSON report |
 | `--walsy-mesh <json|->` | Evaluate one mesh3d JSON spec (or stdin) through the app and print one JSON report; does not carve |
 | `--walsy-gates` | Run global tests + unit suites + lint check |
 | `--walsy-verify` | Run lint verify on a pinned, warm target |
@@ -24,7 +23,7 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 
 `--walsy-pipeline` requires `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
 
-`--walsy-gates` runs one `cargo test --offline -q --manifest-path rust/app/Cargo.toml` over the 27 targets in `TESTS` (in `rust/cli/src/main.rs`; 26 `global_*` files plus the `global` harness) in a scoped thread, overlapping `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's unit tests (9 unit + 4 dispatch integration tests), `scripts-rs --lib`, `app`/`mcp`/`lint-skill --bins` unit suites, `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control), and `lint check`. `--walsy-pipeline` runs the 26-target `PIPELINE_TESTS` subset. The app thread is joined last, so `lint check` may finish first; an app failure still fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
+`--walsy-gates` runs one `cargo test --offline -q --manifest-path rust/app/Cargo.toml` over the 27 targets in `TESTS` (in `rust/cli/src/main.rs`; 26 `global_*` files plus the `global` harness) in a scoped thread, overlapping `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's unit tests (12 unit + 15 dispatch integration tests), `scripts-rs --lib`, `app`/`mcp`/`lint-skill --bins` unit suites, `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control), and `lint check`. `--walsy-pipeline` runs the 26-target `PIPELINE_TESTS` subset. The app thread is joined last, so `lint check` may finish first; an app failure still fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
 
 `html_harnesses` needs a Chrome-family browser (`WALSY_CHROME`, or auto-detected on `PATH` / `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) and `node` for `global_t04_turntable` and `global_t12_viewer_keys`.
 

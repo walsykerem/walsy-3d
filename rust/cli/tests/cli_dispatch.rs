@@ -1,6 +1,9 @@
+use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_walsy-cli"))
@@ -209,4 +212,137 @@ fn mesh_forwards_the_json_spec_to_the_app() {
         text.contains("ARGV:--walsy-mesh {\"op\":\"box\"}"),
         "stdout was {text:?}"
     );
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("walsy-cli-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    // The OS reports the canonical path; macOS /var is a symlink to /private/var.
+    fs::canonicalize(&dir).expect("canonical temp dir")
+}
+
+fn stub(dir: &Path, script: &str) -> PathBuf {
+    let helper = dir.join("views_to_slices");
+    fs::write(&helper, script).expect("helper");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("exec bit");
+    helper
+}
+
+#[test]
+fn mesh_forwards_stdin_when_spec_is_dash() {
+    let dir = scratch("mesh-stdin");
+    let helper = stub(&dir, "#!/bin/sh\ncat\n");
+    let mut child = cli()
+        .args(["--walsy-mesh", "-"])
+        .env("WALSY_CLI", &helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn walsy-cli");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(br#"{"op":"box"}"#)
+        .expect("write spec");
+    let out = child.wait_with_output().expect("wait walsy-cli");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "exit {:?}; stderr {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), r#"{"op":"box"}"#);
+}
+
+#[test]
+fn pipeline_resolves_relative_dir_against_caller_cwd() {
+    let workspace = scratch("pipeline-workspace");
+    let caller = workspace.join("caller");
+    fs::create_dir_all(&caller).expect("caller cwd");
+    let helper = stub(&workspace, "#!/bin/sh\nprintf 'ARGV:%s\\n' \"$*\"\n");
+    let out = cli()
+        .args(["--walsy-pipeline", "koltuk", "--walsy-autorun", "run"])
+        .env("WALSY_CLI", &helper)
+        .env("WALSY_ROOT", &workspace)
+        .current_dir(&caller)
+        .output()
+        .expect("run walsy-cli");
+    let _ = fs::remove_dir_all(&workspace);
+    assert!(
+        out.status.success(),
+        "exit {:?}; stderr {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(&format!(
+            "report -> {}",
+            caller.join("run").join("autopipeline-report.md").display()
+        )),
+        "stdout was {text:?}"
+    );
+}
+
+#[test]
+fn equals_forms_reach_the_helper() {
+    let dir = scratch("equals");
+    let helper = stub(&dir, "#!/bin/sh\nprintf 'ARGV:%s\\n' \"$*\"\n");
+    let inspect = cli()
+        .arg("--walsy-inspect=strip.png")
+        .env("WALSY_CLI", &helper)
+        .current_dir(&dir)
+        .output()
+        .expect("run inspect");
+    assert!(inspect.status.success(), "exit {:?}", inspect.status);
+    let text = String::from_utf8_lossy(&inspect.stdout);
+    assert!(
+        text.contains(&format!("ARGV:--walsy-inspect {}", dir.join("strip.png").display())),
+        "stdout was {text:?}"
+    );
+    let mesh = cli()
+        .arg(r#"--walsy-mesh={"op":"box"}"#)
+        .env("WALSY_CLI", &helper)
+        .output()
+        .expect("run mesh");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        mesh.status.success(),
+        "exit {:?}; stderr {}",
+        mesh.status,
+        String::from_utf8_lossy(&mesh.stderr)
+    );
+    let text = String::from_utf8_lossy(&mesh.stdout);
+    assert!(
+        text.contains(r#"ARGV:--walsy-mesh {"op":"box"}"#),
+        "stdout was {text:?}"
+    );
+}
+
+#[test]
+fn invalid_utf8_argument_does_not_panic() {
+    let out = cli()
+        .arg(OsString::from_vec(vec![0xff]))
+        .output()
+        .expect("run walsy-cli");
+    assert_ne!(out.status.code(), Some(101), "the CLI must not panic");
+    assert!(!out.status.success(), "a bad mode must not exit 0");
+}
+
+#[test]
+fn mesh_requires_a_spec_before_resolving_the_helper() {
+    let out = cli()
+        .arg("--walsy-mesh")
+        .env("WALSY_CLI", "/nonexistent/helper")
+        .output()
+        .expect("run walsy-cli");
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("usage: --walsy-mesh <json|->"), "stderr was {text:?}");
+    assert!(!text.contains("WALSY_CLI is set"), "stderr was {text:?}");
 }
