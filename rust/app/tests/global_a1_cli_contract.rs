@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn run(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_views_to_slices"))
@@ -236,4 +237,170 @@ fn skill_documented_flags_are_accepted_by_some_binary() {
     assert!(!known.iter().any(|k| k == "--walsy-nope"));
     assert!(documented.iter().any(|f| f == "--walsy-slices"));
     assert!(documented.iter().any(|f| f == "--walsy-gates"));
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "walsy-a1-flags-{tag}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn as_str(path: &Path) -> &str {
+    path.to_str().expect("utf8 path")
+}
+
+fn png_size(path: &Path) -> (u32, u32) {
+    let bytes = fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    assert!(
+        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "{}: not a PNG",
+        path.display()
+    );
+    let width = u32::from_be_bytes(bytes[16..20].try_into().expect("png width"));
+    let height = u32::from_be_bytes(bytes[20..24].try_into().expect("png height"));
+    (width, height)
+}
+
+#[test]
+fn svg_flag_writes_real_vector_output() {
+    let dir = temp_dir("svg");
+    let out = dir.join("slices.png");
+    let svg = dir.join("views.svg");
+    let result = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&out),
+        "--walsy-svg",
+        as_str(&svg),
+    ]);
+    assert!(result.status.success(), "{}", output_text(&result));
+    assert!(out.is_file(), "strip missing next to SVG");
+    let text = fs::read_to_string(&svg).expect("read svg");
+    assert!(text.starts_with("<svg "), "svg does not open with <svg>: {text:.80}");
+    assert!(text.contains("<rect "), "svg carries no carved rects");
+    assert_eq!(text.matches("</svg>").count(), 1, "svg not closed once");
+    assert!(
+        fs::metadata(&svg).expect("svg metadata").len() > 1000,
+        "svg is a stub"
+    );
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn view_and_size_flags_write_four_up_sheet_at_requested_cell_size() {
+    let dir = temp_dir("view");
+    let out = dir.join("slices.png");
+    let check = dir.join("check.png");
+    let result = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&out),
+        "--walsy-preview",
+        as_str(&check),
+        "--walsy-view",
+        "--walsy-size",
+        "96",
+    ]);
+    assert!(result.status.success(), "{}", output_text(&result));
+    assert_eq!(png_size(&check), (192, 192), "four-up cell edge not honoured");
+
+    // Negative control: --walsy-view without --walsy-preview is rejected, not ignored.
+    let bad = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&dir.join("n.png")),
+        "--walsy-view",
+    ]);
+    assert!(!bad.status.success(), "view without preview should fail");
+    assert!(
+        output_text(&bad).contains("requires --walsy-preview"),
+        "{:?}",
+        output_text(&bad)
+    );
+
+    // Out-of-range cell edge is rejected at the boundary the help advertises.
+    let bad = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&dir.join("m.png")),
+        "--walsy-preview",
+        as_str(&dir.join("m-check.png")),
+        "--walsy-view",
+        "--walsy-size",
+        "63",
+    ]);
+    assert!(!bad.status.success(), "size 63 should fail");
+    assert!(output_text(&bad).contains("out of range"), "{:?}", output_text(&bad));
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn mm_per_px_flag_scales_spec_measurements() {
+    let dir = temp_dir("mm");
+    let out = dir.join("slices.png");
+    let spec = dir.join("specs.json");
+    let result = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&out),
+        "--walsy-spec",
+        as_str(&spec),
+        "--walsy-mm-per-px",
+        "2.5",
+    ]);
+    assert!(result.status.success(), "{}", output_text(&result));
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&spec).expect("read spec")).expect("spec json");
+    assert_eq!(value["mmPerPx"].as_f64(), Some(2.5));
+    let height = value["sliceHeight"].as_f64().expect("sliceHeight");
+    let expected = (height * 2.5 * 1000.0).round() / 1000.0;
+    assert_eq!(value["sliceHeightMm"].as_f64(), Some(expected));
+    assert_eq!(
+        value["sliceWidthMm"].as_f64(),
+        Some((value["sliceWidth"].as_f64().expect("sliceWidth") * 2.5 * 1000.0).round() / 1000.0)
+    );
+
+    // Negative control: the default run records 1.0, so the flag actually reaches output.
+    let default_spec = dir.join("default.json");
+    let default = run(&[
+        "--walsy-compose",
+        "apple",
+        as_str(&dir.join("default.png")),
+        "--walsy-spec",
+        as_str(&default_spec),
+    ]);
+    assert!(default.status.success(), "{}", output_text(&default));
+    let default_value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&default_spec).expect("read default spec"))
+            .expect("default json");
+    assert_eq!(default_value["mmPerPx"].as_f64(), Some(1.0));
+    assert_ne!(default_value["sliceHeightMm"], value["sliceHeightMm"]);
+    fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn autorun_flag_writes_slices_check_and_viewer() {
+    let dir = temp_dir("autorun");
+    let out = dir.join("run");
+    let result = run(&["--walsy-compose", "apple", "--walsy-autorun", as_str(&out)]);
+    assert!(result.status.success(), "{}", output_text(&result));
+    for name in ["slices.png", "check.png", "viewer.html"] {
+        let path = out.join(name);
+        let len = fs::metadata(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .len();
+        assert!(len > 0, "{} is empty", path.display());
+    }
+    png_size(&out.join("slices.png"));
+    png_size(&out.join("check.png"));
+    let viewer = fs::read_to_string(out.join("viewer.html")).expect("read viewer");
+    assert!(viewer.contains("const EMBEDDED = "), "viewer has no embedded payload");
+    fs::remove_dir_all(&dir).expect("cleanup");
 }
