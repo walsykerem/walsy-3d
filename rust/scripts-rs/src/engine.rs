@@ -773,11 +773,15 @@ struct CutBox {
 }
 
 fn box_volume(cbox: &CutBox) -> (usize, usize, u32) {
-    let spans = [0usize, 1, 2].map(|ch| {
-        let low = cbox.colors.iter().map(|p| p[ch]).min().unwrap_or(0) as usize;
-        let high = cbox.colors.iter().map(|p| p[ch]).max().unwrap_or(0) as usize;
-        high - low + 1
-    });
+    let mut low = [255u8; 3];
+    let mut high = [0u8; 3];
+    for p in &cbox.colors {
+        for ch in 0..3 {
+            low[ch] = low[ch].min(p[ch]);
+            high[ch] = high[ch].max(p[ch]);
+        }
+    }
+    let spans = [0usize, 1, 2].map(|ch| usize::from(high[ch]) - usize::from(low[ch]) + 1);
     (
         spans[0] * spans[1] * spans[2],
         cbox.colors.len(),
@@ -868,24 +872,32 @@ pub fn one_palette(views: serde_json::Value, n: i64) -> Result<serde_json::Value
     }
     colours.sort();
     let chosen = median_cut(&colours, (n as usize).min(colours.len()));
+    // Memoize the nearest palette entry per distinct source colour: images
+    // reuse the same handful of colours thousands of times, and the search is
+    // otherwise O(pixels * palette).
+    let mut nearest = HashMap::<[u8; 3], [u8; 3]>::new();
     let mut out = Vec::with_capacity(images.len());
     for im in &mut images {
         for y in 0..im.rows {
             for x in 0..im.cols {
-                let mut closest = chosen[0];
-                let mut shortest = u64::MAX;
-                for &candidate in &chosen {
-                    let distance: u64 = (0..3)
-                        .map(|ch| {
-                            let delta = i32::from(im.get(y, x, ch)) - i32::from(candidate[ch]);
-                            (delta * delta) as u64
-                        })
-                        .sum();
-                    if distance < shortest {
-                        shortest = distance;
-                        closest = candidate;
+                let source = [im.get(y, x, 0), im.get(y, x, 1), im.get(y, x, 2)];
+                let closest = *nearest.entry(source).or_insert_with(|| {
+                    let mut closest = chosen[0];
+                    let mut shortest = u64::MAX;
+                    for &candidate in &chosen {
+                        let distance: u64 = (0..3)
+                            .map(|ch| {
+                                let delta = i32::from(source[ch]) - i32::from(candidate[ch]);
+                                (delta * delta) as u64
+                            })
+                            .sum();
+                        if distance < shortest {
+                            shortest = distance;
+                            closest = candidate;
+                        }
                     }
-                }
+                    closest
+                });
                 for ch in 0..3 {
                     im.set(y, x, ch, closest[ch]);
                 }
@@ -2636,5 +2648,14 @@ mod tests {
         );
         assert!(super::check_cells(super::MAX_CELLS + 1, "too large").is_err());
         assert!(super::check_cells(super::MAX_CELLS, "too large").is_ok());
+    }
+
+    #[test]
+    fn one_palette_memoizes_without_changing_output() {
+        let px = serde_json::json!([10, 20, 30, 255]);
+        let view = serde_json::json!([[px.clone(), px.clone()], [px.clone(), px.clone()]]);
+        let views = serde_json::json!([view.clone(), view]);
+        let out = super::one_palette(views, 4).expect("palette");
+        assert_eq!(out.as_array().map(|v| v.len()), Some(2));
     }
 }

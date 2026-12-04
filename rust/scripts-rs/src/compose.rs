@@ -179,9 +179,10 @@ pub fn shape(path: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     // Paint budget per block, in vertices multiplied by the block's pixels.
     let mut weights: Vec<usize> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
+        // `//` starts a comment that runs to end of line (full-line or trailing).
         let line = raw.trim();
-        let line = match line.strip_prefix("//") {
-            Some(_) => continue,
+        let line = match line.find("//") {
+            Some(idx) => line[..idx].trim(),
             None => line,
         };
         if line.is_empty() {
@@ -1838,5 +1839,60 @@ mod tests {
         )
         .unwrap();
         shape(path.to_str().unwrap()).expect("a far line clips instead of overflowing");
+    }
+
+    #[test]
+    fn shape_parser_edge_cases_and_errors() {
+        let path = std::env::temp_dir().join(format!("walsy-shape-edge-{}.shape", std::process::id()));
+        // inline comments are stripped
+        std::fs::write(
+            &path,
+            "view 10 10 // top\nrect 1,1 8,8 fill=#ff0000 // red\nview 10 10\nrect 2,2 7,7 fill=#00ff00\nview 10 10\nrect 2,2 7,7 fill=#0000ff\nview 10 10\nrect 2,2 7,7 fill=#ffff00\n",
+        )
+        .unwrap();
+        let (w, _, _) = shape(path.to_str().unwrap()).unwrap();
+        assert_eq!(w, 10 + 10 + 10 + 10 + 3 * 48);
+
+        // bad point
+        std::fs::write(&path, "view 10 10\npoly 1, 2,3 4,5 6,7 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("bad point");
+        assert!(err.contains("bad point"), "unexpected: {err}");
+
+        // bad colour
+        std::fs::write(&path, "view 10 10\nrect 1,1 8,8 fill=#zzzzzz\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("bad colour");
+        assert!(err.contains("bad colour"), "unexpected: {err}");
+
+        // unknown attribute
+        std::fs::write(&path, "view 10 10\nrect 1,1 8,8 fill=#ff0000 foo=bar\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("unknown attr");
+        assert!(err.contains("unknown attribute 'foo'"), "unexpected: {err}");
+
+        // poly too few points
+        std::fs::write(&path, "view 10 10\npoly 1,1 2,2 fill=#ffffff\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("few points");
+        assert!(err.contains("poly needs at least 3 points"), "unexpected: {err}");
+
+        // line missing stroke
+        std::fs::write(&path, "view 10 10\nline 1,1 8,8\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("no stroke");
+        assert!(err.contains("line needs stroke=#rrggbb"), "unexpected: {err}");
+
+        // rect missing fill
+        std::fs::write(&path, "view 10 10\nrect 1,1 8,8 edge=#ff0000\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("no fill");
+        assert!(err.contains("rect needs fill=#rrggbb"), "unexpected: {err}");
+
+        // view bounds
+        std::fs::write(&path, "view 0 10\nview 10 10\nview 10 10\nview 10 10\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("zero width");
+        assert!(err.contains("view needs width 1..=4096"), "unexpected: {err}");
+
+        // five views
+        std::fs::write(&path, "view 10 10\nview 10 10\nview 10 10\nview 10 10\nview 10 10\n").unwrap();
+        let err = shape(path.to_str().unwrap()).expect_err("five views");
+        assert!(err.contains("more than 4 view blocks"), "unexpected: {err}");
+
+        let _ = std::fs::remove_file(&path);
     }
 }

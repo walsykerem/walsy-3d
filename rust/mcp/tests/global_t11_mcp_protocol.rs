@@ -441,9 +441,286 @@ fn global_t11_oversized_image_is_omitted_from_the_text_block() {
 
 #[cfg(unix)]
 #[test]
+fn global_t11_walsy_viewer_writes_html_text_without_an_image_block() {
+    let dir = scratch_dir("viewer");
+    let out = dir.join("viewer.html");
+    std::fs::write(&out, b"<html></html>").expect("seed viewer");
+    let log = dir.join("argv.txt");
+    let cli = stub(&dir, "cli.sh", &format!("printf '%s\\n' \"$@\" > {}", log.display()));
+    let replies = run_with_env(
+        &[call(1, "walsy_viewer", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    let content = replies[0]["result"]["content"].as_array().expect("content");
+    assert_eq!(content.len(), 1, "html is text only: {}", replies[0]);
+    assert_eq!(content[0]["type"], "text");
+    assert_eq!(
+        content[0]["text"],
+        json!(format!("viewer {} (13 bytes)", out.display()))
+    );
+    // The viewer is not a PNG, so the helper gets `--walsy-html <out> -- <sheet> <scratch>`.
+    let recorded = std::fs::read_to_string(&log).expect("argv log");
+    let argv: Vec<&str> = recorded.lines().collect();
+    assert_eq!(argv.len(), 5, "{argv:?}");
+    assert_eq!(argv[0], "--walsy-html");
+    assert_eq!(argv[1], out.to_str().expect("utf8 out"));
+    assert_eq!(argv[2], "--");
+    assert_eq!(argv[3], "in.png");
+    assert!(argv[4].ends_with("-viewer.png"), "{argv:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_viewer_missing_artifact_is_a_tool_error() {
+    let dir = scratch_dir("viewer-missing");
+    let cli = stub(&dir, "ok.sh", "exit 0");
+    let reply = run_with_env(
+        &[call(1, "walsy_viewer", json!({"sheet":"in.png","out":dir.join("gone.html")}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    assert_eq!(reply[0]["result"]["isError"], true, "{}", reply[0]);
+    assert!(text(&reply[0]).contains("missing artifact"), "{}", text(&reply[0]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn global_t11_viewer_and_preview_require_sheet_and_out() {
+    let replies = run_with_env(
+        &[
+            call(1, "walsy_viewer", json!({"sheet":"in.png"})),
+            call(2, "walsy_preview", json!({"out":"check.png"})),
+        ],
+        &[("WALSY_CLI", "/nonexistent/walsy")],
+    );
+    assert_eq!(replies[0]["error"]["code"], -32602, "{}", replies[0]);
+    assert!(replies[0]["error"]["message"].as_str().unwrap().contains("missing argument: out"));
+    assert_eq!(replies[1]["error"]["code"], -32602, "{}", replies[1]);
+    assert!(replies[1]["error"]["message"].as_str().unwrap().contains("missing argument: sheet"));
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_lint_check_and_verify_reach_the_helper() {
+    let dir = scratch_dir("lint-modes");
+    let log = dir.join("modes.txt");
+    let lint = stub(&dir, "lint.sh", &format!("printf '%s' \"$1\" >> {}", log.display()));
+    let replies = run_with_env(
+        &[call(1, "walsy_lint", json!({"mode":"check"})), call(2, "walsy_lint", json!({"mode":"verify"}))],
+        &[("WALSY_LINT", &lint)],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(text(&replies[0]), "lint check helper completed");
+    assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
+    assert_eq!(text(&replies[1]), "lint verify helper completed");
+    assert_eq!(std::fs::read_to_string(&log).expect("mode log"), "checkverify");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_lint_helper_failure_is_a_tool_error() {
+    let dir = scratch_dir("lint-fail");
+    let lint = stub(&dir, "lint.sh", "echo 'missing sheet' >&2; exit 1");
+    let reply = run_with_env(
+        &[call(1, "walsy_lint", json!({"mode":"verify"}))],
+        &[("WALSY_LINT", &lint)],
+    );
+    assert_eq!(reply[0]["result"]["isError"], true, "{}", reply[0]);
+    assert!(
+        text(&reply[0]).contains("lint verify helper failed: missing sheet"),
+        "{}",
+        text(&reply[0])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_empty_artifact_and_silent_lint_failure_are_errors() {
+    let dir = scratch_dir("empty");
+    let out = dir.join("empty.html");
+    std::fs::write(&out, b"").expect("seed empty artifact");
+    let cli = stub(&dir, "ok.sh", "exit 0");
+    let lint = stub(&dir, "quiet.sh", "exit 1");
+    let replies = run_with_env(
+        &[
+            call(1, "walsy_viewer", json!({"sheet":"in.png","out":out})),
+            call(2, "walsy_lint", json!({"mode":"verify"})),
+        ],
+        &[("WALSY_CLI", &cli), ("WALSY_LINT", &lint)],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true, "{}", replies[0]);
+    assert!(text(&replies[0]).contains("empty artifact"), "{}", text(&replies[0]));
+    assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
+    assert_eq!(text(&replies[1]), "lint verify helper failed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_carve_surfaces_verdict_and_slice_count_lines() {
+    let dir = scratch_dir("carve-summary");
+    let out = dir.join("strip.png");
+    for path in [
+        &out,
+        &dir.join("strip-check.png"),
+        &dir.join("strip-viewer.html"),
+        &dir.join("strip-specs.json"),
+    ] {
+        std::fs::write(path, b"x").expect("seed artifact");
+    }
+    let verdict = stub(&dir, "verdict.sh", "echo '{\"ok\":true,\"slices\":4}'");
+    let reply = run_with_env(
+        &[call(1, "walsy_carve", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &verdict)],
+    );
+    assert_eq!(reply[0]["result"]["isError"], false, "{}", reply[0]);
+    assert!(
+        text(&reply[0]).starts_with("{\"ok\":true,\"slices\":4}; strip "),
+        "{}",
+        text(&reply[0])
+    );
+
+    let counts = stub(&dir, "counts.sh", "echo '4 slices of 64 x 32 px'");
+    let reply = run_with_env(
+        &[call(2, "walsy_carve", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &counts)],
+    );
+    assert_eq!(reply[0]["result"]["isError"], false, "{}", reply[0]);
+    assert!(
+        text(&reply[0]).starts_with("4 slices of 64 x 32 px; strip "),
+        "{}",
+        text(&reply[0])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_tool_errors_carry_the_validation_reason() {
+    let dir = scratch_dir("tool-errors");
+    let out = dir.join("out.png");
+    std::fs::write(&out, b"x").expect("seed out");
+    let failing = stub(&dir, "fail.sh", "echo 'no sheet' >&2; exit 1");
+    let replies = run_with_env(
+        &[
+            call(1, "walsy_carve", json!({"compose":"apple","shape":"a.shape","out":"x"})),
+            call(2, "walsy_carve", json!({"out":"x"})),
+            call(3, "walsy_lint", json!({"mode":"frobnicate"})),
+            call(4, "walsy_preview", json!({"sheet":"in.png","out":out})),
+        ],
+        &[("WALSY_CLI", &failing), ("WALSY_LINT", "/nonexistent/lint")],
+    );
+    assert_eq!(replies[0]["result"]["isError"], true, "{}", replies[0]);
+    assert!(
+        text(&replies[0]).contains("compose and shape both draw the sheet; pick one"),
+        "{}",
+        text(&replies[0])
+    );
+    assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
+    assert!(
+        text(&replies[1]).contains("missing argument: sheet (or shape/shape_text)"),
+        "{}",
+        text(&replies[1])
+    );
+    // The schema's enum stops an unknown mode before the helper runs.
+    assert_eq!(replies[2]["error"]["code"], -32602, "{}", replies[2]);
+    assert!(
+        replies[2]["error"]["message"].as_str().unwrap().contains("invalid mode: \"frobnicate\""),
+        "{}",
+        replies[2]
+    );
+    assert_eq!(replies[3]["result"]["isError"], true, "{}", replies[3]);
+    assert!(text(&replies[3]).contains("preview helper failed: no sheet"), "{}", text(&replies[3]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_carve_compose_and_shape_text_reach_the_helper() {
+    let dir = scratch_dir("carve-draw");
+    let flag_log = dir.join("argv.txt");
+    let stdin_log = dir.join("stdin.txt");
+    let cli = stub(
+        &dir,
+        "cli.sh",
+        &format!(
+            "printf '%s\\n' \"$@\" > {}; cat > {}",
+            flag_log.display(),
+            stdin_log.display()
+        ),
+    );
+    let out = dir.join("out.png");
+    let check = dir.join("out-check.png");
+    let viewer = dir.join("out-viewer.html");
+    let spec = dir.join("out-specs.json");
+    for path in [&out, &check, &viewer, &spec] {
+        std::fs::write(path, b"x").expect("seed artifact");
+    }
+    let replies = run_with_env(
+        &[call(1, "walsy_carve", json!({"sheet":"-","out":out,"compose":"apple"}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    let argv: Vec<String> = std::fs::read_to_string(&flag_log)
+        .expect("argv log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        argv,
+        [
+            "--walsy-compose",
+            "apple",
+            "--walsy-preview",
+            check.to_str().expect("utf8 check"),
+            "--walsy-html",
+            viewer.to_str().expect("utf8 viewer"),
+            "--walsy-spec",
+            spec.to_str().expect("utf8 spec"),
+            "--walsy-verdict",
+            "--",
+            out.to_str().expect("utf8 out"),
+        ]
+    );
+    assert_eq!(std::fs::read_to_string(&stdin_log).expect("stdin log"), "");
+
+    // shape_text goes over the helper's stdin as `--walsy-shape -`.
+    let shape_out = dir.join("shape.png");
+    for path in [
+        &shape_out,
+        &dir.join("shape-check.png"),
+        &dir.join("shape-viewer.html"),
+        &dir.join("shape-specs.json"),
+    ] {
+        std::fs::write(path, b"x").expect("seed shape artifact");
+    }
+    let shape = "view 8 8\n";
+    let replies = run_with_env(
+        &[call(2, "walsy_carve", json!({"shape_text":shape,"out":shape_out}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    let argv: Vec<String> = std::fs::read_to_string(&flag_log)
+        .expect("argv log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(argv[0], "--walsy-shape");
+    assert_eq!(argv[1], "-");
+    assert_eq!(argv[argv.len() - 2], "--");
+    assert_eq!(argv[argv.len() - 1], shape_out.to_str().expect("utf8 shape out"));
+    assert_eq!(std::fs::read_to_string(&stdin_log).expect("stdin log"), shape);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
 fn global_t11_log_appends_one_jsonl_record_per_call() {
     let dir = scratch_dir("log");
-    let log = dir.join("nested").join("calls.jsonl");
+    let log = dir.join("calls.jsonl");
     let lint = stub(&dir, "lint.sh", "exit 0");
     let lines = vec![
         call(1, "walsy_lint", json!({"mode":"check"})),

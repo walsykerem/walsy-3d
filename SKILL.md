@@ -175,11 +175,11 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-normals` / `--walsy-emissive` / `--walsy-svg` | *(none)* | Save a matching 3D normal-map strip PNG / an auto-detected emissive-mask strip PNG / the four carved views as one SVG |
 | `--walsy-frames` / `--walsy-inspect` / `--walsy-strict` | *(none)* | `1..32` turn frames on one baseline beside `<out>` as `<stem>-frames.png`; inspect prints one JSON line about an existing PNG and does not carve; strict exits 3 when the strip is degenerate, thin or the views agree below 0.6 |
 | `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
-| `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
+| `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `frames_bytes`, `preview_bytes`, `viewer_bytes`, `svg_bytes`, `views`, `agreement`, `spec`, `mmPerPx`, `per_slice`, `warnings`, `files`) so a proven carve skips the vision check on `check.png` |
 | `--walsy-gbnf` | *(none)* | `walsy-cli --walsy-gbnf` prints the shipped sheet-spec grammar, the same bytes as `--walsy-shape-spec` |
 | `--version` / `-V` / `version` | *(none)* | `walsy-cli` prints `walsy-cli <crate version>` and exits 0 before any mode |
 
-Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code. `viewer.html` ships pointer drag orbit plus core controls: angle, squash, spacing, scale, slices, time, sun, light, shadow, outline, load PNG, 16-angle export, slice scan, exploded view and keyboard. Nothing else. Payload keys are `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back`.
+Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code. `viewer.html` ships pointer drag plus core controls: angle, squash, spacing, scale, slices, time, sun, light, shadow, outline, load PNG, 16-angle export, slice scan, exploded view and keyboard. Nothing else. Payload keys are `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back`.
 
 ## Done when
 
@@ -250,11 +250,11 @@ Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes.
+Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes, and `walsy_carve`/`walsy_preview` also return the strip image inline.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |
-| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`; it writes `specs.json` beside the strip by default |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive`; it writes `specs.json` beside the strip by default |
 | `walsy_preview` | `{"sheet":"views.png","out":"check.png"}` | `preview check.png (N bytes)` |
 | `walsy_viewer` | `{"sheet":"views.png","out":"viewer.html"}` | `viewer viewer.html (N bytes)` |
 | `walsy_lint` | `{"mode":"check"}` or `{"mode":"verify"}` | `lint check helper completed` or `lint verify helper completed` |

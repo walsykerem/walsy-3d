@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 // The linter scans its own tree, so this file must never spell a banned word.
 // The scanner joins the letters of a word, so only a runtime separator hides them.
@@ -611,4 +612,117 @@ fn glued_binding_name_in_skill_md_fails() {
     let out = run(&format!("{}\n{}\n", VALID, ["py", "o3"].join(JOIN)));
     assert!(!out.status.success(), "{}", stdout(&out));
     assert!(stdout(&out).contains(&needle), "{}", stdout(&out));
+}
+
+fn write_file(root: &Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).expect("create parent dirs");
+    fs::write(&path, body).expect("write fixture file");
+}
+
+fn changed_only(root: &Path, target: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lint-skill"))
+        .args(["verify", "--changed-only"])
+        .env("WALSY_SKILL_DIR", root)
+        .env("CARGO_TARGET_DIR", target)
+        .output()
+        .expect("run lint-skill verify")
+}
+
+#[test]
+fn changed_only_skips_when_the_binary_outdates_every_source() {
+    let root = temp_skill_dir();
+    let target = temp_skill_dir();
+    write_file(&root, "SKILL.md", VALID);
+    write_file(
+        &root,
+        "rust/app/Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    );
+    write_file(&root, "rust/app/src/main.rs", "fn main() {}\n");
+    // Written last, so its timestamp cannot be older than any source above.
+    write_file(&target, "release/views_to_slices", "#!/bin/sh\nexit 0\n");
+    let out = changed_only(&root, &target);
+    let text = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&target);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert_eq!(text, "VERIFY SKIP unchanged\n", "{text}");
+}
+
+#[test]
+fn changed_only_does_not_skip_when_a_source_is_newer() {
+    let root = temp_skill_dir();
+    let target = temp_skill_dir();
+    write_file(&root, "SKILL.md", VALID);
+    // Invalid manifest: if the run is not skipped, cargo must fail fast instead
+    // of paying for a real build.
+    write_file(&root, "rust/app/Cargo.toml", "not a manifest\n");
+    write_file(&target, "release/views_to_slices", "#!/bin/sh\nexit 0\n");
+    // A coarse filesystem may stamp both writes to the same second, so wait.
+    std::thread::sleep(Duration::from_millis(1100));
+    write_file(&root, "rust/app/src/main.rs", "fn main() {}\n");
+    let out = changed_only(&root, &target);
+    let text = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&target);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(!text.contains("VERIFY SKIP"), "{text}");
+    assert!(text.contains("VERIFY FAIL build"), "{text}");
+}
+
+/// The real `walsy-cli`, from this run's target dir or a one-off offline build.
+fn real_cli() -> PathBuf {
+    if let Some(path) = std::env::var_os("WALSY_CLI_BIN").map(PathBuf::from) {
+        if path.is_file() {
+            return path;
+        }
+    }
+    let exe = std::env::current_exe().expect("test exe path");
+    let target = exe
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .expect("target dir above the test binary")
+        .to_path_buf();
+    for name in ["debug/walsy-cli", "release/walsy-cli"] {
+        let candidate = target.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/Cargo.toml");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(cargo)
+        .args(["build", "--offline", "-q", "--manifest-path"])
+        .arg(&manifest)
+        .env("CARGO_TARGET_DIR", &target)
+        .status()
+        .expect("run cargo to build walsy-cli");
+    assert!(status.success(), "walsy-cli build failed");
+    let built = target.join("debug/walsy-cli");
+    assert!(built.is_file(), "missing built {}", built.display());
+    built
+}
+
+#[test]
+fn verify_helper_that_is_not_a_file_fails_loudly() {
+    // A set-but-wrong override must stop before any build, so this stays cheap.
+    let dir = temp_skill_dir();
+    let out = Command::new(real_cli())
+        .arg("--walsy-verify")
+        .env("WALSY_ROOT", &dir)
+        .env("WALSY_LINT", &dir)
+        .output()
+        .expect("run walsy-cli");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains(&format!(
+            "WALSY_LINT is set but is not a file: {}",
+            dir.display()
+        )),
+        "{err}"
+    );
 }

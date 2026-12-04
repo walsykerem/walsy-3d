@@ -85,3 +85,103 @@ fn gates_mode_dispatches_and_reports_a_broken_workspace() {
         "stderr was {text:?}"
     );
 }
+
+#[test]
+fn pipeline_mode_needs_a_preset_and_an_autorun_dir() {
+    // Argument checking runs before any helper lookup, so a bare pipeline call
+    // must name the missing --walsy-autorun instead of reaching for a binary.
+    let out = cli()
+        .args(["--walsy-pipeline", "koltuk"])
+        .output()
+        .expect("run walsy-cli");
+    assert!(!out.status.success(), "a pipeline without a dir must fail");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("--walsy-autorun <dir> required"),
+        "stderr was {text:?}"
+    );
+
+    // A flag where the value belongs is a mistake, not a directory name.
+    let out = cli()
+        .args(["--walsy-pipeline", "koltuk", "--walsy-autorun", "--walsy-gates"])
+        .output()
+        .expect("run walsy-cli");
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("invalid --walsy-autorun value: --walsy-gates"),
+        "stderr was {text:?}"
+    );
+
+    // With both arguments present dispatch reaches the app helper; a selected
+    // but missing one is rejected loudly rather than silently skipped.
+    let out = cli()
+        .args(["--walsy-pipeline", "koltuk", "--walsy-autorun=out/a"])
+        .env("WALSY_CLI", "/nonexistent/views_to_slices")
+        .output()
+        .expect("run walsy-cli");
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("WALSY_CLI is set but is not a file"),
+        "stderr was {text:?}"
+    );
+}
+
+#[test]
+fn shape_spec_mode_prints_the_embedded_grammar() {
+    // Both spellings are one mode. The text is printed by the binary, so a
+    // grammar that only exists on disk cannot pass.
+    let spellings = ["--walsy-shape-spec", "--walsy-gbnf"];
+    let mut printed = Vec::new();
+    for flag in spellings {
+        let out = cli().arg(flag).output().expect("run walsy-cli");
+        assert!(out.status.success(), "{flag} exit {:?}", out.status);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(!text.trim().is_empty(), "{flag} printed nothing");
+        printed.push(text);
+    }
+    assert_eq!(printed[0], printed[1], "both spellings print one grammar");
+    // The grammar teaches the real app flag, so a rename shows up here.
+    assert!(
+        printed[0].contains("--walsy-shape"),
+        "grammar does not mention --walsy-shape"
+    );
+}
+
+#[test]
+fn the_app_option_table_still_has_the_shape_and_spec_flags() {
+    // The CLI forwards to the app; the shape spec flow is only real when the
+    // app table carries the same flag names the grammar teaches.
+    let source = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../app/src/units/scripts.rs"),
+    )
+    .expect("app option table");
+    assert!(source.contains("(\"--walsy-shape\""), "app lost --walsy-shape");
+    assert!(source.contains("(\"--walsy-spec\""), "app lost --walsy-spec");
+}
+
+#[test]
+fn inspect_forwards_the_resolved_path_and_prints_the_json() {
+    // A stand-in helper proves the forwarded argv and stdout without a decode.
+    let dir = std::env::temp_dir().join(format!("walsy-cli-inspect-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    // The CLI resolves against its cwd, which the OS reports through any symlink.
+    let dir = fs::canonicalize(&dir).expect("canonical temp dir");
+    let helper = dir.join("views_to_slices");
+    fs::write(&helper, "#!/bin/sh\nprintf 'ARGV:%s\\n' \"$*\"\n").expect("helper");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("exec bit");
+    let out = cli()
+        .args(["--walsy-inspect", "strip.png"])
+        .env("WALSY_CLI", &helper)
+        .current_dir(&dir)
+        .output()
+        .expect("run walsy-cli");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "exit {:?}", out.status);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let expected = format!("ARGV:--walsy-inspect {}", dir.join("strip.png").display());
+    assert!(text.contains(&expected), "stdout was {text:?}");
+}

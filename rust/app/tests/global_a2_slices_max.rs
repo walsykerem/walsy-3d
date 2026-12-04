@@ -69,3 +69,34 @@ fn global_a2_one_over_max_is_rejected_with_exact_message() {
     assert!(!dir.join("slices.png").exists(), "no strip on rejected count");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn global_a2_generated_viewer_has_links_and_no_template_marker() {
+    let dir = temp_dir("viewer-links");
+    let out = run(&dir, "128");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let html = fs::read_to_string(dir.join("viewer.html")).unwrap();
+    assert_eq!(
+        html.matches("/*__EMBEDDED_STACK__*/null").count(),
+        0,
+        "generated viewer must not keep the template marker"
+    );
+    assert_eq!(
+        html.lines().filter(|line| line.starts_with("const EMBEDDED = ")).count(),
+        1,
+        "generated viewer must carry one embedded payload"
+    );
+    for (url, label) in [
+        ("https://www.linkedin.com/in/kerem-urhan-225870436/", "my linkedin"),
+        ("https://github.com/walsykerem/walsy-3d", "github star me"),
+    ] {
+        let href = format!("href=\"{url}\"");
+        let tail = format!(">{label}</a>");
+        let linked = html.match_indices(&href).any(|(i, _)| {
+            let rest = &html[i + href.len()..];
+            rest.find('>').is_some_and(|j| rest[j..].starts_with(&tail))
+        });
+        assert!(linked, "missing {label} anchor for {url}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

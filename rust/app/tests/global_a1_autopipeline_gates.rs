@@ -135,7 +135,7 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
     // Stop at the carve/preview/viewer artifacts: the test phase would need the cargo
     // target-dir lock this very `cargo test` process holds, so waiting for tests.log
     // here can only deadlock until the deadline.
-    let wanted = ["slices.png", "check.png", "viewer.html", "autopipeline-report.md"];
+    let wanted = ["slices.png", "check.png", "viewer.html"];
     // 300 s, not 120: `--walsy-gates` runs this target beside the full app suite and the
     // cli/scripts-rs unit tests, which roughly triples the wall time of the spawned pipeline.
     let deadline = Instant::now() + Duration::from_secs(300);

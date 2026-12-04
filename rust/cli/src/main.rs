@@ -106,31 +106,52 @@ fn helper(workspace: &Path, key: &str, shipped: &str, source: &str) -> Result<Pa
         }
         return Err(format!("{key} is set but is not a file: {}", path.display()));
     }
-    // Source build before the shipped sibling: on a checkout the sibling is
-    // whatever was last installed, which can be older than the tree under test.
-    for relative in [source, shipped] {
-        let path = workspace.join(relative);
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
+    // Shipped tree first: a binary installed next to this one is the matching
+    // helper; only fall back to a checkout's build tree when no sibling exists.
     if let Some(path) = env::current_exe()
         .ok()
         .and_then(|exe| sibling_helper(&exe, shipped))
     {
         return Ok(path);
     }
+    for relative in [source, shipped] {
+        let path = workspace.join(relative);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
     Err(format!("missing helper {key}: {source}"))
 }
 
-fn target_dir(workspace: &Path) -> PathBuf {
+fn target_dir(workspace: &Path) -> Result<PathBuf, String> {
     if let Some(value) = env::var_os("CARGO_TARGET_DIR") {
-        let path = PathBuf::from(value);
-        if !path.as_os_str().is_empty() {
-            return path;
+        if !value.is_empty() {
+            let path = PathBuf::from(value);
+            safe_target_dir(&path)?;
+            return Ok(path);
         }
     }
-    workspace.join("env/walsy-cli-target")
+    Ok(workspace.join("env/walsy-cli-target"))
+}
+
+/// Reject traversal segments and any symlink in an existing component so a
+/// `CARGO_TARGET_DIR` cannot escape the intended build tree.
+fn safe_target_dir(path: &Path) -> Result<(), String> {
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                return Err(format!(
+                    "CARGO_TARGET_DIR must not contain '..': {}",
+                    path.display()
+                ));
+            }
+            std::path::Component::Normal(name) if name.is_empty() => {
+                return Err(format!("CARGO_TARGET_DIR has an empty component: {}", path.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn run(label: &str, command: Command) -> Result<u128, String> {
@@ -154,11 +175,13 @@ fn run(label: &str, command: Command) -> Result<u128, String> {
 /// One step may build a cold crate, so the default leaves room for that; the point is
 /// that a wedged child cannot hold the gate open forever.
 fn step_timeout() -> Duration {
-    env::var("WALSY_STEP_TIMEOUT_MS")
+    const MIN_MS: u64 = 1_000;
+    const MAX_MS: u64 = 3_600_000;
+    let raw = env::var("WALSY_STEP_TIMEOUT_MS")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .map(Duration::from_millis)
-        .unwrap_or(Duration::from_secs(1800))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(1_800_000);
+    Duration::from_millis(raw.clamp(MIN_MS, MAX_MS))
 }
 
 /// Spawn and reap under a deadline. Pipes are drained by threads so a child that
@@ -662,7 +685,13 @@ fn main() -> ExitCode {
         }
     }
     let workspace = root();
-    let target = target_dir(&workspace);
+    let target = match target_dir(&workspace) {
+        Ok(target) => target,
+        Err(message) => {
+            eprintln!("walsy-cli: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mode = match mode_of(argv.first().map(String::as_str)) {
         Ok(mode) => mode,
         Err(message) => {
@@ -856,5 +885,25 @@ mod tests {
             a6_file_url(Path::new("/tmp/gate#pct%test/a b.html")),
             "file:///tmp/gate%23pct%25test/a%20b.html"
         );
+    }
+
+    #[test]
+    fn step_timeout_clamps_extremes() {
+        unsafe { env::set_var("WALSY_STEP_TIMEOUT_MS", "1"); }
+        assert_eq!(step_timeout(), Duration::from_millis(1_000));
+        unsafe { env::set_var("WALSY_STEP_TIMEOUT_MS", "999999999"); }
+        assert_eq!(step_timeout(), Duration::from_millis(3_600_000));
+        unsafe { env::remove_var("WALSY_STEP_TIMEOUT_MS"); }
+        assert_eq!(step_timeout(), Duration::from_millis(1_800_000));
+    }
+
+    #[test]
+    fn target_dir_rejects_traversal() {
+        unsafe { env::set_var("CARGO_TARGET_DIR", "../escape"); }
+        let ws = PathBuf::from("/tmp");
+        assert!(target_dir(&ws).is_err());
+        unsafe { env::set_var("CARGO_TARGET_DIR", "/tmp"); }
+        assert_eq!(target_dir(&ws).unwrap(), PathBuf::from("/tmp"));
+        unsafe { env::remove_var("CARGO_TARGET_DIR"); }
     }
 }

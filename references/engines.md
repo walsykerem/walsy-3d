@@ -54,7 +54,7 @@ Render the stack into an offscreen canvas at 1x art-pixel size. Trace a 1 px out
 - Inspect each strip's native nose axis (`+x`, `+y`, `-y`) visually: `turn = atan2(vy,vx) - PI/2` for +y, `atan2(vy,vx)` for +x, `atan2(vy,vx) + PI/2` for -y. Seafloor crawler +y, deep manta +x, submerged dolphin -y.
 - Submerged stacks: depth-tint toward the water hue (Beer-Lambert), soften or omit hard outlines, drive heave/pitch/roll from a wave field.
 - Articulated frames `f0..fN-1`: identical `(w, h, count)`, pivot `(w - 1) * 0.5, (h - 1) * 0.5`, Z headroom 18–20 where 12–16 clips, frame chosen by deterministic physical phase. Dolphin fluke, manta wings, fish tail, bird wings.
-- `rust/scripts-rs/src/viewer.html` is the full web reference: turntable, slice scan, exploded view, 16-angle export and pointer drag orbit.
+- `rust/scripts-rs/src/viewer.html` is the full web reference: turntable, slice scan, exploded view, 16-angle export and pointer drag.
 
 ### Viewer behavior (`rust/scripts-rs/src/viewer.html`)
 

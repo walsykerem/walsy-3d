@@ -98,6 +98,9 @@ const REQUIRED_HTML_LINKS: &[(&str, &str)] = &[
     ("github star me", "https://github.com/walsykerem/walsy-3d"),
 ];
 
+const VIEWER_TEMPLATE: &str = "rust/scripts-rs/src/viewer.html";
+const PAYLOAD_MARKER: &str = "/*__EMBEDDED_STACK__*/null";
+
 const GLOBAL_TEST_RULE: &str = "Test dosyalarından mutlaka test et: `tests/global/*.html` ve `rust/*/tests/global_t*.rs` dosyaları `check`/`verify` öncesinde çalıştırılır; negatif kontrol sonucu raporlanır.";
 
 const FRAGMENTS: &[&[&str]] = &[
@@ -331,7 +334,23 @@ fn delivery_checklist_errors(text: &str) -> Vec<String> {
     out
 }
 
+/// Commented-out markup is not a link: a disabled anchor must not satisfy the rule.
+fn strip_comments(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<!--") {
+        out.push_str(&rest[..i]);
+        match rest[i..].find("-->") {
+            Some(j) => rest = &rest[i + j + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn has_html_link(html: &str, label: &str, url: &str) -> bool {
+    let html = &strip_comments(html);
     for needle in [format!("href=\"{url}\""), format!("href='{url}'")] {
         let mut from = 0;
         while let Some(i) = html.get(from..).and_then(|s| s.find(&needle)) {
@@ -404,6 +423,26 @@ fn html_link_errors(root: &Path, files: &[PathBuf]) -> Vec<String> {
         let rel = path.strip_prefix(root).unwrap_or(path);
         for url in missing_html_links(&html) {
             out.push(format!("html link missing in {}: {}", rel.display(), url));
+        }
+    }
+    out
+}
+
+fn payload_marker_errors(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in files {
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        if rel != Path::new(VIEWER_TEMPLATE) {
+            continue;
+        }
+        let count = fs::read(path)
+            .map(|b| String::from_utf8_lossy(&b).matches(PAYLOAD_MARKER).count())
+            .unwrap_or(0);
+        if count != 1 {
+            out.push(format!(
+                "payload marker count {count} != 1 in {}",
+                rel.display()
+            ));
         }
     }
     out
@@ -597,7 +636,7 @@ fn check(override_md: Option<&str>) -> i32 {
         Ok(t) => t,
         Err(e) => {
             println!("CHECK FAIL");
-            println!("- {} ({}): {}", skill_md.display(), e, skill_md.display());
+            println!("- unreadable SKILL.md: {} ({e})", skill_md.display());
             return 1;
         }
     };
@@ -691,6 +730,7 @@ fn check(override_md: Option<&str>) -> i32 {
         missing.push("forbidden slice-bridge in skill tree".to_string());
     }
     missing.extend(html_link_errors(&root, &files));
+    missing.extend(payload_marker_errors(&root, &files));
     for path in &files {
         let rel = path.strip_prefix(&root).unwrap_or(path);
         // The linter's own source lists every banned fragment as data. Keyed on the
@@ -810,6 +850,10 @@ fn root_files(root: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
 
 fn verify(args: &[String]) -> i32 {
     let root = skill_dir();
+    if let Some(bad) = args.iter().find(|a| a.as_str() != "--changed-only") {
+        println!("VERIFY FAIL unknown argument: {bad}");
+        return 1;
+    }
     let changed_only = args.iter().any(|a| a == "--changed-only");
     let app = root.join("rust/app");
     let manifest = app.join("Cargo.toml");
@@ -1569,5 +1613,31 @@ early exit; discount gate; cost visibility; trust results\n";
         assert!(!has_html_link(&glued, "my linkedin", url));
         let span = format!("<a href=\"{url}\" title=\"x\">my linkedin<span> → {url}</span></a>");
         assert!(has_html_link(&span, "my linkedin", url));
+        // A commented-out anchor is disabled markup, not a link.
+        let commented = format!("<!-- <a href=\"{url}\">my linkedin</a> -->");
+        assert!(!has_html_link(&commented, "my linkedin", url));
+    }
+
+    #[test]
+    fn payload_marker_must_appear_exactly_once() {
+        let root = std::env::temp_dir().join(format!("walsy-lint-marker-{}", std::process::id()));
+        let template = root.join(VIEWER_TEMPLATE);
+        fs::create_dir_all(template.parent().unwrap()).expect("mkdir");
+        let write = |body: &str| {
+            fs::write(&template, body).expect("write template");
+            payload_marker_errors(&root, &[template.clone()])
+        };
+        assert!(write(&format!("x {PAYLOAD_MARKER} y")).is_empty());
+        assert_eq!(write("no marker here").len(), 1);
+        assert_eq!(write(&format!("{PAYLOAD_MARKER} {PAYLOAD_MARKER}")).len(), 1);
+        // A different file keeps the marker legally: only the template is keyed.
+        fs::write(root.join("other.html"), PAYLOAD_MARKER).expect("write other");
+        assert!(payload_marker_errors(&root, &[root.join("other.html")]).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unknown_verify_flag_fails_before_building() {
+        assert_eq!(verify(&["--bogus".to_string()]), 1);
     }
 }

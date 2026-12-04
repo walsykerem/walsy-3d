@@ -88,7 +88,7 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | `--walsy-inspect PATH` | — | read a strip back as one JSON line; conflicts with every other flag |
 | `--walsy-strict` | off | refuse a degenerate carve with exit 3 |
 | `--walsy-verdict` | off | print one line of JSON instead of human progress lines |
-| `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; adds `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` to `specs.json` |
+| `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; scales `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` in `specs.json`, which always carries them (default 1.0) |
 | `--walsy-view` | off | write `check.png` as a 2×2 four-up page (top, side, front, back) instead of the isometric preview; needs `--walsy-preview` |
 | `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
 | `--walsy-svg PATH` | — | write the four carved views as one SVG |
@@ -100,11 +100,12 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | --- | --- |
 | *(bare)*, `-h`, `--help` | print the flag and gate reference |
 | `--walsy-flags` | flag and gate reference |
-| `--walsy-shape-spec` | sheet-spec grammar (`references/walsy_shape.gbnf`) |
+| `--walsy-shape-spec` (alias `--walsy-gbnf`) | sheet-spec grammar (`references/walsy_shape.gbnf`) |
 | `--walsy-gates` | 25 app integration targets + mcp/lint/cli suites + HTML gesture harness + `lint check` |
 | `--walsy-verify` | `lint verify` on a pinned, warm target |
 | `--walsy-inspect <strip.png>` | read a strip back as one JSON line |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | carve, render, negative control, report |
+| `--version`, `-V`, `version` | print `walsy-cli 0.1.0` and exit 0 |
 
 ## MCP server
 
@@ -113,10 +114,12 @@ exactly four tools:
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
-| `walsy_carve` | `sheet`/`compose`/`shape`/`shape_text`, `out`, plus any carve flag | strip + `specs.json`, optional preview/viewer/frames/normals/emissive |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive` | strip + `specs.json`, optional preview/viewer/frames/normals/emissive |
 | `walsy_preview` | `sheet`, `out` | four-view check sheet |
 | `walsy_viewer` | `sheet`, `out` | HTML turntable viewer |
 | `walsy_lint` | `mode: "check" \| "verify"` | the skill checks |
+
+`walsy-mcp --version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`). `walsy_carve` and `walsy_preview` also return the strip image inline (up to 1 MiB) so an agent reads it without a second file read.
 
 Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 `WALSY_LINT`).
@@ -126,8 +129,8 @@ Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 | Code | Meaning |
 | --- | --- |
 | 0 | success |
-| 1 | runtime error: unreadable input, unshaped views, unknown mode for `walsy-cli`, gate failure |
-| 2 | usage error: missing positional, unknown flag, unknown preset, out-of-range value |
+| 1 | runtime error: unreadable input, unshaped views, gate failure |
+| 2 | usage error: missing positional, unknown flag or `walsy-cli` mode, unknown preset, out-of-range value |
 | 3 | `--walsy-strict` refusal, stderr `ERR: strict: ...` (under 2 slices, a 1px-thin run, view agreement below 0.6) |
 
 ## Artifacts
@@ -147,7 +150,7 @@ Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 
 `specs.json` keys: `title`, `slices`, `sliceWidth`, `sliceHeight`, `sheet`, `top`,
 `side`, `front`, `back`, `strip`, `check`, `viewer`, plus `mmPerPx`,
-`sliceWidthMm`, `sliceHeightMm` when `--walsy-mm-per-px` is set. Slice size is
+`sliceWidthMm`, `sliceHeightMm`, always written and scaled by `--walsy-mm-per-px`. Slice size is
 read back from the strip on disk, so it is the truth the renderer needs.
 
 ## Gate
@@ -160,7 +163,7 @@ rust/cli/target/release/walsy-cli --walsy-gates
 Exit 0 pass, 1 fail. The gate runs the app's 25 integration targets in a scoped
 thread beside the mcp and lint global tests, the cli unit tests, the helper unit
 suites, the HTML gesture harness (needs a Chrome-family browser; two targets also
-need `node`), then `lint check`. A warm preset run takes about 20 s on a laptop;
+need `node`), then `lint check`. A warm `--walsy-pipeline` preset run takes about 20 s on a laptop;
 `--walsy-verify` runs the lint half alone. Helpers resolve from `WALSY_CLI` /
 `WALSY_LINT`, then the source `rust/<crate>/target/release/` tree, then a shipped
 `bin/`. `CARGO_TARGET_DIR` defaults to `<root>/env/walsy-cli-target`.

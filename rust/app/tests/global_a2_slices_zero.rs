@@ -77,3 +77,26 @@ fn global_a2_zero_follows_the_preset_not_a_fixed_number() {
     assert_eq!(banana["slices"], 11);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn global_a2_zero_carve_is_byte_deterministic() {
+    let dir = temp_dir("determinism");
+    let a = dir.join("a");
+    let b = dir.join("b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let payload_a = carve(&a, "apple");
+    let payload_b = carve(&b, "apple");
+    assert_eq!(payload_a, payload_b, "payload differs across runs");
+    assert_eq!(
+        fs::read(a.join("slices.png")).unwrap(),
+        fs::read(b.join("slices.png")).unwrap(),
+        "slices.png differs across runs"
+    );
+    assert_eq!(
+        fs::read(a.join("viewer.html")).unwrap(),
+        fs::read(b.join("viewer.html")).unwrap(),
+        "viewer.html differs across runs"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
