@@ -701,19 +701,70 @@ fn write_image(path: &str, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(),
     fs::write(path, scripts_rs::engine::png_bytes(w, h, pixels)).map_err(|e| e.to_string())
 }
 
-// Written only when --walsy-spec is set; the sheet holds all four views.
-fn write_spec_sheet(o: &Options, w: usize, h: usize, pixels: &[[u8; 4]]) -> Result<(), String> {
-    if o.spec.is_none() {
-        return Ok(());
+// The generated sheet is staged beside its destination so a strict refusal
+// never replaces a sheet the caller already has; Drop removes an uncommitted
+// stage.
+struct StagedPng {
+    tmp: PathBuf,
+    dest: String,
+}
+
+impl StagedPng {
+    fn commit(self) -> Result<(), String> {
+        fs::rename(&self.tmp, &self.dest).map_err(|e| format!("{}: {e}", self.dest))
     }
-    let path = beside(&o.out, "-sheet", "png");
-    ensure_parent(&path)?;
-    write_image(&path, w, h, pixels)
+}
+
+impl Drop for StagedPng {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.tmp);
+    }
+}
+
+// Written only when --walsy-spec is set; the sheet holds all four views.
+fn stage_spec_sheet(
+    o: &Options,
+    w: usize,
+    h: usize,
+    pixels: &[[u8; 4]],
+) -> Result<Option<StagedPng>, String> {
+    if o.spec.is_none() {
+        return Ok(None);
+    }
+    let dest = beside(&o.out, "-sheet", "png");
+    ensure_parent(&dest)?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = format!("{dest}.{}.{nanos}.tmp", std::process::id());
+    fs::write(&tmp, scripts_rs::engine::png_bytes(w, h, pixels))
+        .map_err(|e| format!("{tmp}: {e}"))?;
+    Ok(Some(StagedPng {
+        tmp: PathBuf::from(tmp),
+        dest,
+    }))
 }
 
 fn beside(path: &str, suffix: &str, ext: &str) -> String {
-    let stem = path.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(path);
-    format!("{stem}{suffix}.{ext}")
+    let file = Path::new(path);
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = Path::new(&name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or(name);
+    file.with_file_name(format!("{stem}{suffix}.{ext}"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+// The drawn sheet a carve writes beside the strip, when one is written at all.
+fn sheet_path(o: &Options) -> Option<String> {
+    (o.spec.is_some() && (o.shape.is_some() || o.compose.is_some()))
+        .then(|| beside(&o.out, "-sheet", "png"))
 }
 
 fn png_dims(path: &str) -> Option<(usize, usize)> {
@@ -846,6 +897,54 @@ fn stats(w: usize, h: usize, buf: &[u8], info: &png::OutputInfo) -> Result<(usiz
     Ok((visible, colours))
 }
 
+// A specs.json beside a strip is untrusted text: accept its sliceWidth only
+// when it names this exact strip and its recorded dimensions match the PNG.
+fn spec_slice_width(spec: Option<&Path>, path: &str, w: usize, h: usize) -> Option<usize> {
+    let spec = spec?;
+    let text = fs::read_to_string(spec).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let strip = Path::new(value["strip"].as_str()?);
+    let strip = if strip.is_absolute() {
+        strip.to_owned()
+    } else {
+        spec.parent().unwrap_or_else(|| Path::new("")).join(strip)
+    };
+    let (Ok(strip), Ok(here)) = (fs::canonicalize(strip), fs::canonicalize(path)) else {
+        return None;
+    };
+    if strip != here {
+        return None;
+    }
+    let slices = usize::try_from(value["slices"].as_u64()?).ok()?;
+    let slice_w = usize::try_from(value["sliceWidth"].as_u64()?).ok()?;
+    let slice_h = usize::try_from(value["sliceHeight"].as_u64()?).ok()?;
+    (slices >= 2 && slice_w > 0 && slice_h == h && slices * slice_w == w).then_some(slice_w)
+}
+
+// Without a spec that vouches for itself, the most repeated inked-run width is
+// the slice width the pixels actually show.
+fn run_slice_width(runs: &[(usize, usize)]) -> usize {
+    let mut widths: Vec<usize> = runs
+        .iter()
+        .filter(|(_, op)| *op == 1)
+        .map(|(n, _)| *n)
+        .collect();
+    widths.sort_unstable();
+    let mut best = (0usize, 0usize); // (repeats, width)
+    let mut i = 0;
+    while i < widths.len() {
+        let mut j = i + 1;
+        while j < widths.len() && widths[j] == widths[i] {
+            j += 1;
+        }
+        if j - i > best.0 || (j - i == best.0 && widths[i] > best.1) {
+            best = (j - i, widths[i]);
+        }
+        i = j;
+    }
+    best.1
+}
+
 fn inspect(path: &str) -> Result<(), String> {
     let bytes = read_capped(path)?;
     let (w, h, buf, info) = decode_png(&bytes)?;
@@ -881,7 +980,8 @@ fn inspect(path: &str) -> Result<(), String> {
         .max()
         .unwrap_or(0);
     let thin = runs.iter().filter(|(n, op)| *op == 1 && *n == 1).count();
-    let slices = runs.iter().filter(|(_, op)| *op == 1).count();    // Only the size: a specs.json planted beside a strip is untrusted text and
+    let slices = runs.iter().filter(|(_, op)| *op == 1).count();
+    // Only the size: a specs.json planted beside a strip is untrusted text and
     // echoing it would hand an agent a prompt.
     // MCP carves default to `<stem>-specs.json`, the CLI to `specs.json`; look
     // for both so a strip made either way still reports its spec size.
@@ -901,16 +1001,14 @@ fn inspect(path: &str) -> Result<(), String> {
         .map(|m| json!({ "bytes": m.len() }))
         .unwrap_or(Value::Null);
     // An inked run wider than one slice means two slices touch, so the carve
-    // grabbed both and they will ride the stack as one block.
-    let slice_w = spec_path
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["sliceWidth"].as_u64())
-        .unwrap_or(0);
+    // grabbed both and they will ride the stack as one block. Only a spec that
+    // names this exact strip may set the width; any other specs.json is a guess.
+    let slice_w = spec_slice_width(spec_path.as_deref(), path, w, h)
+        .unwrap_or_else(|| run_slice_width(&runs));
     // A slice inked at both its outer columns runs across the slice seam, so it
     // will weld to its neighbour once the stack turns.
-    let overlap = if slice_w > 0 && w as u64 % slice_w == 0 {
-        let step = slice_w as usize;
+    let overlap = if slice_w > 0 && w % slice_w == 0 {
+        let step = slice_w;
         (0..w / step)
             .filter(|k| inked[k * step] && inked[k * step + step - 1])
             .count()
@@ -940,6 +1038,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     if let Some(path) = o.inspect.clone() {
         return inspect(&path);
     }
+    // The generated sheet is staged, not written: a strict refusal or a failed
+    // strip write must leave any sheet the caller already has untouched.
+    let mut staged = None;
     let sheet = if let Some(path) = o.shape.clone() {
         // A shape spec is already laid out in reading order.
         if !o.explicit.contains(&"--walsy-order") {
@@ -947,7 +1048,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
         }
         let (w, h, pixels) =
             scripts_rs::compose::shape(&path).map_err(|e| format!("ERR: {e}"))?;
-        write_spec_sheet(o, w, h, &pixels)?;
+        staged = stage_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else if let Some(kind) = o.compose.clone() {
         let d = scripts_rs::compose::defaults(&kind)
@@ -980,7 +1081,7 @@ fn execute(o: &mut Options) -> Result<(), String> {
             o.bg_tol = d.bg_tol;
         }
         let (w, h, pixels) = scripts_rs::compose::sheet(&kind)?;
-        write_spec_sheet(o, w, h, &pixels)?;
+        staged = stage_spec_sheet(o, w, h, &pixels)?;
         sheet_value(w, h, &pixels)
     } else {
         load_image(&o.sheet)?
@@ -1014,8 +1115,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     let (strip_w, strip_h, pixels) = flatten(&volume)?;
     let agreement = view_agreement(&views);
     let thin = scripts_rs::engine::thin_runs(&volume, 3)?;
-    // Strict is a refusal, not a warning: it fires before anything is written,
-    // so a caller that ignores the exit code never picks up a broken strip.
+    // Strict is a refusal, not a warning: the strip is not written and the
+    // generated sheet is only staged, so a caller that ignores the exit code
+    // neither gets a broken strip nor loses the sheet it already had.
     if o.strict {
         let mut failures = Vec::new();
         if z < 2 {
@@ -1057,6 +1159,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     }
     ensure_parent(&o.out)?;
     write_image(&o.out, strip_w, strip_h, &pixels)?;
+    if let Some(staged) = staged.take() {
+        staged.commit()?;
+    }
     // Spec truth comes from the strip on disk, not from the sheet spec.
     let (strip_w, strip_h) = png_dims(&o.out).unwrap_or((strip_w, strip_h));
     let slice_w = strip_w / z.max(1);
@@ -1083,6 +1188,9 @@ fn execute(o: &mut Options) -> Result<(), String> {
     // Generated files, in the order they are produced, so a caller can name
     // every artifact from one JSON line instead of guessing beside-paths.
     let mut generated: Vec<String> = vec![o.out.clone()];
+    if let Some(path) = sheet_path(o) {
+        generated.push(path);
+    }
     if let Some(path) = &o.normals {
         generated.push(path.clone());
     }
@@ -2345,5 +2453,92 @@ mod tests {
         let bad: Value = serde_json::from_str(r#"{"ok":false,"negative":true}"#).unwrap();
         assert!(!bad.get("ok").and_then(Value::as_bool).unwrap());
         assert!(bad.get("negative").and_then(Value::as_bool).unwrap());
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("walsy-scripts-{tag}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn strict_refusal_leaves_an_existing_sheet_untouched() {
+        let dir = temp_dir("strict-sheet");
+        let shape = dir.join("views.shape");
+        fs::write(
+            &shape,
+            "view 40 40\nrect 4,14 36,26 fill=#be8724 edge=#18181e\n\
+             view 40 40\nrect 12,4 28,36 fill=#92a0b2 edge=#18181e\n\
+             view 40 40\nrect 14,6 26,34 fill=#7a4c2a edge=#18181e\n\
+             view 40 40\nrect 4,14 36,26 fill=#be8724 edge=#18181e\n",
+        )
+        .unwrap();
+        let out = dir.join("slices.png");
+        let sheet = dir.join("slices-sheet.png");
+        fs::write(&sheet, b"keep me").unwrap();
+        let spec_out = dir.join("specs.json");
+        let args = raw(&[
+            "--walsy-shape",
+            shape.to_str().unwrap(),
+            out.to_str().unwrap(),
+            "--walsy-spec",
+            spec_out.to_str().unwrap(),
+            "--walsy-slices",
+            "1",
+            "--walsy-strict",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let mut o = parse(&refs).unwrap().expect("parsed options");
+        let error = execute(&mut o).expect_err("one slice must fail strict");
+        assert!(error.contains("fewer than 2 slices"), "{error}");
+        assert_eq!(fs::read(&sheet).unwrap(), b"keep me", "sheet must survive refusal");
+        assert!(!out.exists(), "no strip on refusal");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn inspect_ignores_a_foreign_specs_slice_width() {
+        let dir = temp_dir("inspect-spec");
+        let strip = dir.join("slices.png");
+        let path = strip.to_str().unwrap();
+        write_image(path, 8, 2, &[[0, 0, 0, 255]; 16]).unwrap();
+        let spec = dir.join("specs.json");
+        let write = |value: Value| fs::write(&spec, value.to_string()).unwrap();
+        write(json!({"strip": "other.png", "slices": 2, "sliceWidth": 4, "sliceHeight": 2}));
+        assert_eq!(spec_slice_width(Some(&spec), path, 8, 2), None, "foreign strip");
+        write(json!({"strip": "slices.png", "slices": 2, "sliceWidth": 4, "sliceHeight": 2}));
+        assert_eq!(spec_slice_width(Some(&spec), path, 8, 2), Some(4), "own strip");
+        write(json!({"strip": "slices.png", "slices": 2, "sliceWidth": 5, "sliceHeight": 2}));
+        assert_eq!(spec_slice_width(Some(&spec), path, 8, 2), None, "width mismatch");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verdict_lists_the_generated_sheet() {
+        let args = raw(&[
+            "--walsy-shape",
+            "views.shape",
+            "--walsy-spec",
+            "specs.json",
+            "out/slices.png",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().expect("parsed options");
+        assert_eq!(sheet_path(&o).as_deref(), Some("out/slices-sheet.png"));
+        let args = raw(&["--walsy-shape", "views.shape", "out/slices.png"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        let o = parse(&refs).unwrap().expect("parsed options");
+        assert_eq!(sheet_path(&o), None, "no sheet without --walsy-spec");
+    }
+
+    #[test]
+    fn beside_keeps_the_parent_and_adds_the_extension() {
+        assert_eq!(beside("a.b/slices", "-sheet", "png"), "a.b/slices-sheet.png");
+        assert_eq!(
+            beside("/tmp/a.b/slices.png", "-sheet", "png"),
+            "/tmp/a.b/slices-sheet.png"
+        );
+        assert_eq!(beside("slices", "-sheet", "png"), "slices-sheet.png");
     }
 }

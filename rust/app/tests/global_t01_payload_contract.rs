@@ -283,6 +283,81 @@ fn global_t01_shipped_viewer_geometry_negative_control() {
     );
 }
 
+// A hostile out-filename must reach the page as data, never as markup: the title
+// is JSON-escaped and the payload line carries no raw <, > or &.
+#[test]
+fn global_t01_embedded_payload_escapes_markup_in_the_title() {
+    let dir = temp_dir("escape");
+    let out = dir.join("a<b>&c.png");
+    let html_path = dir.join("viewer.html");
+    let status = Command::new(env!("CARGO_BIN_EXE_views_to_slices"))
+        .arg("--walsy-compose")
+        .arg("apple")
+        .arg(&out)
+        .arg("--walsy-html")
+        .arg(&html_path)
+        .status()
+        .expect("run generator");
+    assert!(status.success(), "generator exit {status}");
+    let html = fs::read_to_string(&html_path).expect("read viewer");
+    let marker = "const EMBEDDED = ";
+    let start = html.find(marker).expect("payload missing") + marker.len();
+    let end = start + html[start..].find(";\n").expect("payload terminator missing");
+    let line = &html[start..end];
+    assert!(!line.contains('<'), "raw '<' leaked into the payload: {line:.120}");
+    assert!(!line.contains('>'), "raw '>' leaked into the payload: {line:.120}");
+    assert!(!line.contains('&'), "raw '&' leaked into the payload: {line:.120}");
+    assert!(
+        !html.contains("</script><script>"),
+        "title broke out of the script element"
+    );
+    assert_eq!(
+        embedded(&html)["title"], "a<b>&c",
+        "escaped payload must decode back to the real title"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+// Cross-check: the test's payload contract, the lint's key table and the MCP tool
+// surface must name the same thing, or one of them is silently stale.
+#[test]
+fn global_t01_lint_payload_keys_and_tool_surface_match() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lint = fs::read_to_string(root.join("rust/lint-skill/src/main.rs")).expect("read lint source");
+    let keys_block = |name: &str| -> String {
+        let start = lint.find(&format!("const {name}")).unwrap_or_else(|| panic!("{name}"));
+        let open = start + lint[start..].find('[').expect("array open");
+        let close = open + lint[open..].find("];").expect("array close");
+        lint[open..close].to_string()
+    };
+    let mut lint_keys: Vec<String> = keys_block("PAYLOAD_KEYS")
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect();
+    lint_keys.sort();
+    let mut expected: Vec<String> = KEYS.iter().map(|k| k.to_string()).collect();
+    expected.sort();
+    assert_eq!(lint_keys, expected, "lint PAYLOAD_KEYS drifted from the viewer contract");
+
+    let surface = keys_block("TOOL_SURFACE");
+    let mut tools: Vec<String> = surface
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .collect::<Vec<_>>()
+        .chunks(2)
+        .map(|pair| pair.concat())
+        .collect();
+    tools.sort();
+    assert_eq!(
+        tools,
+        ["walsy_carve", "walsy_lint", "walsy_preview", "walsy_viewer"],
+        "exactly four MCP tools"
+    );
+}
+
 #[test]
 fn global_t01_template_is_marker_only() {
     let html = fs::read_to_string(repo(TEMPLATE)).expect("read viewer template");

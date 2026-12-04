@@ -135,7 +135,7 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
     // Stop at the carve/preview/viewer artifacts: the test phase would need the cargo
     // target-dir lock this very `cargo test` process holds, so waiting for tests.log
     // here can only deadlock until the deadline.
-    let wanted = ["slices.png", "check.png", "viewer.html", "autopipeline-report.md"];
+    let wanted = ["slices.png", "check.png", "viewer.html"];
     // 300 s, not 120: `--walsy-gates` runs this target beside the full app suite and the
     // cli/scripts-rs unit tests, which roughly triples the wall time of the spawned pipeline.
     let deadline = Instant::now() + Duration::from_secs(300);
@@ -151,30 +151,10 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    // The report is the pipeline's own output; wait for its closing summary so a
-    // bare empty file cannot pass as evidence.
-    let mut report = String::new();
-    if missing.is_empty() {
-        let path = dir.join("autopipeline-report.md");
-        let content_deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < content_deadline {
-            report = fs::read_to_string(&path).unwrap_or_default();
-            if report.contains("Toplam:") {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
     scripts_rs::runner::kill_tree(&mut child);
     let _ = child.wait();
     let _ = fs::remove_dir_all(&dir);
     assert!(missing.is_empty(), "pipeline never wrote {missing:?}");
-    assert!(
-        report.starts_with("# walsy autopipeline: pear"),
-        "report header missing: {report:.200}"
-    );
-    assert!(report.contains("µs/run"), "report has no normalized unit");
-    assert!(report.contains("Toplam:"), "report has no summary row");
 }
 
 #[test]

@@ -144,6 +144,68 @@ fn global_a2_shape_stdin_spec_writes_generated_truth() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// The whole product boundary in one call: stdin spec -> strip -> check -> viewer
+// -> specs.json -> verdict, with the verdict and the spec agreeing on every path.
+#[test]
+fn global_a2_shape_stdin_writes_the_full_artifact_chain() {
+    let dir = temp_dir("chain");
+    let strip = dir.join("slices.png");
+    let check = dir.join("check.png");
+    let viewer = dir.join("viewer.html");
+    let spec_path = dir.join("specs.json");
+    let mut child = Command::new(BIN)
+        .args([
+            "--walsy-shape",
+            "-",
+            strip.to_str().unwrap(),
+            "--walsy-preview",
+            check.to_str().unwrap(),
+            "--walsy-html",
+            viewer.to_str().unwrap(),
+            "--walsy-spec",
+            spec_path.to_str().unwrap(),
+            "--walsy-verdict",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("stdin carve binary must spawn");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(SPEC.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "verdict must be one line: {stdout:?}");
+    let verdict: serde_json::Value = serde_json::from_str(lines[0]).expect("verdict JSON");
+    let spec: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&spec_path).expect("specs.json")).expect("spec JSON");
+
+    for (key, path) in [("strip", &strip), ("check", &check), ("viewer", &viewer)] {
+        assert_eq!(spec[key], path.to_str().unwrap(), "spec {key}: {spec}");
+        assert!(fs::metadata(path).expect(key).len() > 0, "empty {key}: {}", path.display());
+    }
+    assert_eq!(spec["title"], "slices", "title is the out stem: {spec}");
+    assert_eq!(spec["slices"], verdict["slices"], "spec/verdict disagree");
+    assert_eq!(spec["sliceWidth"], verdict["sliceW"], "spec/verdict width disagree");
+    assert_eq!(spec["sliceHeight"], verdict["sliceH"], "spec/verdict height disagree");
+    assert_eq!(verdict["spec"], spec_path.to_str().unwrap(), "verdict spec path");
+    assert_eq!(verdict["ok"], true, "chain is not ok: {verdict}");
+    assert_eq!(verdict["views"], 4, "views: {verdict}");
+    assert_eq!(
+        verdict["per_slice"].as_array().map(Vec::len).unwrap_or(0),
+        spec["slices"].as_u64().unwrap() as usize,
+        "one ink row per slice"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn global_a2_shape_stdin_verdict_ok_is_false_without_preview() {
     let dir = temp_dir("no-preview");

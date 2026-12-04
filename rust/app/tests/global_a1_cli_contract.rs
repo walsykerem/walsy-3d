@@ -103,6 +103,46 @@ fn compose_conflicts_with_autopipeline_preset() {
     );
 }
 
+// --walsy-autorun alone implies the three artifacts and their names inside the dir.
+#[test]
+fn autorun_implies_slices_check_and_viewer_paths() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("walsy-a1-autorun-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = run(&[
+        "--walsy-compose",
+        "apple",
+        "--walsy-autorun",
+        dir.to_str().unwrap(),
+    ]);
+    let text = output_text(&out);
+    assert!(out.status.success(), "{text:?}");
+    for name in ["slices.png", "check.png", "viewer.html"] {
+        let path = dir.join(name);
+        assert!(path.is_file(), "autorun did not write {name}: {text:?}");
+        assert!(std::fs::metadata(&path).unwrap().len() > 0, "empty {name}");
+    }
+    assert!(
+        text.contains(&dir.join("slices.png").to_string_lossy().into_owned())
+            && text.contains(&dir.join("check.png").to_string_lossy().into_owned())
+            && text.contains(&dir.join("viewer.html").to_string_lossy().into_owned()),
+        "stdout must name every implied path: {text:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// With a composing preset, autorun owns the out path: a positional out is a conflict.
+#[test]
+fn autorun_rejects_a_positional_out_beside_a_preset() {
+    assert_fails(
+        &["--walsy-compose", "apple", "slices.png", "--walsy-autorun", "out"],
+        "unrecognized arguments: positional out with --walsy-autorun",
+    );
+}
+
 #[test]
 fn autopipeline_requires_autorun() {
     assert_fails(
