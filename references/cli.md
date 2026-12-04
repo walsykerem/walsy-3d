@@ -7,7 +7,7 @@ cargo build --offline --release --manifest-path rust/cli/Cargo.toml
 rust/cli/target/release/walsy-cli --walsy-gates
 ```
 
-Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `--walsy-gates`, 25 app test targets run in a scoped thread that overlaps the main-thread suites, so `lint check` may finish before the app run; an app failure still fails the gate. `--walsy-verify` runs `lint verify` alone, no tests. A shipped `bin/walsy-cli` fast path covers `--walsy-flags`, `--walsy-verify` and sibling `bin/lint-skill` `check`/`verify`; `--walsy-gates` and `--walsy-pipeline` (`--walsy-autorun`) need a full repo checkout with `rust/app` sources and its test targets.
+Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `--walsy-gates`, 27 app test targets (26 `global_*` files plus the `global` harness) run in a scoped thread that overlaps the main-thread suites, so `lint check` may finish before the app run; an app failure still fails the gate. `--walsy-verify` runs `lint verify` alone, no tests. A shipped `bin/walsy-cli` fast path covers `--walsy-flags`, `--walsy-verify` and sibling `bin/lint-skill` `check`/`verify`; `--walsy-gates` and `--walsy-pipeline` (`--walsy-autorun`) need a full repo checkout with `rust/app` sources and its test targets.
 
 | Mode | Effect |
 | --- | --- |
@@ -15,14 +15,16 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 | `--version`, `-V`, `version` | Print `walsy-cli <crate version>` and exit 0 |
 | `--walsy-shape-spec` | Print the embedded sheet-spec grammar (`references/walsy_shape.gbnf`) |
 | `--walsy-gbnf` | Print the same embedded grammar, byte-identical |
-| `--walsy-inspect <strip.png>` | Read a strip back as one JSON line (delegates to the app, which owns the decoder); does not carve |
+| `--walsy-inspect <png-or-mesh>` | Read a PNG or an OBJ/STL/GLB mesh back as one JSON line (delegates to the app, which owns the decoders); does not carve |
+| `--walsy-mesh <json|->` | Evaluate one mesh3d JSON spec (or stdin) through the app and print one JSON report |
+| `--walsy-mesh <json|->` | Evaluate one mesh3d JSON spec (or stdin) through the app and print one JSON report; does not carve |
 | `--walsy-gates` | Run global tests + unit suites + lint check |
 | `--walsy-verify` | Run lint verify on a pinned, warm target |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | Carve + render + negative control + report; report at `<dir>/autopipeline-report.md` |
 
 `--walsy-pipeline` requires `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
 
-`--walsy-gates` runs one `cargo test --offline -q --manifest-path rust/app/Cargo.toml` over the 26 targets in `TESTS` (in `rust/cli/src/main.rs`) in a scoped thread, overlapping `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's unit tests (9 unit + 4 dispatch integration tests), `scripts-rs --lib`, `app`/`mcp`/`lint-skill --bins` unit suites, `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control), and `lint check`. The app thread is joined last, so `lint check` may finish first; an app failure still fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
+`--walsy-gates` runs one `cargo test --offline -q --manifest-path rust/app/Cargo.toml` over the 27 targets in `TESTS` (in `rust/cli/src/main.rs`; 26 `global_*` files plus the `global` harness) in a scoped thread, overlapping `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's unit tests (9 unit + 4 dispatch integration tests), `scripts-rs --lib`, `app`/`mcp`/`lint-skill --bins` unit suites, `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control), and `lint check`. `--walsy-pipeline` runs the 26-target `PIPELINE_TESTS` subset. The app thread is joined last, so `lint check` may finish first; an app failure still fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
 
 `html_harnesses` needs a Chrome-family browser (`WALSY_CHROME`, or auto-detected on `PATH` / `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) and `node` for `global_t04_turntable` and `global_t12_viewer_keys`.
 

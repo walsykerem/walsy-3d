@@ -19,6 +19,7 @@ fn the_binary_prints_its_flag_reference() {
         "--walsy-pipeline",
         "--walsy-shape-spec",
         "--walsy-inspect",
+        "--walsy-mesh",
     ] {
         assert!(text.contains(flag), "missing {flag} in the printed reference");
     }
@@ -34,7 +35,7 @@ fn inspect_takes_exactly_one_path() {
         .expect("run walsy-cli");
     assert!(!out.status.success());
     let text = String::from_utf8_lossy(&out.stderr);
-    assert!(text.contains("usage: --walsy-inspect <strip.png>"), "stderr was {text:?}");
+    assert!(text.contains("usage: --walsy-inspect <png|mesh>"), "stderr was {text:?}");
 }
 
 #[test]
@@ -184,4 +185,28 @@ fn inspect_forwards_the_resolved_path_and_prints_the_json() {
     let text = String::from_utf8_lossy(&out.stdout);
     let expected = format!("ARGV:--walsy-inspect {}", dir.join("strip.png").display());
     assert!(text.contains(&expected), "stdout was {text:?}");
+}
+
+#[test]
+fn mesh_forwards_the_json_spec_to_the_app() {
+    // The mesh mode is a thin bridge; a stand-in helper proves the exact argv.
+    let dir = std::env::temp_dir().join(format!("walsy-cli-mesh-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("temp dir");
+    let helper = dir.join("views_to_slices");
+    fs::write(&helper, "#!/bin/sh\nprintf 'ARGV:%s\\n' \"$*\"\n").expect("helper");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).expect("exec bit");
+    let out = cli()
+        .args(["--walsy-mesh", "{\"op\":\"box\"}"])
+        .env("WALSY_CLI", &helper)
+        .output()
+        .expect("run walsy-cli");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "exit {:?}", out.status);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("ARGV:--walsy-mesh {\"op\":\"box\"}"),
+        "stdout was {text:?}"
+    );
 }

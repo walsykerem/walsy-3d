@@ -3,8 +3,9 @@
 
 use serde_json::Value;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BIN: &str = env!("CARGO_BIN_EXE_views_to_slices");
@@ -93,4 +94,32 @@ fn global_a3_mesh_bridge_exports_reads_and_colours() {
         "seven frames must be at least seven slices wide: {width} vs {slice_w}"
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn global_a3_mesh_json_mode_evaluates_stdin() {
+    let mut child = Command::new(BIN)
+        .arg("--walsy-mesh")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("mesh binary must run");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"op":"box","size":[2,2,2]}"#)
+        .unwrap();
+    let out = child.wait_with_output().expect("mesh must exit");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report = last_json(&out);
+    assert_eq!(report["op"], "box", "{report}");
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(report["triangles"].as_u64().unwrap_or(0) > 0, "{report}");
 }

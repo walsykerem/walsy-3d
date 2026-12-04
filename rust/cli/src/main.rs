@@ -17,7 +17,8 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-gbnf                     the same grammar, raw and unabridged
   walsy-cli --walsy-gates                    global tests + unit suites + lint check
   walsy-cli --walsy-verify                   lint verify on a pinned, warm target
-  walsy-cli --walsy-inspect <strip.png>      read a strip back as one JSON line
+  walsy-cli --walsy-inspect <png|mesh>       read a strip or mesh back as one JSON line
+  walsy-cli --walsy-mesh <json|->            evaluate one mesh spec (stdin with -)
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
 
@@ -31,7 +32,8 @@ The pipeline report lands in <dir>/autopipeline-report.md.
 /// without a checkout and the shipped tree needs no path lookup.
 const SHAPE_GRAMMAR: &str = include_str!("../../../references/walsy_shape.gbnf");
 
-const TESTS: [&str; 26] = [
+const TESTS: [&str; 27] = [
+    "global",
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a3_mesh_bridge",
@@ -532,6 +534,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
     // Unit suites of the helper crates; --bins because app, mcp and lint-skill have no lib target.
     for (manifest, kind, label) in [
         ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
+        ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
         ("rust/app/Cargo.toml", "--bins", "app unit tests"),
         ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
         ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
@@ -637,7 +640,7 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         _ => rest,
     };
     let [path] = rest else {
-        return Err("usage: --walsy-inspect <strip.png>".into());
+        return Err("usage: --walsy-inspect <png|mesh>".into());
     };
     let app = helper(
         workspace,
@@ -669,6 +672,27 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
     Ok(())
 }
 
+fn mesh(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
+    let app = helper(
+        workspace,
+        "WALSY_CLI",
+        "env/skill-builds/app/target/release/views_to_slices",
+        "rust/app/target/release/views_to_slices",
+    )?;
+    let mut cmd = Command::new(app);
+    cmd.arg("--walsy-mesh");
+    for arg in rest {
+        cmd.arg(arg);
+    }
+    cmd.env("CARGO_TARGET_DIR", target).current_dir(workspace);
+    let (status, out, err) = bounded(cmd, step_timeout()).map_err(|e| format!("mesh: {e}"))?;
+    print!("{out}");
+    if !status.success() {
+        return Err(format!("mesh: exit {}; {err}", status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
 /// The mode a run dispatches on. Parsing it separately keeps the dispatch
 /// exhaustive: a renamed handler cannot slip past an unused arm.
 #[derive(Debug)]
@@ -678,6 +702,7 @@ enum Mode {
     Gates,
     Verify,
     Inspect,
+    Mesh,
     Pipeline,
 }
 
@@ -688,6 +713,7 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-inspect" => Ok(Mode::Inspect),
+        "--walsy-mesh" => Ok(Mode::Mesh),
         "--walsy-pipeline" => Ok(Mode::Pipeline),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
     }
@@ -729,6 +755,7 @@ fn main() -> ExitCode {
         Mode::Gates => gates(&workspace, &target),
         Mode::Verify => verify(&workspace, &target),
         Mode::Inspect => inspect(&workspace, &target, &argv[1..]),
+        Mode::Mesh => mesh(&workspace, &target, &argv[1..]),
         Mode::Pipeline => pipeline(&workspace, &target, &argv[1..]),
     };
     match result {
@@ -790,6 +817,7 @@ mod tests {
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(Some("--walsy-mesh")), Ok(Mode::Mesh)));
         assert!(matches!(mode_of(Some("--walsy-gbnf")), Ok(Mode::ShapeSpec)));
         assert!(matches!(mode_of(None), Ok(Mode::Flags)));
         // The unknown mode deliberately does not use the --walsy- prefix: the app
@@ -808,6 +836,7 @@ mod tests {
             "--walsy-verify",
             "--walsy-pipeline",
             "--walsy-autorun",
+            "--walsy-mesh",
             "--walsy-shape-spec",
             "--walsy-gbnf",
             "--walsy-inspect",
@@ -824,8 +853,13 @@ mod tests {
         let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/tests");
         let mut on_disk = std::collections::BTreeSet::new();
         for entry in fs::read_dir(&tests_dir).expect("app tests dir") {
-            let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
-            if let Some(stem) = name.strip_suffix(".rs") {
+            let entry = entry.expect("dir entry");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_dir() {
+                if entry.path().join("main.rs").is_file() {
+                    on_disk.insert(name);
+                }
+            } else if let Some(stem) = name.strip_suffix(".rs") {
                 on_disk.insert(stem.to_owned());
             }
         }
@@ -833,7 +867,10 @@ mod tests {
             TESTS.iter().map(|test| (*test).to_owned()).collect();
         assert_eq!(listed.len(), TESTS.len(), "duplicate in TESTS");
         for test in TESTS {
-            assert!(test.starts_with("global_"), "bad name {test}");
+            assert!(
+                test == "global" || test.starts_with("global_"),
+                "bad name {test}"
+            );
         }
         assert_eq!(listed, on_disk, "TESTS drifted from rust/app/tests");
     }

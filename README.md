@@ -86,12 +86,17 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | `--walsy-spec PATH` | — | write `specs.json` and, beside the strip, the drawn `<stem>-sheet.png` |
 | `--walsy-frames N` | — | write `<out>-frames.png` with N yaw steps, 1–32 |
 | `--walsy-inspect PATH` | — | read a strip back as one JSON line; conflicts with every other flag |
+| `--walsy-mesh <json|->` | — | evaluate one mesh3d JSON spec (or stdin) and print one JSON line; conflicts with every other flag |
 | `--walsy-strict` | off | refuse a degenerate carve with exit 3 |
 | `--walsy-verdict` | off | print one line of JSON instead of human progress lines |
 | `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; scales `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` in `specs.json`, which always carries them (default 1.0) |
 | `--walsy-view` | off | write `check.png` as a 2×2 four-up page (top, side, front, back) instead of the isometric preview; needs `--walsy-preview` |
 | `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
 | `--walsy-svg PATH` | — | write the four carved views as one SVG |
+| `--walsy-export PATH` | — | write a mesh: `.obj`/`.stl`/`.glb`/`.3mf`/`.step` |
+| `--walsy-turntable PATH` | — | write a seven-frame turntable PNG |
+| `--walsy-posterize N` | — | snap RGB to N levels per channel, 2–255 |
+| `--walsy-quantize N` | — | share one N-colour palette, 1–256 |
 
 `walsy-cli` — one entry point for the gate chain. Every long flag uses the
 `--walsy-` prefix and is matched in full (no abbreviations).
@@ -101,9 +106,10 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | *(bare)*, `-h`, `--help` | print the flag and gate reference |
 | `--walsy-flags` | flag and gate reference |
 | `--walsy-shape-spec` (alias `--walsy-gbnf`) | sheet-spec grammar (`references/walsy_shape.gbnf`) |
-| `--walsy-gates` | 25 app integration targets + mcp/lint/cli suites + HTML gesture harness + `lint check` |
+| `--walsy-gates` | 27 app integration targets (26 `global_*` files plus the `global` harness) + mcp/lint/cli suites + HTML gesture harness + `lint check` |
 | `--walsy-verify` | `lint verify` on a pinned, warm target |
-| `--walsy-inspect <strip.png>` | read a strip back as one JSON line |
+| `--walsy-inspect <png-or-mesh>` | read a PNG or an OBJ/STL/GLB mesh back as one JSON line |
+| `--walsy-mesh <json|->` | evaluate a mesh3d spec through the app and print one JSON report |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | carve, render, negative control, report |
 | `--version`, `-V`, `version` | print `walsy-cli 0.1.0` and exit 0 |
 
@@ -114,7 +120,7 @@ exactly four tools:
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
-| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive` | strip + `specs.json`, optional preview/viewer/frames/normals/emissive |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `colours`, `dark_thresh`, `bg_tol`, `mm_per_px`, `view`, `size`, `svg`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive`, `export`, `turntable`, `posterize`, `quantize` | strip + `specs.json`, optional check sheet/SVG/viewer/frames/normals/emissive/export/turntable/posterize/quantize |
 | `walsy_preview` | `sheet`, `out` | four-view check sheet |
 | `walsy_viewer` | `sheet`, `out` | HTML turntable viewer |
 | `walsy_lint` | `mode: "check" \| "verify"` | the skill checks |
@@ -160,8 +166,9 @@ cargo build --offline --release --manifest-path rust/cli/Cargo.toml
 rust/cli/target/release/walsy-cli --walsy-gates
 ```
 
-Exit 0 pass, 1 fail. The gate runs the app's 25 integration targets in a scoped
-thread beside the mcp and lint global tests, the cli unit tests, the helper unit
+Exit 0 pass, 1 fail. The gate runs the app's 27 integration targets (26
+`global_*` files plus the `global` harness) in a scoped thread beside the mcp and
+lint global tests, the cli unit tests, the helper unit
 suites, the HTML gesture harness (needs a Chrome-family browser; two targets also
 need `node`), then `lint check`. A warm `--walsy-pipeline` preset run takes about 20 s on a laptop;
 `--walsy-verify` runs the lint half alone. Helpers resolve from `WALSY_CLI` /
@@ -170,8 +177,8 @@ need `node`), then `lint check`. A warm `--walsy-pipeline` preset run takes abou
 
 ## Bench
 
-`sh bench/run.sh` carves five presets (apple, banana, grape, pear, sword — pass
-names to change the set) and appends one JSON line per preset to
+`sh bench/run.sh` carves eight presets (apple, banana, grape, koltuk, orange,
+pear, sandalye, sword — pass names to change the set) and appends one JSON line per preset to
 `bench/results.jsonl`. See `bench/README.md` for the schema and what the numbers
 do and do not prove.
 

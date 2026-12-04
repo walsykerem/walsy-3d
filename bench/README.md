@@ -7,7 +7,7 @@ and the four-view agreement score. A row without agreement is not comparable to
 another row: two strips of the same preset should agree to 3 decimals.
 
 ```sh
-sh bench/run.sh                          # apple banana grape pear sword, 3 runs each
+sh bench/run.sh                          # all eight presets, 3 runs each
 sh bench/run.sh grape sword              # named presets
 OUT=/tmp/x.jsonl RUNS=5 sh bench/run.sh  # elsewhere, more repetitions
 ```

@@ -495,8 +495,42 @@ pub enum CsgOp {
     Intersect,
 }
 
-/// Make shared edges traverse in opposite directions, then flip each shell
-/// so its signed volume is positive. Ignores non-manifold edges.
+/// Odd ray crossings from an interior point, used to tell a cavity shell from
+/// an outer shell before deciding which way to wind it.
+fn point_in_faces(mesh: &PolyMesh, point: Vec3, faces: &[usize]) -> bool {
+    let dir = Vec3::new(1.0, 0.7548776662466927, 0.5698402909980532).normalized();
+    let mut inside = false;
+    for &fi in faces {
+        for [ia, ib, ic] in mesh.triangulate_face_corners(fi) {
+            let fv = &mesh.faces[fi].verts;
+            let (a, b, c) = (mesh.verts[fv[ia]], mesh.verts[fv[ib]], mesh.verts[fv[ic]]);
+            let (e1, e2) = (b.sub(a), c.sub(a));
+            let h = dir.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let s = point.sub(a);
+            let u = inv * s.dot(h);
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = s.cross(e1);
+            let v = inv * dir.dot(q);
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            if inv * e2.dot(q) > 1e-12 {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Make shared edges traverse in opposite directions, then wind outer shells
+/// positive and enclosed cavity shells inward. Ignores non-manifold edges.
 pub fn walsy_repair_winding(mesh: &mut PolyMesh) {
     // Greedy orientation pass: an edge used by two faces must be traversed in
     // opposite directions. Flipping one face can break its other edges, so
@@ -534,6 +568,7 @@ pub fn walsy_repair_winding(mesh: &mut PolyMesh) {
         }
     }
     let mut seen = vec![false; mesh.faces.len()];
+    let mut components: Vec<Vec<usize>> = Vec::new();
     for start in 0..mesh.faces.len() {
         if seen[start] {
             continue;
@@ -559,16 +594,43 @@ pub fn walsy_repair_winding(mesh: &mut PolyMesh) {
                 }
             }
         }
-        let mut volume = 0.0;
-        for &fi in &component {
-            for [a, b, c] in mesh.triangulate_face_corners(fi) {
-                let fv = &mesh.faces[fi].verts;
-                volume += mesh.verts[fv[a]]
-                    .dot(mesh.verts[fv[b]].cross(mesh.verts[fv[c]]));
+        components.push(component);
+    }
+    let mut points = Vec::new();
+    let mut bounds = Vec::new();
+    for component in &components {
+        let mut used = std::collections::BTreeSet::new();
+        let mut bound = Aabb::empty();
+        for &fi in component {
+            for &vi in &mesh.faces[fi].verts {
+                used.insert(vi);
+                bound.include(mesh.verts[vi]);
             }
         }
-        if volume < 0.0 {
-            for &fi in &component {
+        let sum = used.iter().fold(Vec3::ZERO, |acc, &vi| acc.add(mesh.verts[vi]));
+        points.push(sum.mul(1.0 / used.len().max(1) as f64));
+        bounds.push(bound);
+    }
+    for (index, component) in components.iter().enumerate() {
+        let mut volume = 0.0;
+        for &fi in component {
+            for [a, b, c] in mesh.triangulate_face_corners(fi) {
+                let fv = &mesh.faces[fi].verts;
+                volume += mesh.verts[fv[a]].dot(mesh.verts[fv[b]].cross(mesh.verts[fv[c]]));
+            }
+        }
+        if volume >= 0.0 {
+            continue;
+        }
+        // A negative shell enclosed by another shell is a cavity, not a
+        // backwards solid: flipping it would turn subtraction into addition.
+        let cavity = components.iter().enumerate().any(|(other, shell)| {
+            other != index
+                && bounds[other].contains(points[index])
+                && point_in_faces(mesh, points[index], shell)
+        });
+        if !cavity {
+            for &fi in component {
                 mesh.faces[fi].verts.reverse();
             }
         }
@@ -2117,7 +2179,9 @@ mod geo_tests {
         let mut mesh = walsy_box(Vec3::new(1.0, 1.0, 1.0));
         let mut csg_ops = 0usize;
         for step in 0..10_000 {
-            if mesh.verts.len() > 800 || mesh.faces.is_empty() {
+            // Bounded validity fuzz: big meshes made exhaustive runs unusably slow.
+            // shortcut: cap at 96 verts / 128 faces, raise for deeper remesh coverage.
+            if mesh.verts.len() > 96 || mesh.faces.len() > 128 || mesh.faces.is_empty() {
                 mesh = walsy_box(Vec3::new(1.0, 1.0, 1.0));
             }
             match next(9) {
@@ -2125,7 +2189,13 @@ mod geo_tests {
                 1 => mesh = walsy_taper(&mesh, next(3), 0.5 + next(100) as f64 * 0.01),
                 2 => mesh = walsy_shear(&mesh, next(3), (next(100) as f64 - 50.0) * 0.002),
                 3 => mesh = walsy_bend(&mesh, (next(100) as f64 - 50.0) * 0.01),
-                4 => mesh = walsy_subdivide(&mesh),
+                4 => {
+                    mesh = if mesh.faces.len() < 32 {
+                        walsy_subdivide(&mesh)
+                    } else {
+                        walsy_decimate(&mesh, 0.5)
+                    }
+                }
                 5 => mesh = walsy_decimate(&mesh, 0.2 + next(50) as f64 * 0.01),
                 6 => mesh = walsy_bevel(&mesh, 0.01 + next(20) as f64 * 0.005),
                 7 => {

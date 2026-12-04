@@ -293,6 +293,13 @@ fn tools() -> Vec<Value> {
                     "slices": {"type": "integer", "minimum": 0, "maximum": 128, "description": "Omit to derive the count from the sheet; a count under 6 px per slice is refused"},
                     "shade": {"type": "number"},
                     "round": {"type": "boolean", "description": "Round the slice ends"},
+                    "colours": {"type": "integer", "minimum": 0, "maximum": 256, "description": "Palette size limit; 0 keeps every colour"},
+                    "dark_thresh": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Outline darkness threshold"},
+                    "bg_tol": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Background tolerance against the sheet's corner colour"},
+                    "mm_per_px": {"type": "number", "description": "Real-world millimetres per generated pixel (> 0, default 1.0)"},
+                    "view": {"type": "boolean", "description": "Write a 2x2 four-up check sheet instead of the isometric preview; needs preview"},
+                    "size": {"type": "integer", "minimum": 64, "maximum": 2048, "description": "Four-up cell edge in pixels (default 512)"},
+                    "svg": {"type": "string", "description": "Path for the four carved views as one SVG"},
                     "preview": {"type": "string", "description": "Path for the check sheet"},
                     "html": {"type": "string", "description": "Path for the HTML viewer"},
                     "spec": {"type": "string", "description": "Path for the generated specs.json (slices, slice size, artifact paths); default beside the strip"},
@@ -731,6 +738,28 @@ fn carve(args: &Value) -> Result<(String, Option<String>), String> {
     }
     if args.get("round").and_then(Value::as_bool) == Some(true) {
         argv.push("--walsy-round".to_owned());
+    }
+    for (key, flag) in [
+        ("colours", "--walsy-colours"),
+        ("dark_thresh", "--walsy-dark-thresh"),
+        ("bg_tol", "--walsy-bg-tol"),
+        ("size", "--walsy-size"),
+    ] {
+        if let Some(n) = args.get(key).and_then(Value::as_i64) {
+            argv.push(flag.to_owned());
+            argv.push(n.to_string());
+        }
+    }
+    if let Some(n) = args.get("mm_per_px").and_then(Value::as_f64) {
+        argv.push("--walsy-mm-per-px".to_owned());
+        argv.push(n.to_string());
+    }
+    if args.get("view").and_then(Value::as_bool) == Some(true) {
+        argv.push("--walsy-view".to_owned());
+    }
+    if let Some(path) = args.get("svg").and_then(Value::as_str) {
+        argv.push("--walsy-svg".to_owned());
+        argv.push(path.to_owned());
     }
     let preview = args
         .get("preview")
