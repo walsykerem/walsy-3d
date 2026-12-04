@@ -5,7 +5,12 @@ use std::process::{Command, Stdio};
 const BIN: &str = env!("CARGO_BIN_EXE_walsy-mcp");
 
 fn run_with_env(lines: &[String], env: &[(&str, &str)]) -> Vec<Value> {
+    run_args(lines, env, &[])
+}
+
+fn run_args(lines: &[String], env: &[(&str, &str)], args: &[&str]) -> Vec<Value> {
     let mut child = Command::new(BIN)
+        .args(args)
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -354,4 +359,115 @@ fn global_t11_rejects_unknown_arguments_and_preset_with_sheet() {
     assert!(replies[0]["error"]["message"].as_str().unwrap().contains("unknown argument: mod"));
     assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
     assert!(text(&replies[1]).contains("must be \"-\" with compose"));
+}
+
+#[test]
+fn global_t11_version_prints_the_crate_version_and_exits_zero() {
+    let output = Command::new(BIN).arg("--version").output().expect("run server");
+    assert!(output.status.success(), "exit {}", output.status);
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("version stdout").trim(),
+        format!("walsy-mcp {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_successful_preview_keeps_text_and_appends_a_png_block() {
+    let dir = scratch_dir("image-preview");
+    let out = dir.join("check.png");
+    std::fs::write(&out, [0xfb, 0xff, 0xbf]).expect("seed png");
+    let cli = stub(&dir, "ok.sh", "exit 0");
+    let replies = run_with_env(
+        &[call(1, "walsy_preview", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    let content = replies[0]["result"]["content"].as_array().expect("content");
+    assert_eq!(content.len(), 2, "text plus image: {}", replies[0]);
+    assert_eq!(content[0]["type"], "text");
+    assert!(content[0]["text"].as_str().unwrap().contains("preview"));
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert_eq!(content[1]["data"], "+/+/", "known base64 vector");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_successful_carve_keeps_text_and_appends_the_strip() {
+    let dir = scratch_dir("image-carve");
+    let out = dir.join("out.png");
+    for (path, body) in [
+        (&out, &b"\xfb\xff\xbf"[..]),
+        (&dir.join("out-check.png"), b"png"),
+        (&dir.join("out-viewer.html"), b"html"),
+        (&dir.join("out-specs.json"), b"{}"),
+    ] {
+        std::fs::write(path, body).expect("seed artifact");
+    }
+    let cli = stub(&dir, "ok.sh", "exit 0");
+    let replies = run_with_env(
+        &[call(1, "walsy_carve", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    let content = replies[0]["result"]["content"].as_array().expect("content");
+    assert_eq!(content.len(), 2, "text plus image: {}", replies[0]);
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["data"], "+/+/");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_oversized_image_is_omitted_from_the_text_block() {
+    let dir = scratch_dir("image-big");
+    let out = dir.join("check.png");
+    let big = (1 << 20) + 1;
+    std::fs::write(&out, vec![0u8; big]).expect("seed big png");
+    let cli = stub(&dir, "ok.sh", "exit 0");
+    let replies = run_with_env(
+        &[call(1, "walsy_preview", json!({"sheet":"in.png","out":out}))],
+        &[("WALSY_CLI", &cli)],
+    );
+    let content = replies[0]["result"]["content"].as_array().expect("content");
+    assert_eq!(content.len(), 1, "no image block: {}", replies[0]);
+    assert!(
+        content[0]["text"].as_str().unwrap().contains("image omitted: 1048577 bytes"),
+        "{}",
+        content[0]["text"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn global_t11_log_appends_one_jsonl_record_per_call() {
+    let dir = scratch_dir("log");
+    let log = dir.join("nested").join("calls.jsonl");
+    let lint = stub(&dir, "lint.sh", "exit 0");
+    let lines = vec![
+        call(1, "walsy_lint", json!({"mode":"check"})),
+        call(2, "walsy_lint", json!({"mode":"bogus"})),
+        call(3, "walsy_lint", json!({"mode":"check","mod":"check"})),
+    ];
+    let replies = run_args(
+        &lines,
+        &[("WALSY_LINT", &lint)],
+        &["--log", log.to_str().expect("utf8 log")],
+    );
+    assert_eq!(replies.len(), 3, "replies: {replies:?}");
+    let journal = std::fs::read_to_string(&log).expect("journal file");
+    let records: Vec<Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("jsonl record"))
+        .collect();
+    assert_eq!(records.len(), 3, "one record per call: {journal}");
+    let oks: Vec<&Value> = records.iter().map(|r| &r["ok"]).collect();
+    assert_eq!(oks, [&json!(true), &json!(false), &json!(false)]);
+    for record in &records {
+        assert_eq!(record["tool"], "walsy_lint");
+        assert!(record["ts"].as_u64().unwrap() > 1_600_000_000, "{record}");
+        assert!(record["ms"].is_number(), "{record}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
