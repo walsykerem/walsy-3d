@@ -176,10 +176,10 @@ Binary: `views_to_slices`. It clears background (transparent or flat), strips 1 
 | `--walsy-frames` / `--walsy-inspect` / `--walsy-strict` | *(none)* | `1..32` turn frames on one baseline beside `<out>` as `<stem>-frames.png`; inspect prints one JSON line about an existing PNG and does not carve; strict exits 3 when the strip is degenerate, thin or the views agree below 0.6 |
 | `--walsy-spec` | *(none)* | Path for the generated `specs.json`: real `slices`, `sliceWidth`, `sliceHeight` (from the strip) and artifact paths, including the drawn sheet; never hand-write it |
 | `--walsy-verdict` | off | Print one JSON line (`ok`, `slices`, `sliceW`, `sliceH`, `w`, `h`, `strip_bytes`, `preview_bytes`, `viewer_bytes`, `views`, `agreement`, `spec`) so a proven carve skips the vision check on `check.png` |
+| `--walsy-gbnf` | *(none)* | `walsy-cli --walsy-gbnf` prints the shipped sheet-spec grammar, the same bytes as `--walsy-shape-spec` |
+| `--version` / `-V` / `version` | *(none)* | `walsy-cli` prints `walsy-cli <crate version>` and exits 0 before any mode |
 
-Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code.
-
-`viewer.html` ships pointer drag orbit plus core controls: angle, squash, spacing, scale, slices, time, sun, light, shadow, outline, load PNG, 16-angle export, slice scan, exploded view and keyboard. Nothing else. Payload keys are `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back`.
+Open `check.png` immediately: verify all four extracted views, four turntable angles and the exploded view before writing integration code. `viewer.html` ships pointer drag orbit plus core controls: angle, squash, spacing, scale, slices, time, sun, light, shadow, outline, load PNG, 16-angle export, slice scan, exploded view and keyboard. Nothing else. Payload keys are `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back`.
 
 ## Done when
 
