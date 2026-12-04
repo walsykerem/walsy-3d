@@ -126,6 +126,142 @@ fn global_a2_same_spec_carves_byte_identical_output() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+fn carve(dir: &Path, name: &str, body: &str) -> std::process::Output {
+    let spec = dir.join(format!("{name}.shape"));
+    fs::write(&spec, body).unwrap();
+    let strip = dir.join(format!("{name}.png"));
+    Command::new(BIN)
+        .args([Path::new("--walsy-shape"), &spec, strip.as_path()])
+        .arg("--walsy-verdict")
+        .output()
+        .expect("carve binary must run")
+}
+
+#[test]
+fn global_a2_malformed_specs_fail_without_a_panic() {
+    let dir = temp_dir("adversarial");
+    let four = "\
+view 40 40
+rect 4,4 36,36 fill=#92a0b2 edge=#18181e
+view 40 40
+rect 4,4 36,36 fill=#be8724 edge=#18181e
+view 40 40
+rect 4,4 36,36 fill=#92a0b2 edge=#18181e
+view 40 40
+rect 4,4 36,36 fill=#7a4c2a edge=#18181e
+";
+    let thousand: String = (0..10_000)
+        .map(|i| format!("{},{}", i % 40, (i / 40) % 40))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cases = [
+        ("unknown-op", "view 40 40\nblob 4,4 fill=#101018\n".to_owned()),
+        ("unclosed-poly", "view 40 40\npoly 4,4 20,20 fill=#101018\n".to_owned()),
+        ("nan-coords", "view 40 40\nrect NaN,0 10,10 fill=#101018\n".to_owned()),
+        ("zero-view", "view 0 0\nrect 0,0 1,1 fill=#101018\n".to_owned()),
+        (
+            "huge-gon",
+            format!("view 40 40\npoly {thousand} fill=#101018\n"),
+        ),
+        (
+            "negative-rect",
+            four.replace("rect 4,4 36,36", "rect -20,-20 -2,-2"),
+        ),
+        // The grammar has no view names, so a duplicated view block is the
+        // duplicate-name case: it must be refused, not silently merged.
+        ("duplicate-view", format!("view 40 40\n{four}")),
+    ];
+    for (name, body) in cases {
+        let out = carve(&dir, name, &body);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name} stderr: {stderr}");
+        assert!(
+            stderr.lines().last().unwrap_or("").trim().len() > 0,
+            "{name} must name the problem"
+        );
+        assert!(!stderr.contains("panicked"), "{name} panicked: {stderr}");
+        assert!(
+            !dir.join(format!("{name}.png")).exists(),
+            "{name} must not write a strip"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn lcg(seed: &mut u64) -> u64 {
+    *seed = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *seed >> 33
+}
+
+fn random_spec(seed: &mut u64) -> String {
+    let palette = ["#3050a0", "#b07020", "#6a3a1a", "#207a4a"];
+    let mut spec = String::new();
+    for view in 0..4 {
+        let size = 40 + lcg(seed) % 57; // 40..=96 keeps the derived carve readable
+        let a = (size / 5) as i32;
+        let b = (size - a as u64) as i32;
+        let fill = palette[(lcg(seed) % 4) as usize];
+        let edge = palette[(lcg(seed) % 4) as usize];
+        spec.push_str(&format!("view {size} {size}\n"));
+        match lcg(seed) % 3 {
+            0 => spec.push_str(&format!("rect {a},{a} {b},{b} fill={fill} edge={edge}\n")),
+            1 => spec.push_str(&format!(
+                "circle {},{} {} fill={fill} edge={edge}\n",
+                size / 2,
+                size / 2,
+                size / 3
+            )),
+            _ => {
+                let mid = (size / 2) as i32;
+                let top = (size / 6) as i32;
+                let bottom = (size * 5 / 6) as i32;
+                spec.push_str(&format!(
+                    "poly {mid},{top} {a},{bottom} {b},{bottom} fill={fill} edge={edge}\n"
+                ));
+            }
+        }
+        // A one-pixel line keeps a plain filled block from being the only shape.
+        if view == 3 {
+            spec.push_str(&format!("line {a},{a} {b},{b} stroke=#101018\n"));
+        }
+    }
+    spec
+}
+
+#[test]
+fn global_a2_random_valid_specs_keep_the_strip_invariant() {
+    let dir = temp_dir("property");
+    let mut seed = 0x5eed_1234_abcd_ef01u64;
+    for iter in 0..200 {
+        let spec = random_spec(&mut seed);
+        let mut bytes = Vec::new();
+        let mut verdict = Value::Null;
+        for run in ["a", "b"] {
+            let out = carve(&dir, &format!("spec-{iter}-{run}"), &spec);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "iter {iter}: {stderr}\n{spec}");
+            verdict = last_json(&out);
+            bytes.push(fs::read(dir.join(format!("spec-{iter}-{run}.png"))).unwrap());
+        }
+        let slices = verdict["slices"].as_u64().unwrap_or(0);
+        let slice_w = verdict["sliceW"].as_u64().unwrap_or(0);
+        let slice_h = verdict["sliceH"].as_u64().unwrap_or(0);
+        let w = verdict["w"].as_u64().unwrap_or(0);
+        assert!(slices > 0 && slice_w > 0 && slice_h > 0, "iter {iter}: {verdict}");
+        assert_eq!(w % slices, 0, "iter {iter}: {verdict}");
+        assert_eq!(w, slices * slice_w, "iter {iter}: {verdict}");
+        assert_eq!(bytes[0], bytes[1], "iter {iter}: strip bytes differ\n{spec}");
+        fs::remove_file(dir.join(format!("spec-{iter}-a.png"))).unwrap();
+        fs::remove_file(dir.join(format!("spec-{iter}-b.png"))).unwrap();
+        for run in ["a", "b"] {
+            let _ = fs::remove_file(dir.join(format!("spec-{iter}-{run}.shape")));
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn global_a2_frames_reject_a_count_outside_the_range() {
     let out = Command::new(BIN)
