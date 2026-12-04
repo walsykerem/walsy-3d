@@ -65,7 +65,7 @@ cp "$root/rust/app/target/release/views_to_slices" \
    "$root/rust/mcp/target/release/walsy-mcp" \
    "$root/rust/cli/target/release/walsy-cli" "$stage/bin/"
 
-# Self-check: the tree must lint clean and carry no Python, targets or links.
+# Self-check: the tree must lint clean and carry no *.py, targets or links.
 # A `target` dir here can only come from a stray build inside a copied source;
 # drop it from the stage (never the source tree) and say so loudly.
 stray=$(find "$stage" -type d -name target -print)

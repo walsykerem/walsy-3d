@@ -1,4 +1,11 @@
 pub mod glyphs;
 pub mod engine;
 pub mod compose;
+pub mod export;
+pub mod frames;
+pub mod import;
+pub mod io;
 pub mod runner;
+pub mod scene;
+pub mod mesh;
+pub mod mesh3d;
