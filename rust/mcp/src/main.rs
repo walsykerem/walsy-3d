@@ -160,7 +160,7 @@ fn handle(request: Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "walsy-mcp", "version": "0.1.0"}
+            "serverInfo": {"name": "walsy-mcp", "version": env!("CARGO_PKG_VERSION")}
         }),
         "tools/list" => json!({"tools": tools()}),
         "tools/call" => {
@@ -362,11 +362,13 @@ fn call(name: &str, args: &Value) -> Value {
 
 /// An inline PNG block, or the reason it was left out of the reply.
 fn image_block(path: &str) -> Result<Value, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("image omitted: cannot read {path}: {e}"))?;
+    if meta.len() > MAX_IMAGE {
+        return Err(format!("image omitted: {} bytes", meta.len()));
+    }
     let bytes =
         std::fs::read(path).map_err(|e| format!("image omitted: cannot read {path}: {e}"))?;
-    if bytes.len() as u64 > MAX_IMAGE {
-        return Err(format!("image omitted: {} bytes", bytes.len()));
-    }
     Ok(json!({"type": "image", "mimeType": "image/png", "data": base64(&bytes)}))
 }
 
@@ -394,8 +396,24 @@ fn journal(tool: &str, ok: bool, elapsed: Duration) {
 }
 
 fn append_journal(path: &Path, tool: &str, ok: bool, elapsed: Duration) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    // The log target must already exist: creating directories from a CLI flag
+    // would let --log plant files in arbitrary locations.
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        Some(_) => Path::new("."),
+        None => return Err(io::Error::new(io::ErrorKind::InvalidInput, "log path has no parent")),
+    };
+    let parent_meta = std::fs::symlink_metadata(parent)?;
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "log parent is not an existing directory",
+        ));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "log path is a symlink"));
     }
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -417,12 +435,29 @@ fn text_arg(args: &Value, key: &str) -> Result<String, String> {
 fn helper(env_key: &str, default_relative: &str) -> Result<PathBuf, String> {
     let env_value = env::var(env_key).ok().filter(|value| !value.is_empty());
     let exe_dir = env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    Ok(resolve_helper(env_value.as_deref(), default_relative, exe_dir.as_deref()))
+    resolve_helper(env_value.as_deref(), default_relative, exe_dir.as_deref())
 }
 
-fn resolve_helper(env_value: Option<&str>, default_relative: &str, exe_dir: Option<&Path>) -> PathBuf {
+fn resolve_helper(env_value: Option<&str>, default_relative: &str, exe_dir: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = env_value {
-        return PathBuf::from(path);
+        // An operator-selected helper must be a real, executable file; a stray
+        // or symlinked path is never run. Mirrors the shipped CLI's sibling check.
+        let metadata = std::fs::symlink_metadata(path)
+            .map_err(|e| format!("{path} is set but is not accessible: {e}"))?;
+        if metadata.file_type().is_symlink() {
+            return Err(format!("{path} is set but is a symlink"));
+        }
+        if !metadata.is_file() {
+            return Err(format!("{path} is set but is not a file"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return Err(format!("{path} is set but is not executable"));
+            }
+        }
+        return Ok(PathBuf::from(path));
     }
     // Installed layout: the helpers ship next to the server in `bin/`.
     let name = Path::new(default_relative)
@@ -432,11 +467,21 @@ fn resolve_helper(env_value: Option<&str>, default_relative: &str, exe_dir: Opti
         .to_string();
     if let Some(dir) = exe_dir {
         let sibling = dir.join(&name);
-        if sibling.is_file() {
-            return sibling;
+        if let Ok(metadata) = std::fs::metadata(&sibling)
+            && metadata.is_file()
+        {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o111 != 0 {
+                    return Ok(sibling);
+                }
+            }
+            #[cfg(not(unix))]
+            return Ok(sibling);
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(default_relative)
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join(default_relative))
 }
 
 fn artifact_ok(path: &str) -> Result<u64, String> {
@@ -641,7 +686,7 @@ fn carve(args: &Value) -> Result<(String, Option<String>), String> {
     // `out` is optional when a spec draws the sheet: write the strip beside the
     // spec instead of forcing the caller to invent both a sentinel and a path.
     let out = resolve_out(args, shape.as_deref(), shape_text.is_some())?;
-    if let Some(slices) = args.get("slices") {
+    if let Some(slices) = args.get("slices").filter(|value| !value.is_null()) {
         let n = slices.as_i64().ok_or_else(|| format!("invalid slices: {slices}"))?;
         if !(0..=128).contains(&n) {
             return Err(format!("out of range slices: {n}"));
@@ -718,7 +763,7 @@ fn carve(args: &Value) -> Result<(String, Option<String>), String> {
             argv.push(path.to_owned());
         }
     }
-    if let Some(n) = args.get("frames") {
+    if let Some(n) = args.get("frames").filter(|value| !value.is_null()) {
         let n = n.as_i64().ok_or_else(|| format!("invalid frames: {n}"))?;
         if !(1..=32).contains(&n) {
             return Err(format!("invalid frames: {n} (1..32)"));
@@ -1017,24 +1062,39 @@ mod tests {
         assert_eq!(reply["id"], json!(7));
     }
 
+    #[cfg(unix)]
     #[test]
     fn helper_resolves_env_then_sibling_then_build_tree() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("walsy-helper-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let sibling = dir.join("views_to_slices");
         std::fs::write(&sibling, b"x").expect("seed sibling");
+        std::fs::set_permissions(&sibling, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_eq!(
-            resolve_helper(None, "../app/target/release/views_to_slices", Some(&dir)),
+            resolve_helper(None, "../app/target/release/views_to_slices", Some(&dir)).unwrap(),
             sibling
         );
+        let explicit = dir.join("explicit-cli");
+        std::fs::write(&explicit, b"x").expect("seed explicit");
+        std::fs::set_permissions(&explicit, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_eq!(
-            resolve_helper(Some("/opt/explicit/cli"), "../app/target/release/views_to_slices", Some(&dir)),
-            PathBuf::from("/opt/explicit/cli")
+            resolve_helper(Some(explicit.to_str().unwrap()), "../app/target/release/views_to_slices", Some(&dir)).unwrap(),
+            explicit
         );
+        // a non-executable env path is rejected
+        let bad = dir.join("bad-cli");
+        std::fs::write(&bad, b"x").expect("seed bad");
+        assert!(resolve_helper(Some(bad.to_str().unwrap()), "../app/target/release/views_to_slices", Some(&dir)).is_err());
+        // a symlink is rejected
+        let link = dir.join("link-cli");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&explicit, &link).expect("symlink");
+        assert!(resolve_helper(Some(link.to_str().unwrap()), "../app/target/release/views_to_slices", Some(&dir)).is_err());
         let missing = dir.join("empty");
         std::fs::create_dir_all(&missing).expect("temp dir");
         assert_eq!(
-            resolve_helper(None, "../app/target/release/views_to_slices", Some(&missing)),
+            resolve_helper(None, "../app/target/release/views_to_slices", Some(&missing)).unwrap(),
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/target/release/views_to_slices")
         );
         let _ = std::fs::remove_dir_all(&dir);

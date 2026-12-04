@@ -443,7 +443,7 @@ fn global_t11_oversized_image_is_omitted_from_the_text_block() {
 #[test]
 fn global_t11_log_appends_one_jsonl_record_per_call() {
     let dir = scratch_dir("log");
-    let log = dir.join("nested").join("calls.jsonl");
+    let log = dir.join("calls.jsonl");
     let lint = stub(&dir, "lint.sh", "exit 0");
     let lines = vec![
         call(1, "walsy_lint", json!({"mode":"check"})),
