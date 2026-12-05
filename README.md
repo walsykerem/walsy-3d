@@ -55,6 +55,18 @@ A plain-text shape spec works too (`examples/sword.shape`, grammar in
 views_to_slices --walsy-shape examples/sword.shape out/sword-slices.png
 ```
 
+## 30 s delivery contract
+
+Input: object name + style intent → one existing preset (`apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`). Run from the skill root:
+
+```sh
+env/walsy-cli-target/release/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
+```
+
+Deliver from `<dir>/`: `slices.png`, `check.png`, `viewer.html`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log`, `lint-check.log`, `lint-verify.log`, `autopipeline-report.md`.
+
+Quality: view agreement ≥0.6 (`--walsy-strict` refusal is `ERR: strict: ...`, exit 3), two Chrome angle screenshots, negative control, tests, lint check/verify. Timing evidence: `<dir>/autopipeline-report.md` (`Toplam: … µs/run`). Budget ≤30,000 ms; measured baseline 158,730 ms; claim it met only after a timed run you performed. Budget requires warm release binaries under `env/walsy-cli-target/release/` and a warm gate cache: after any source/build change, run one throwaway `walsy-cli --walsy-pipeline apple --walsy-autorun <tmp>` before timing. A cold gate cache costs minutes and is setup, not delivery; no cold build or install inside the timed run.
+
 ## CLI reference
 
 `views_to_slices [flags] sheet out` — a four-view sheet PNG plus the output strip
@@ -172,7 +184,7 @@ Exit 0 pass, 1 fail. The gate runs the app's 27 integration targets (26
 `global_*` files plus the `global` harness) in a scoped thread beside the mcp and
 lint global tests, the cli unit tests, the helper unit
 suites, the HTML gesture harness (needs a Chrome-family browser; two targets also
-need `node`), then `lint check`. A warm `--walsy-pipeline` preset run takes about 20 s on a laptop;
+need `node`), then `lint check`. `--walsy-pipeline` timing is recorded in its report (see "30 s delivery contract");
 `--walsy-verify` runs the lint half alone. Helpers resolve from `WALSY_CLI` /
 `WALSY_LINT`, then the source `rust/<crate>/target/release/` tree, then a shipped
 `bin/`. `CARGO_TARGET_DIR` defaults to `<root>/env/walsy-cli-target`.

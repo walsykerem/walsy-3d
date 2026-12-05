@@ -49,3 +49,43 @@ carves, including process spawn.
   19x20 slices, the auto count yields 37x39. So `min_ms` and `strip_bytes` are
   only comparable between rows with the same `slices`.
 
+## End-to-end delivery bench
+
+`sh bench/e2e.sh [preset...]` (default `apple grape pear sword`) measures the
+prompt -> delivered-objects contract. It appends one JSON line per preset to
+`bench/e2e-results.jsonl` (`E2E_RESULTS` overrides the path). Each run uses a
+fresh directory under `bench/e2e-out` (`E2E_OUT` overrides it; TMPDIR is used
+when that directory cannot be created) and invokes
+`walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>` unchanged. The clock
+stops as soon as all required artifacts exist, not when the wrapper exits; the
+wrapper's exit status still counts toward quality.
+
+Prewarm once after any source/build change with a throwaway `walsy-cli --walsy-pipeline apple --walsy-autorun <tmp>`; the gate cache is keyed to source mtimes and commit. `e2e.sh` never warms inside the timed window, so a cold cache legitimately reports `delivered:0`.
+
+Resolution happens before the clock starts, with no implicit build:
+`$WALSY_CLI`, then `$CARGO_TARGET_DIR/release/walsy-cli`,
+`env/walsy-cli-target/release/walsy-cli`, `rust/cli/target/release/walsy-cli`,
+`bin/walsy-cli` and finally `PATH`. A missing binary fails with a clear message
+before any timing starts. Slice metrics come from
+`views_to_slices --walsy-compose <preset> <tmp> --walsy-verdict` when the app
+binary is resolvable, otherwise from `specs.json` / the report; those extra
+reads are untimed.
+
+Required artifacts: `slices.png`, `check.png`, `viewer.html`,
+`<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`,
+`tests.log`, `autopipeline-report.md`. Each must be non-empty; PNG
+dimensions are read from the IHDR with `od` and must be positive. `specs.json`
+is optional fallback metrics, not a delivery requirement. Quality also
+requires CLI exit 0, no `FAIL` row in the report, `ok:true` from the verdict,
+more than one slice, positive slice size and agreement >= 0.6.
+
+`delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
+otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
+with a whole-second `date` fallback. `strip_bytes` is the measured size of
+`slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
+`*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels.
+
+Self-check: `sh -n bench/e2e.sh`, then after a run
+`perl -MJSON::PP -e 'decode_json($_) while <>' bench/e2e-results.jsonl`.
+An empty result file is valid; a malformed line exits non-zero.
+

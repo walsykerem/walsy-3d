@@ -241,15 +241,15 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 - **Approval gate:** image generation, dense re-carve, batch exports, installs and writes outside the chain require approval before starting.
 - **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check. **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms; projected gain = `share × (1 − 1/speedup)`, and below ~1% share call it a micro-optimization and stop.
 - **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate; re-run only if the artifact changed. **Lint self-audit:** after edits run both commands below; fix the cause, then re-run only if the artifact changed.
-
 ```
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
 Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags` or `--walsy-verify`, and the sibling `bin/lint-skill check`/`verify`; `--walsy-gates` and `--walsy-pipeline <preset> --walsy-autorun <dir>` need the full repo checkout (app `rust/` sources and tests). Modes, env and measured gains in `references/cli.md`.
-
+## 30 s delivery contract
+- Prompt = object name + style intent → one preset (`apple|banana|grape|koltuk|orange|pear|sandalye|sword`), no new preset. From skill root: `env/walsy-cli-target/release/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>`. After any source/build change, run one throwaway autopipeline first to warm the gate cache; timed run needs warm release binaries AND warm gate cache, no cold build/install/edit inside it.
+- Deliver `<dir>/slices.png`, `check.png`, `viewer.html`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log`, `lint-check.log`, `lint-verify.log`, `autopipeline-report.md`. Quality: agreement ≥0.6, strict exit 3 on `ERR: strict: ...`; both Chrome angles, negative control, tests and lint check/verify pass. Timing evidence `<dir>/autopipeline-report.md` (`Toplam: … µs/run`); baseline 158730 ms, claim ≤30000 ms only after your own timed run.
 ## MCP server
-
 Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes, and `walsy_carve` returns the strip image inline while `walsy_preview` returns the check-sheet image inline.
 
 | Tool | Call with | Returns |

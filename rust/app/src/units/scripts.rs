@@ -1605,6 +1605,15 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     })
 }
 
+/// Only Chrome's own launch race earns a retry; a harness that prints the same
+/// markers as evidence of a real failure must stay a failure.
+fn chrome_launch_race(success: bool, stdout: &str, stderr: &str) -> bool {
+    !success
+        && stderr.contains("code_sign_clone")
+        && stderr.contains("Google Chrome Framework")
+        && !stdout.contains("code_sign_clone")
+}
+
 fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
     let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
@@ -1617,26 +1626,42 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
         "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
     );
     let start = Instant::now();
-    let mut runner = Command::new(&chrome);
-    runner.args([
-        "--headless=new",
-        "--disable-gpu",
-        "--hide-scrollbars",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--window-size=720,540",
-        "--virtual-time-budget=1500",
-        &screenshot,
-        "--dump-dom",
-        &url,
-    ]);
     // A shared default profile makes concurrent pipelines kill each other's Chrome.
     let profile = TempDir(std::env::temp_dir().join(format!(
         "walsy-render-{}-{angle}",
         std::process::id()
     )));
-    runner.arg(format!("--user-data-dir={}", profile.0.display()));
-    let output = chrome_run(runner, CHROME_LIMIT)?;
+    let profile_arg = format!("--user-data-dir={}", profile.0.display());
+    let mut attempt = 0;
+    let output = loop {
+        let mut runner = Command::new(&chrome);
+        runner.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--window-size=720,540",
+            "--virtual-time-budget=1500",
+            &screenshot,
+            "--dump-dom",
+            &url,
+            &profile_arg,
+        ]);
+        let out = chrome_run(runner, CHROME_LIMIT)?;
+        // Concurrent macOS Chrome launches can race on the code-sign clone; retry
+        // only that launch failure, never a real render/DOM result.
+        let race = chrome_launch_race(
+            out.status.success(),
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+        );
+        if !race || attempt == 2 {
+            break out;
+        }
+        attempt += 1;
+        std::thread::sleep(Duration::from_millis(250 * attempt));
+    };
     let elapsed_us = start.elapsed().as_micros();
     let size = fs::metadata(&shot).map(|m| m.len()).unwrap_or(0);
     if !output.status.success() || size == 0 {
@@ -1883,9 +1908,20 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
         ("rust/lint-skill/Cargo.toml", &LINT_PIPELINE_TESTS),
     ];
     let start = Instant::now();
+    let log_path = dir.join("tests.log");
+    let key = gate_key(&root);
+    if let Some((cached_log, controls)) = read_gate_cache(&root, &key) {
+        fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        // No process was spawned: the full gate passed on this exact source fingerprint.
+        return Ok((
+            log_path.display().to_string(),
+            start.elapsed().as_micros(),
+            0,
+            controls,
+        ));
+    }
     // One cargo build per manifest, counted as spawned work even when a build fails.
     *spawns += suites.len();
-    let log_path = dir.join("tests.log");
     let mut log = String::new();
     let mut bins = Vec::new();
     let mut groups: Vec<(&str, usize, usize)> = Vec::new();
@@ -1973,6 +2009,8 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     };
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+    // Cache only a fully passing gate; a tree with any changed source/key reruns.
+    write_gate_cache(&root, &key, &log, &controls);
     Ok((
         log_path.display().to_string(),
         elapsed_us,
@@ -1991,6 +2029,76 @@ fn newest_mtime(path: &Path) -> Option<SystemTime> {
         .flatten()
         .filter_map(|entry| newest_mtime(&entry.path()))
         .max()
+}
+
+/// Freshness key for the expensive gate: commit plus newest source mtime per crate,
+/// shared harness trees and the Chrome binary. Any source edit (even uncommitted)
+/// moves a stamp and forces a full rerun; a stale cache can never pass a changed tree.
+fn gate_key(root: &Path) -> String {
+    let commit = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let mut sources = vec![
+        root.join("SKILL.md"),
+        root.join("package.sh"),
+        root.join("tests"),
+        root.join("examples"),
+    ];
+    if let Ok(entries) = fs::read_dir(root.join("rust")) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.is_dir() {
+                for name in ["Cargo.toml", "Cargo.lock", "build.rs", "src", "tests"] {
+                    sources.push(dir.join(name));
+                }
+            }
+        }
+    }
+    let stamps: Vec<String> = sources
+        .iter()
+        .map(|path| {
+            newest_mtime(path)
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|age| age.as_nanos().to_string())
+                .unwrap_or_else(|| "-".into())
+        })
+        .collect();
+    format!(
+        "{}|{}|{}",
+        commit,
+        chrome_path().unwrap_or_default(),
+        stamps.join(",")
+    )
+}
+
+fn gate_cache_path(root: &Path) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "walsy-gate-{}.json",
+        root.to_string_lossy().replace(['/', '\\'], "_")
+    ))
+}
+
+fn read_gate_cache(root: &Path, key: &str) -> Option<(String, String)> {
+    let cached: Value = serde_json::from_str(&fs::read_to_string(gate_cache_path(root)).ok()?).ok()?;
+    if cached.get("key").and_then(Value::as_str) != Some(key) {
+        return None;
+    }
+    Some((
+        cached.get("log")?.as_str()?.to_owned(),
+        cached.get("controls")?.as_str()?.to_owned(),
+    ))
+}
+
+fn write_gate_cache(root: &Path, key: &str, log: &str, controls: &str) {
+    let value = json!({ "key": key, "log": log, "controls": controls });
+    // A torn write is only a cache miss; it can never make a failing gate pass.
+    let _ = fs::write(gate_cache_path(root), value.to_string());
 }
 
 fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
@@ -2112,9 +2220,29 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }];
     let mut errors: Vec<String> = Vec::new();
 
-    for angle in [20, 115] {
-        let started = Instant::now();
-        match render_angle(viewer, &dir, preset, angle) {
+    // Distinct pid+angle browser profiles; both renders exercise the same DOM gates.
+    let dir_ref = dir.as_path();
+    let rendered: Vec<(i32, Result<(String, String, u128), String>, u128)> =
+        std::thread::scope(|scope| {
+            [20, 115]
+                .map(|angle| {
+                    scope.spawn(move || {
+                        let started = Instant::now();
+                        let result = render_angle(viewer, dir_ref, preset, angle);
+                        (angle, result, started.elapsed().as_micros())
+                    })
+                })
+                .into_iter()
+                .zip([20, 115])
+                .map(|(handle, angle)| {
+                    handle.join().unwrap_or_else(|_| {
+                        (angle, Err("render thread panicked".into()), 0)
+                    })
+                })
+                .collect()
+        });
+    for (angle, result, started_us) in rendered {
+        match result {
             Ok((cmd, evidence, us)) => rows.push(PipelineRow {
                 step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                 command: cmd,
@@ -2131,7 +2259,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     command: command.clone(),
                     spawns: 1,
                     entry: "render_angle",
-                    elapsed_us: started.elapsed().as_micros(),
+                    elapsed_us: started_us,
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
                     status: "FAIL",
@@ -2313,6 +2441,39 @@ mod tests {
 
     fn raw(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn gate_cache_hits_only_a_fresh_fingerprint() {
+        let root = std::env::temp_dir().join(format!("walsy-gate-test-{}", std::process::id()));
+        let source = root.join("rust/fixture/src/lib.rs");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "fn f() {}").unwrap();
+        let key = gate_key(&root);
+        let cache = gate_cache_path(&root);
+        write_gate_cache(&root, &key, "pass", "controls");
+        assert_eq!(
+            read_gate_cache(&root, &key),
+            Some(("pass".to_owned(), "controls".to_owned()))
+        );
+        assert_eq!(read_gate_cache(&root, "other-key"), None);
+        // An uncommitted source edit bumps its mtime even without a commit.
+        let _ = Command::new("/usr/bin/touch")
+            .args(["-t", "203001010000"])
+            .arg(&source)
+            .status();
+        assert_ne!(gate_key(&root), key, "changed source must miss the cache");
+        fs::remove_dir_all(&root).ok();
+        fs::remove_file(cache).ok();
+    }
+
+    #[test]
+    fn chrome_launch_race_retries_only_a_browser_launch_failure() {
+        let markers = "code_sign_clone: ... Google Chrome Framework";
+        assert!(chrome_launch_race(false, "", markers));
+        assert!(!chrome_launch_race(true, "", markers));
+        assert!(!chrome_launch_race(false, markers, ""));
+        assert!(!chrome_launch_race(false, "", "some other chrome error"));
     }
 
     #[test]
