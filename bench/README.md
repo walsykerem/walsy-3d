@@ -89,3 +89,63 @@ Self-check: `sh -n bench/e2e.sh`, then after a run
 `perl -MJSON::PP -e 'decode_json($_) while <>' bench/e2e-results.jsonl`.
 An empty result file is valid; a malformed line exits non-zero.
 
+## Cold from-scratch e2e bench
+
+`sh bench/cold-e2e.sh` measures the whole delivery cost, not the warm
+`e2e.sh` number. One monotonic clock starts before the clone and stops after
+`bench/e2e.sh` returns: fresh clone of `fix11`, release build of app,
+lint-skill, mcp and cli, the full `walsy-cli --walsy-gates` set, then one
+cold pipeline run over all eight presets (`apple banana grape koltuk orange
+pear sandalye sword`). It never prewarms, never uses the current checkout's
+cargo target or gate cache, and appends one summary row after the eight
+per-preset rows from
+`bench/e2e.sh`. Expect a total much larger than a warmed `e2e.sh` delivery.
+
+```sh
+sh bench/cold-e2e.sh
+COLD_E2E_OUT=/tmp/walsy-cold-e2e.jsonl sh bench/cold-e2e.sh
+COLD_E2E_ARTIFACTS=/tmp/walsy-cold-e2e-out sh bench/cold-e2e.sh
+```
+
+`COLD_E2E_OUT` is the JSONL path (default `$TMPDIR/walsy-cold-e2e.jsonl`).
+`COLD_E2E_ARTIFACTS` is the artifact directory (default inside the fresh work
+dir). The work dir and logs are kept and printed. `WALSY_CLI` is set for
+`bench/e2e.sh` as requested, but the built CLI is wrapped: `--walsy-compose`
+is forwarded to the built `views_to_slices` (the same path is also used as the
+app by `e2e.sh`), and every other mode unsets `WALSY_CLI` before exec because
+`rust/cli` reuses that env var as its app-helper override. A nonzero
+per-preset row stops the script and prints the exact pipeline command and its
+`pipeline.log`, because `bench/e2e.sh` itself exits 0 on failed delivery.
+Builds use an offline-first cargo command with an online retry per manifest;
+`build_offline_fallback` and `offline_failures` record that path. Tests are offline-only: one
+`walsy-cli --walsy-gates` run covers the app integration tests, lint-skill, scripts-rs, cli and mcp
+suites in parallel.
+
+### Cold summary row schema (last JSONL line)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ts` | string | UTC ISO-8601 time the run finished |
+| `commit`, `host`, `branch` | string | cloned commit, `uname` host, `fix11` |
+| `tool` | string | `walsy-cold-e2e` |
+| `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
+| `presets` | int | number of e2e rows; always 8 |
+| `clone_ms`, `build_ms`, `tests_ms` | int | phase wall time |
+| `first_delivery_ms` | int | from run start to first preset's artifact-ready `elapsed_ms` |
+| `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`, including remaining presets and wrapper overhead |
+| `total_ms` | int | whole run, one monotonic clock |
+| `within_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
+| `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 8 e2e rows agree |
+| `all_delivered` | int | 1 only when all 8 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
+| `any_fail` | int | 1 only on artifact/quality failure; a cold run over 30 s does not set it |
+| `late` | int | 1 when `total_ms` > 30000; informational here, not a delivery failure |
+| `build_offline_fallback`, `offline_failures` | int | online retry used / number of offline build failures |
+| `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
+
+The eight rows before the summary keep the `bench/e2e.sh` schema above; their
+`elapsed_ms` is pipeline-only. `within_30s` therefore answers a different
+question from `e2e.sh` `delivered`, which is 30 s pipeline-only. A cold run can
+have `within_30s:0`, `all_delivered:0` and `any_fail:0` when every preset still
+passes artifact and quality checks but exceeds the warm contract. The script
+exits 1 only for artifact/quality failures, not for `total_ms` over 30 s.
+
