@@ -84,6 +84,41 @@ commit=$(git rev-parse --short HEAD) || die 'cannot read cloned commit'
 mkdir -p "$artifacts" || die "cannot create $artifacts"
 printf 'work=%s commit=%s\n' "$work" "$commit"
 
+# Debug info is not evidence: stripping it cuts the gate's clean compile from
+# ~150 s to ~35 s without changing a single test assertion.
+export CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_DEV_DEBUG=0
+test_target=$work/env/walsy-test-target
+
+prewarm_tests() {
+  export CARGO_TARGET_DIR="$test_target"
+  set -e
+  app_flags=''
+  for t in global global_a1_cli_contract global_a1_pipeline_index global_a3_mesh_bridge \
+    global_a1_global_html global_a1_skill_gate global_a1_autopipeline_gates \
+    global_a2_frames_strict_inspect global_a2_front_back_mirror global_a2_shape_spec \
+    global_a2_shape_stdin_verdict global_a2_side_nose global_a2_slices_max \
+    global_a2_slices_one global_a2_slices_zero global_t01_payload_contract \
+    global_t02_slice_contract global_t03_dog_parity global_t04_turntable \
+    global_t05_zoom_anchor global_t06_slide_scan global_t07_projection \
+    global_t08_html_links global_t10_gate_chain global_t12_viewer_keys \
+    global_t12_viewer_script_drift global_t_presets; do
+    app_flags="$app_flags --test $t"
+  done
+  cargo test --offline -q --no-run --manifest-path "$work/rust/app/Cargo.toml" $app_flags
+  cargo test --offline -q --no-run --manifest-path "$work/rust/cli/Cargo.toml"
+  cargo test --offline -q --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --test global_t11_mcp_protocol
+  cargo test --offline -q --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --test global_t09_lint_negative
+  cargo test --offline -q --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --lib
+  jobs=$(sysctl -n hw.ncpu 2>/dev/null || printf 4)
+  cargo test --offline -q --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --tests -- --test-threads="$jobs"
+  cargo test --offline -q --no-run --manifest-path "$work/rust/app/Cargo.toml" --bins
+  cargo test --offline -q --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --bins
+  cargo test --offline -q --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --bins
+}
+prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
+prewarm_pid=$!
+
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
 # Absolute manifest paths on purpose: cargo hashes the `--manifest-path` form into
@@ -100,9 +135,17 @@ printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \
   "$build_ms" "$build_offline_fallback" "$offline_failures"
 
 x0=$(now_ms)
+if ! wait "$prewarm_pid"; then
+  cat "$logs/prewarm-tests.log" >&2
+  die "gate prewarm failed (log: $logs/prewarm-tests.log)"
+fi
+# Tests read the prewarmed target; shipped release helpers beside the CLI stay
+# in $target and the delivery below switches back to it.
+export CARGO_TARGET_DIR="$test_target"
 # --walsy-gates runs lint check through the same helper override the CLI uses.
 export WALSY_LINT="$target/release/lint-skill"
 run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
+export CARGO_TARGET_DIR="$target"
 x1=$(now_ms)
 tests_ms=$((x1 - x0))
 printf 'tests_ms=%s\n' "$tests_ms"
@@ -114,7 +157,7 @@ cli=$target/release/walsy-cli
 # treats WALSY_CLI as the app, so the wrapper forwards --walsy-compose to the
 # built views_to_slices and every other mode to the built CLI.
 cp "$cli" "$cli.real" || die "cannot preserve $cli"
-printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
+printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
 chmod 755 "$cli" || die "cannot make $cli executable"
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"
