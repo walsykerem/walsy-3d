@@ -24,12 +24,16 @@ const SKILL_TREE_DIRS: &[&str] = &["examples", "mcp", "references", "rust", "tes
 // banned tooling on purpose, so it is exempt from the content scan.
 const NON_CONTENT_FILES: &[&str] = &["package.sh"];
 
+// Contract: this is the MCP tool surface, exactly four tools. Standard tools
+// are checked separately so the payload contract cannot drift to ten tools.
 const TOOL_SURFACE: &[&[&str]] = &[
     &["walsy", "_carve"],
     &["walsy", "_preview"],
     &["walsy", "_viewer"],
     &["walsy", "_lint"],
 ];
+
+const STANDARD_TOOL_SURFACE: &[&str] = &["Read", "Write", "Edit", "Bash", "Glob", "Grep"];
 
 const PAYLOAD_KEYS: &[&str] = &[
     "title",
@@ -484,6 +488,9 @@ fn structural_errors(text: &str) -> Vec<String> {
                 out.push(format!("Creator editing boundary missing: {marker}"));
             }
         }
+        if !sec.contains("Generated artifacts belong in `src/outputs/`") {
+            out.push("Creator editing boundary missing: Generated artifacts belong in `src/outputs/`".to_string());
+        }
     } else {
         out.push("section missing: ## Creator editing boundary".to_string());
     }
@@ -668,6 +675,11 @@ fn check(override_md: Option<&str>) -> i32 {
     });
     if !frontmatter_disables_invocation(front) {
         missing.push("frontmatter: disable-model-invocation: true".to_string());
+    }
+    for tool in STANDARD_TOOL_SURFACE {
+        if !allowed.iter().any(|t| t.eq_ignore_ascii_case(tool)) {
+            missing.push(format!("frontmatter: tool surface {tool}"));
+        }
     }
     for parts in TOOL_SURFACE {
         let token = assembled(parts);
@@ -1296,13 +1308,22 @@ mod tests {
 ## Goal and Gate\nentry gate then exit gate\n\n\
 ### Artifact chain\nBRIEF.md then specs.json then PLAN.md then src/outputs/\n\n\
 ### Keep scope exact\nKeep scope exact\n\n\
-## Creator editing boundary\nbetween walsy:user-begin and walsy:user-end\n\n\
+## Creator editing boundary\nbetween walsy:user-begin and walsy:user-end; Generated artifacts belong in `src/outputs/`\n\n\
 DonE when 1\nDone when 2\nDONE WHEN 3\ndone when 4\n\
 early exit; discount gate; cost visibility; trust results\n";
 
     #[test]
     fn fixture_passes() {
         assert!(structural_errors(FIXTURE).is_empty());
+    }
+
+    #[test]
+    fn mcp_tool_surface_is_exactly_four() {
+        let tools: Vec<String> = TOOL_SURFACE.iter().map(|parts| assembled(parts)).collect();
+        assert_eq!(
+            tools,
+            ["walsy_carve", "walsy_preview", "walsy_viewer", "walsy_lint"]
+        );
     }
 
     #[test]
@@ -1338,6 +1359,20 @@ early exit; discount gate; cost visibility; trust results\n";
         assert!(structural_errors(&text)
             .iter()
             .any(|e| e == "Artifact chain missing: specs.json"));
+    }
+
+    #[test]
+    fn creator_boundary_requires_generated_artifacts_phrase() {
+        let text = FIXTURE.replace(
+            "Generated artifacts belong in `src/outputs/`",
+            "MISSING_PHRASE",
+        );
+        assert!(
+            structural_errors(&text)
+                .iter()
+                .any(|e| e.contains("Generated artifacts belong in")),
+            "missing phrase not detected"
+        );
     }
 
     #[test]

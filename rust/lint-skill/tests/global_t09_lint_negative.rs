@@ -14,7 +14,7 @@ const VALID: &str = "\
 ---
 name: walsy-3d
 description: Build fake-3D rotatable pixel art from PNG slices.
-allowed-tools: walsy_carve, walsy_lint, walsy_preview, walsy_viewer
+allowed-tools: Read, Write, Edit, Bash, Glob, Grep, walsy_carve, walsy_lint, walsy_preview, walsy_viewer
 disable-model-invocation: true
 ---
 ## Negative scope
@@ -31,7 +31,7 @@ BRIEF.md then specs.json then PLAN.md then src/outputs/
 Keep scope exact.
 
 ## Creator editing boundary
-between walsy:user-begin and walsy:user-end.
+between walsy:user-begin and walsy:user-end; Generated artifacts belong in `src/outputs/`.
 
 ## Done when
 done when 1
@@ -81,7 +81,10 @@ cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
 Test dosyalarından mutlaka test et: `tests/global/*.html` ve `rust/*/tests/global_t*.rs` dosyaları `check`/`verify` öncesinde çalıştırılır; negatif kontrol sonucu raporlanır.
 ";
 
-const ALL_TOOLS: [&str; 4] = ["walsy_carve", "walsy_lint", "walsy_preview", "walsy_viewer"];
+const ALL_TOOLS: [&str; 10] = [
+    "Read", "Write", "Edit", "Bash", "Glob", "Grep",
+    "walsy_carve", "walsy_lint", "walsy_preview", "walsy_viewer",
+];
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn with_line(text: &str, prefix: &str, line: &str) -> String {
@@ -201,8 +204,22 @@ fn word_boundary_non_hits_pass() {
 }
 
 #[test]
+fn missing_standard_tool_fails_with_exact_error() {
+    let out = run(&with_line(
+        VALID,
+        "allowed-tools:",
+        "allowed-tools: Write, Edit, Bash, Glob, Grep, walsy_carve, walsy_lint, walsy_preview, walsy_viewer",
+    ));
+    assert!(!out.status.success());
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- frontmatter: tool surface Read\n"
+    );
+}
+
+#[test]
 fn negative_control_mutated_valid_fixture_fails_exactly() {
-    let out = run(&with_line(VALID, "allowed-tools:", "allowed-tools: walsy_carve, walsy_preview, walsy_viewer"));
+    let out = run(&with_line(VALID, "allowed-tools:", "allowed-tools: Read, Write, Edit, Bash, Glob, Grep, walsy_carve, walsy_preview, walsy_viewer"));
     assert!(!out.status.success());
     assert_eq!(
         stdout(&out),
