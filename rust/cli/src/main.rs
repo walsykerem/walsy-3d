@@ -17,7 +17,8 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-gbnf                     the same grammar, raw and unabridged
   walsy-cli --walsy-gates                    global tests + unit suites + lint check
   walsy-cli --walsy-verify                   lint verify on a pinned, warm target
-  walsy-cli --walsy-inspect <strip.png>      read a strip back as one JSON line
+  walsy-cli --walsy-inspect <png|mesh>       read a strip or mesh back as one JSON line
+  walsy-cli --walsy-mesh <json|->            evaluate one mesh spec (stdin with -)
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
 
@@ -31,7 +32,8 @@ The pipeline report lands in <dir>/autopipeline-report.md.
 /// without a checkout and the shipped tree needs no path lookup.
 const SHAPE_GRAMMAR: &str = include_str!("../../../references/walsy_shape.gbnf");
 
-const TESTS: [&str; 26] = [
+const TESTS: [&str; 27] = [
+    "global",
     "global_a1_cli_contract",
     "global_a1_pipeline_index",
     "global_a3_mesh_bridge",
@@ -175,7 +177,7 @@ fn safe_target_dir(path: &Path, workspace: &Path) -> Result<(), String> {
 fn run(label: &str, command: Command) -> Result<u128, String> {
     let started = Instant::now();
     let limit = step_timeout();
-    let (status, out, err) = bounded(command, limit).map_err(|e| format!("{label}: {e}"))?;
+    let (status, out, err) = bounded(command, limit, Stdio::null()).map_err(|e| format!("{label}: {e}"))?;
     let elapsed = started.elapsed().as_micros();
     if !status.success() {
         let tail = |text: &str| text.lines().rev().take(4).collect::<Vec<_>>().join(" | ");
@@ -205,13 +207,16 @@ fn step_timeout() -> Duration {
 /// Spawn and reap under a deadline. Pipes are drained by threads so a child that
 /// writes more than the 64 KiB buffer cannot stall into a bogus timeout, and a
 /// grandchild that keeps the pipe open only costs a short grace on teardown.
-fn bounded(mut command: Command, limit: Duration) -> Result<(ExitStatus, String, String), String> {
-    // Never inherit the caller's stdin: a helper that reads it would block on the
-    // operator's TTY until the step deadline. Own process group so the deadline kill
-    // reaches cargo->rustc and Chrome->renderer grandchildren holding the pipes.
-    command
-        .stdin(Stdio::null())
-        .process_group(0);
+fn bounded(
+    mut command: Command,
+    limit: Duration,
+    stdin: Stdio,
+) -> Result<(ExitStatus, String, String), String> {
+    // Gate helpers pin stdin to null so a stray read cannot block on the TTY;
+    // mesh inherits it because its documented `-` mode reads a JSON spec.
+    // Own process group so the deadline kill reaches cargo->rustc and
+    // Chrome->renderer grandchildren holding the pipes.
+    command.stdin(stdin).process_group(0);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -395,7 +400,7 @@ fn a6_chrome(
         .arg(a6_file_url(&harness));
     // Nothing may hang the gate: a stalled renderer is killed at Chrome's limit.
     let (_, dom, err) =
-        bounded(command, CHROME_LIMIT).map_err(|e| format!("chrome spawn failed: {e}"))?;
+        bounded(command, CHROME_LIMIT, Stdio::null()).map_err(|e| format!("chrome spawn failed: {e}"))?;
     dom.split_once("<pre id=\"result\">")
         .and_then(|(_, rest)| rest.split_once("</pre>"))
         .map(|(json, _)| json.to_string())
@@ -532,6 +537,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
     // Unit suites of the helper crates; --bins because app, mcp and lint-skill have no lib target.
     for (manifest, kind, label) in [
         ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
+        ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
         ("rust/app/Cargo.toml", "--bins", "app unit tests"),
         ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
         ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
@@ -606,8 +612,21 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
     Ok((preset, dir))
 }
 
+/// Helper processes run from the workspace root, so a caller's relative path
+/// must be resolved against the caller's cwd before it is forwarded.
+fn caller_path(path: &str) -> Result<PathBuf, String> {
+    if Path::new(path).is_absolute() {
+        Ok(PathBuf::from(path))
+    } else {
+        Ok(env::current_dir()
+            .map_err(|e| format!("cwd: {e}"))?
+            .join(path))
+    }
+}
+
 fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
     let (preset, dir) = pipeline_args(rest)?;
+    let dir = caller_path(&dir)?;
     let app = helper(
         workspace,
         "WALSY_CLI",
@@ -616,13 +635,16 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
     )?;
     let mut command = Command::new(app);
     command
-        .args(["--walsy-autopipeline", &preset, "--walsy-autorun", &dir])
+        .arg("--walsy-autopipeline")
+        .arg(&preset)
+        .arg("--walsy-autorun")
+        .arg(&dir)
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
     run("autopipeline", command)?;
     println!(
         "report -> {}",
-        Path::new(&dir).join("autopipeline-report.md").display()
+        dir.join("autopipeline-report.md").display()
     );
     Ok(())
 }
@@ -637,7 +659,7 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         _ => rest,
     };
     let [path] = rest else {
-        return Err("usage: --walsy-inspect <strip.png>".into());
+        return Err("usage: --walsy-inspect <png|mesh>".into());
     };
     let app = helper(
         workspace,
@@ -645,15 +667,7 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         "env/skill-builds/app/target/release/views_to_slices",
         "rust/app/target/release/views_to_slices",
     )?;
-    // The helper runs from the workspace root, so a caller's relative path must be
-    // resolved against the caller's cwd or it names a file that is not there.
-    let resolved = if Path::new(path).is_absolute() {
-        PathBuf::from(path)
-    } else {
-        std::env::current_dir()
-            .map_err(|e| format!("inspect: cwd: {e}"))?
-            .join(path)
-    };
+    let resolved = caller_path(path)?;
     let mut command = Command::new(app);
     command
         .arg("--walsy-inspect")
@@ -661,10 +675,37 @@ fn inspect(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Strin
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
     // The JSON line is the result: forwarding it is the whole mode.
-    let (status, out, err) = bounded(command, step_timeout()).map_err(|e| format!("inspect: {e}"))?;
+    let (status, out, err) =
+        bounded(command, step_timeout(), Stdio::null()).map_err(|e| format!("inspect: {e}"))?;
     print!("{out}");
     if !status.success() {
         return Err(format!("inspect: exit {}; {err}", status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
+fn mesh(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
+    let rest = match rest.first().map(String::as_str) {
+        Some("--") => &rest[1..],
+        _ => rest,
+    };
+    let [spec] = rest else {
+        return Err("usage: --walsy-mesh <json|->".into());
+    };
+    let app = helper(
+        workspace,
+        "WALSY_CLI",
+        "env/skill-builds/app/target/release/views_to_slices",
+        "rust/app/target/release/views_to_slices",
+    )?;
+    let mut cmd = Command::new(app);
+    cmd.arg("--walsy-mesh").arg(spec);
+    cmd.env("CARGO_TARGET_DIR", target).current_dir(workspace);
+    let (status, out, err) =
+        bounded(cmd, step_timeout(), Stdio::inherit()).map_err(|e| format!("mesh: {e}"))?;
+    print!("{out}");
+    if !status.success() {
+        return Err(format!("mesh: exit {}; {err}", status.code().unwrap_or(-1)));
     }
     Ok(())
 }
@@ -678,6 +719,7 @@ enum Mode {
     Gates,
     Verify,
     Inspect,
+    Mesh,
     Pipeline,
 }
 
@@ -688,13 +730,19 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-inspect" => Ok(Mode::Inspect),
+        "--walsy-mesh" => Ok(Mode::Mesh),
         "--walsy-pipeline" => Ok(Mode::Pipeline),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
     }
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = env::args().skip(1).collect();
+    // Lossy decoding keeps an invalid argv byte from panicking before dispatch;
+    // the app reports the replacement character as a normal argument error.
+    let argv: Vec<String> = env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     // Version answers without a checkout, a helper or a mode.
     if let Some(arg) = argv.first() {
         if matches!(arg.as_str(), "--version" | "-V" | "version") {
@@ -710,13 +758,31 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mode = match mode_of(argv.first().map(String::as_str)) {
+    let first = argv.first().map(String::as_str).unwrap_or("--walsy-flags");
+    let (flag, inline) = first.split_once('=').unwrap_or((first, ""));
+    let mode = match mode_of(Some(flag)) {
         Ok(mode) => mode,
         Err(message) => {
             eprintln!("walsy-cli: {message}");
             return ExitCode::from(2);
         }
     };
+    // The app accepts `--flag=value`; the CLI must hand that value to the mode.
+    let rest: Vec<String> = if inline.is_empty() {
+        argv[1..].to_vec()
+    } else {
+        std::iter::once(inline.to_owned())
+            .chain(argv[1..].iter().cloned())
+            .collect()
+    };
+    // The reference, grammar, gates and verify modes take no arguments; a
+    // trailing token is a typo that must not be dropped on the floor.
+    if matches!(&mode, Mode::Flags | Mode::ShapeSpec | Mode::Gates | Mode::Verify) {
+        if let Some(extra) = rest.first() {
+            eprintln!("walsy-cli: unexpected argument: {extra}");
+            return ExitCode::from(2);
+        }
+    }
     let result = match mode {
         Mode::Flags => {
             print!("{HELP}");
@@ -728,8 +794,9 @@ fn main() -> ExitCode {
         }
         Mode::Gates => gates(&workspace, &target),
         Mode::Verify => verify(&workspace, &target),
-        Mode::Inspect => inspect(&workspace, &target, &argv[1..]),
-        Mode::Pipeline => pipeline(&workspace, &target, &argv[1..]),
+        Mode::Inspect => inspect(&workspace, &target, &rest),
+        Mode::Mesh => mesh(&workspace, &target, &rest),
+        Mode::Pipeline => pipeline(&workspace, &target, &rest),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -790,6 +857,7 @@ mod tests {
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(Some("--walsy-mesh")), Ok(Mode::Mesh)));
         assert!(matches!(mode_of(Some("--walsy-gbnf")), Ok(Mode::ShapeSpec)));
         assert!(matches!(mode_of(None), Ok(Mode::Flags)));
         // The unknown mode deliberately does not use the --walsy- prefix: the app
@@ -808,6 +876,7 @@ mod tests {
             "--walsy-verify",
             "--walsy-pipeline",
             "--walsy-autorun",
+            "--walsy-mesh",
             "--walsy-shape-spec",
             "--walsy-gbnf",
             "--walsy-inspect",
@@ -824,8 +893,13 @@ mod tests {
         let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/tests");
         let mut on_disk = std::collections::BTreeSet::new();
         for entry in fs::read_dir(&tests_dir).expect("app tests dir") {
-            let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
-            if let Some(stem) = name.strip_suffix(".rs") {
+            let entry = entry.expect("dir entry");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_dir() {
+                if entry.path().join("main.rs").is_file() {
+                    on_disk.insert(name);
+                }
+            } else if let Some(stem) = name.strip_suffix(".rs") {
                 on_disk.insert(stem.to_owned());
             }
         }
@@ -833,7 +907,10 @@ mod tests {
             TESTS.iter().map(|test| (*test).to_owned()).collect();
         assert_eq!(listed.len(), TESTS.len(), "duplicate in TESTS");
         for test in TESTS {
-            assert!(test.starts_with("global_"), "bad name {test}");
+            assert!(
+                test == "global" || test.starts_with("global_"),
+                "bad name {test}"
+            );
         }
         assert_eq!(listed, on_disk, "TESTS drifted from rust/app/tests");
     }

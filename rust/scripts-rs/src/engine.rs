@@ -1589,36 +1589,46 @@ fn encode_png(im: &Plane) -> Vec<u8> {
     let stride = im.cols * im.bands;
     let mut raw = Vec::with_capacity(im.rows * (stride + 1));
     let mut previous = vec![0u8; stride];
+    // One row buffer and two filter buffers, reused across rows and filters: the
+    // chosen bytes are `best`, so no per-row or per-filter allocation is needed.
+    let mut line = vec![0u8; stride];
+    let mut cur = vec![0u8; stride];
+    let mut best = vec![0u8; stride];
     for y in 0..im.rows {
-        let line: Vec<u8> = (0..im.cols)
-            .flat_map(|x| (0..im.bands).map(move |ch| im.get(y, x, ch)))
-            .collect();
-        let mut winner = (0u8, line.clone(), u64::MAX);
+        for x in 0..im.cols {
+            for ch in 0..im.bands {
+                line[x * im.bands + ch] = im.get(y, x, ch);
+            }
+        }
+        let mut best_filter = 0u8;
+        let mut best_score = u64::MAX;
         for filter in [0u8, 1, 2, 4] {
-            let mut filtered = Vec::with_capacity(stride);
+            let mut score = 0u64;
             for i in 0..stride {
-                let a = i.checked_sub(im.bands).map_or(0, |j| line[j]);
-                let b = previous[i];
-                let c = i.checked_sub(im.bands).map_or(0, |j| previous[j]);
+                let (a, c) = if i >= im.bands {
+                    (line[i - im.bands], previous[i - im.bands])
+                } else {
+                    (0, 0)
+                };
                 let predictor = match filter {
                     0 => 0,
                     1 => a,
-                    2 => b,
-                    _ => paeth(a, b, c),
+                    2 => previous[i],
+                    _ => paeth(a, previous[i], c),
                 };
-                filtered.push(line[i].wrapping_sub(predictor));
+                let v = line[i].wrapping_sub(predictor);
+                cur[i] = v;
+                score += u64::from(u32::from(v).min(256 - u32::from(v)));
             }
-            let score: u64 = filtered
-                .iter()
-                .map(|&v| u64::from(u32::from(v).min(256 - u32::from(v))))
-                .sum();
-            if score < winner.2 {
-                winner = (filter, filtered, score);
+            if score < best_score {
+                best_score = score;
+                best_filter = filter;
+                std::mem::swap(&mut cur, &mut best);
             }
         }
-        raw.push(winner.0);
-        raw.extend_from_slice(&winner.1);
-        previous = line;
+        raw.push(best_filter);
+        raw.extend_from_slice(&best);
+        std::mem::swap(&mut line, &mut previous);
     }
 
     let config = zlib_rs::DeflateConfig {
@@ -2657,5 +2667,34 @@ mod tests {
         let views = serde_json::json!([view.clone(), view]);
         let out = super::one_palette(views, 4).expect("palette");
         assert_eq!(out.as_array().map(|v| v.len()), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod png_encode {
+    use super::*;
+
+    #[test]
+    fn reusing_filter_buffers_keeps_png_bytes_identical() {
+        // Golden bytes produced by the previous encoder for this exact plane.
+        let golden: [u8; 76] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0,
+            2, 8, 2, 0, 0, 0, 18, 22, 241, 77, 0, 0, 0, 19, 73, 68, 65, 84, 120, 156, 99, 228,
+            18, 145, 131, 0, 150, 168, 168, 40, 8, 11, 0, 24, 216, 2, 184, 57, 208, 212, 160,
+            0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let mut im = Plane::new(2, 3, 3);
+        let data = [
+            [[10u8, 20, 30], [40, 50, 60], [70, 80, 90]],
+            [[100, 110, 120], [130, 140, 150], [160, 170, 180]],
+        ];
+        for y in 0..2 {
+            for x in 0..3 {
+                for c in 0..3 {
+                    im.set(y, x, c, data[y][x][c]);
+                }
+            }
+        }
+        assert_eq!(encode_png(&im), golden);
     }
 }

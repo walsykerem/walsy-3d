@@ -164,6 +164,11 @@ fn global_t11_binary_carve_schema_matches_the_helper_contract() {
         schema["properties"]["compose"]["enum"],
         json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"])
     );
+    assert_eq!(schema["properties"]["mm_per_px"]["type"], "number");
+    for (name, min, max) in [("size", 64, 2048), ("posterize", 2, 255), ("quantize", 1, 256)] {
+        assert_eq!(schema["properties"][name]["minimum"], min);
+        assert_eq!(schema["properties"][name]["maximum"], max);
+    }
 }
 
 #[cfg(unix)]
@@ -181,13 +186,6 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     std::fs::write(dir.join("out-frames.png"), b"png").expect("seed frames");
     std::fs::write(dir.join("out-normals.png"), b"png").expect("seed normals");
     std::fs::write(dir.join("out-emissive.png"), b"png").expect("seed emissive");
-    // carve derives check sheet and viewer beside `out`; seed them so the
-    // artifact check passes while the stub CLI writes nothing.
-    std::fs::write(dir.join("out-check.png"), b"png").expect("seed check");
-    std::fs::write(dir.join("out-viewer.html"), b"html").expect("seed viewer");
-    std::fs::write(dir.join("out-frames.png"), b"png").expect("seed frames");
-    std::fs::write(dir.join("out-normals.png"), b"png").expect("seed normals");
-    std::fs::write(dir.join("out-emissive.png"), b"png").expect("seed emissive");
     // A sheet that looks like a flag must stay a positional, so the flag order is
     // flags first, then `--`, then the positionals.
     let sheet = "--walsy-slices";
@@ -197,13 +195,27 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
         json!({
             "sheet":sheet,
             "out":out,
+            "order":"reading",
+            "top_nose":"down",
             "side_nose":"right",
             "slices":8,
+            "shade":0.15,
             "round":true,
+            "colours":32,
+            "dark_thresh":70,
+            "bg_tol":28,
+            "size":512,
+            "mm_per_px":2.5,
+            "view":true,
+            "svg":dir.join("out.svg"),
             "frames":4,
             "strict":true,
             "normals":dir.join("out-normals.png"),
             "emissive":dir.join("out-emissive.png"),
+            "export":dir.join("out.obj"),
+            "turntable":dir.join("out-turn.png"),
+            "posterize":8,
+            "quantize":12,
         }),
     )];
     let replies = run_with_env(&lines, &[("WALSY_CLI", &cli)]);
@@ -213,11 +225,30 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
     assert_eq!(
         argv,
         [
+            "--walsy-order",
+            "reading",
+            "--walsy-top-nose",
+            "down",
             "--walsy-side-nose",
             "right",
             "--walsy-slices",
             "8",
+            "--walsy-shade",
+            "0.15",
             "--walsy-round",
+            "--walsy-colours",
+            "32",
+            "--walsy-dark-thresh",
+            "70",
+            "--walsy-bg-tol",
+            "28",
+            "--walsy-size",
+            "512",
+            "--walsy-mm-per-px",
+            "2.5",
+            "--walsy-view",
+            "--walsy-svg",
+            dir.join("out.svg").to_str().expect("utf8 svg"),
             "--walsy-preview",
             dir.join("out-check.png").to_str().expect("utf8 check"),
             "--walsy-html",
@@ -228,6 +259,14 @@ fn global_t11_valid_arguments_reach_the_helper_behind_a_positional_guard() {
             dir.join("out-normals.png").to_str().expect("utf8 normals"),
             "--walsy-emissive",
             dir.join("out-emissive.png").to_str().expect("utf8 emissive"),
+            "--walsy-export",
+            dir.join("out.obj").to_str().expect("utf8 export"),
+            "--walsy-turntable",
+            dir.join("out-turn.png").to_str().expect("utf8 turntable"),
+            "--walsy-posterize",
+            "8",
+            "--walsy-quantize",
+            "12",
             "--walsy-frames",
             "4",
             "--walsy-strict",

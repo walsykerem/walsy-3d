@@ -66,6 +66,7 @@ const FLAGS: &[&str] = &[
     "--walsy-verdict",
     "--walsy-frames",
     "--walsy-inspect",
+    "--walsy-mesh",
     "--walsy-export",
     "--walsy-turntable",
     "--walsy-posterize",

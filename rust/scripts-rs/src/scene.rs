@@ -78,7 +78,13 @@ pub fn inspect(path: &str) -> Result<Value, String> {
 pub fn posterize(volume: &Value, levels: u8) -> Result<Value, String> {
     let (depth, rows, cols) = crate::io::volume_dims(volume)?;
     let steps = u32::from(levels.clamp(2, 255)) - 1;
-    let snap = |v: u64| -> u8 { (((v.min(255) as u32 * steps + 127) / 255) * 255 / steps) as u8 };
+    let bucket = |v: u32| (v * steps + 127) / 255;
+    // Round to the bin centre so the snapped byte maps back to the same bin;
+    // truncating the centre makes levels=255 drift (253 -> 252 -> 251).
+    let snap = |v: u64| -> u8 {
+        let slot = bucket(v.min(255) as u32);
+        ((slot * 255 + steps / 2) / steps) as u8
+    };
     let mut planes = Vec::with_capacity(depth);
     for z in 0..depth {
         let mut plane = Vec::with_capacity(rows);

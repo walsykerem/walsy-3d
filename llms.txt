@@ -27,7 +27,8 @@ done
 "$CARGO_TARGET_DIR/release/lint-skill" check                # tree lint only
 ```
 
-`--walsy-gates` runs the app's 25 integration targets beside the mcp/lint/cli
+`--walsy-gates` runs the app's 27 integration targets (26 `global_*` files plus
+the `global` harness) beside the mcp/lint/cli
 suites, the HTML gesture harness (needs a Chrome-family browser and `node`) and
 `lint check`. A warm `--walsy-pipeline` preset run is about 20 s.
 
@@ -54,17 +55,23 @@ suites, the HTML gesture harness (needs a Chrome-family browser and `node`) and
 | `--walsy-emissive PATH` | — | emissive-mask PNG |
 | `--walsy-spec PATH` | — | `specs.json` + drawn `<stem>-sheet.png` |
 | `--walsy-frames N` | — | `<out>-frames.png`, N yaw steps, 1–32 |
-| `--walsy-inspect PATH` | — | read a strip as one JSON line; exclusive |
+| `--walsy-inspect PATH` | — | read a PNG or an OBJ/STL/GLB mesh as one JSON line; exclusive |
+| `--walsy-mesh <json|->` | — | evaluate one mesh3d JSON spec (or stdin); exclusive |
 | `--walsy-strict` | off | degenerate carve → exit 3 |
 | `--walsy-verdict` | off | one JSON line instead of progress |
 | `--walsy-mm-per-px MM` | 1.0 | real-world size of one generated pixel in millimetres; scales `mmPerPx`, `sliceWidthMm`, `sliceHeightMm` in `specs.json`, which always carries them (default 1.0) |
 | `--walsy-view` | off | `check.png` as a 2×2 four-up page instead of the isometric preview; needs `--walsy-preview` |
 | `--walsy-size N` | 512 | four-up cell edge in pixels, 64–2048 |
 | `--walsy-svg PATH` | — | four carved views as one SVG |
+| `--walsy-export PATH` | — | mesh: `.obj`/`.stl`/`.glb`/`.3mf`/`.step` |
+| `--walsy-turntable PATH` | — | seven-frame turntable PNG |
+| `--walsy-posterize N` | — | snap RGB to N levels per channel, 2–255 |
+| `--walsy-quantize N` | — | share one N-colour palette, 1–256 |
 
 Presets: `apple` `banana` `grape` `koltuk` `orange` `pear` `sandalye` `sword`.
 `walsy-cli` modes: bare/`-h`/`--help`, `--walsy-flags`, `--walsy-shape-spec`,
-`--walsy-gates`, `--walsy-verify`, `--walsy-inspect <strip.png>`,
+`--walsy-gates`, `--walsy-verify`, `--walsy-inspect <png-or-mesh>`,
+`--walsy-mesh <json|->`,
 `--walsy-pipeline <preset> --walsy-autorun <dir>`. Mode names are matched in
 full. `views_to_slices` accepts unique flag prefixes; `walsy-cli` modes must be
 exact. `views_to_slices --version` / `-V` prints `views_to_slices 0.1.0`; that is
@@ -74,12 +81,12 @@ the app binary's own line, separate from `walsy-cli`. `walsy-cli --version` / `-
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive` | strip + `specs.json` (default `<stem>-specs.json`), optional preview/html/frames/normals/emissive |
+| `walsy_carve` | `sheet`, `out`, `compose`, `shape`, `shape_text`, `order`, `top_nose`, `side_nose`, `slices`, `shade`, `round`, `colours`, `dark_thresh`, `bg_tol`, `mm_per_px`, `view`, `size`, `svg`, `preview`, `html`, `spec`, `frames`, `strict`, `normals`, `emissive`, `export`, `turntable`, `posterize`, `quantize` | strip + `specs.json` (default `<stem>-specs.json`), optional check sheet/SVG/html/frames/normals/emissive/export/turntable/posterize/quantize |
 | `walsy_preview` | `sheet`, `out` | check sheet |
 | `walsy_viewer` | `sheet`, `out` | HTML viewer |
 | `walsy_lint` | `mode: "check"\|"verify"` | lint result |
 
-`--version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`); `walsy_carve` and `walsy_preview` return the strip image inline (max 1 MiB).
+`--version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`); `walsy_carve` returns the strip image inline and `walsy_preview` returns the check-sheet image inline (max 1 MiB).
 
 Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 `WALSY_LINT`).
@@ -96,7 +103,7 @@ Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 ## Artifacts
 
 `<out>` strip; `<out>` base + `-frames.png`; preview / viewer / normals /
-emissive / svg paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
+emissive / svg / export / turntable paths as given; `specs.json` (`title`, `slices`, `sliceWidth`,
 `sliceHeight`, `sheet`, `top`, `side`, `front`, `back`, `strip`, `check`,
 `viewer`, plus `mmPerPx`, `sliceWidthMm`, `sliceHeightMm`, always
 written and scaled by `--walsy-mm-per-px`); `<stem>-sheet.png` for drawn sheets with `--walsy-spec`;
