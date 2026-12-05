@@ -1125,8 +1125,6 @@ pub fn walsy_revolve(profile: &[[f64; 2]], segs: usize) -> PolyMesh {
         return PolyMesh::new();
     }
     let at_axis = |r: f64| r.abs() <= 1e-9;
-    let bottom_axis = at_axis(profile[0][0]);
-    let top_axis = at_axis(profile[profile.len() - 1][0]);
     let rings: Vec<[f64; 2]> = profile
         .iter()
         .copied()
@@ -1143,22 +1141,11 @@ pub fn walsy_revolve(profile: &[[f64; 2]], segs: usize) -> PolyMesh {
             verts.push(Vec3::new(p[0] * th.cos(), p[0] * th.sin(), p[1]));
         }
     }
-    // Poles are single shared vertices; open ends (profile not on the axis)
-    // get a fan to a centre vertex so the result stays closed.
-    let low = if bottom_axis {
-        verts.push(Vec3::new(0.0, 0.0, profile[0][1]));
-        verts.len() - 1
-    } else {
-        verts.push(Vec3::new(0.0, 0.0, profile[0][1]));
-        verts.len() - 1
-    };
-    let high = if top_axis {
-        verts.push(Vec3::new(0.0, 0.0, profile[profile.len() - 1][1]));
-        verts.len() - 1
-    } else {
-        verts.push(Vec3::new(0.0, 0.0, profile[profile.len() - 1][1]));
-        verts.len() - 1
-    };
+    // Poles: single shared vertices for open ends (profile not on the axis).
+    let low = verts.len();
+    verts.push(Vec3::new(0.0, 0.0, profile[0][1]));
+    let high = verts.len();
+    verts.push(Vec3::new(0.0, 0.0, profile[profile.len() - 1][1]));
     let idx = |i: usize, j: usize| (i % segs) * n + j;
     let mut faces = Vec::new();
     for i in 0..segs {

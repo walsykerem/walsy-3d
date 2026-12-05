@@ -511,46 +511,95 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
     })
 }
 
+fn test_threads_args(manifest: &str) -> Vec<String> {
+    if manifest.starts_with("rust/scripts-rs/") {
+        let n = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        vec!["--".into(), format!("--test-threads={n}")]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Collect every failure across parallel gate arms; a single `?` would hide
+/// later errors once an earlier arm failed.
+fn collect_failures(results: Vec<Result<(), String>>) -> Result<(), String> {
+    let failures: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
 fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
-    for (manifest, test) in [
-        ("rust/mcp/Cargo.toml", "global_t11_mcp_protocol"),
-        ("rust/lint-skill/Cargo.toml", "global_t09_lint_negative"),
-    ] {
-        let mut command = Command::new("cargo");
-        command
-            .args(["test", "--offline", "-q", "--manifest-path"])
-            .arg(workspace.join(manifest))
-            .args(["--test", test])
-            .env("CARGO_TARGET_DIR", target)
-            .current_dir(workspace);
-        run("global test", command)?;
-    }
+    // Integration tests and CLI unit: three independent manifests run concurrently.
+    std::thread::scope(|scope| {
+        let cli = scope.spawn(|| {
+            let mut cmd = Command::new("cargo");
+            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                .arg(workspace.join("rust/cli/Cargo.toml"))
+                .env("CARGO_TARGET_DIR", target)
+                .current_dir(workspace);
+            run("cli unit tests", cmd)
+        });
+        let mcp_test = scope.spawn(|| {
+            let mut cmd = Command::new("cargo");
+            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                .arg(workspace.join("rust/mcp/Cargo.toml"))
+                .args(["--test", "global_t11_mcp_protocol"])
+                .env("CARGO_TARGET_DIR", target)
+                .current_dir(workspace);
+            run("global test", cmd)
+        });
+        let lint_test = scope.spawn(|| {
+            let mut cmd = Command::new("cargo");
+            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                .arg(workspace.join("rust/lint-skill/Cargo.toml"))
+                .args(["--test", "global_t09_lint_negative"])
+                .env("CARGO_TARGET_DIR", target)
+                .current_dir(workspace);
+            run("global test", cmd)
+        });
+        collect_failures(
+            [cli, mcp_test, lint_test]
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("integration/cli thread panicked".into())).map(|_| ()))
+                .collect(),
+        )
+    })?;
 
-    let mut command = Command::new("cargo");
-    command
-        .args(["test", "--offline", "-q", "--manifest-path"])
-        .arg(workspace.join("rust/cli/Cargo.toml"))
-        .env("CARGO_TARGET_DIR", target)
-        .current_dir(workspace);
-    run("cli unit tests", command)?;
-
-    // Unit suites of the helper crates; --bins because app, mcp and lint-skill have no lib target.
-    for (manifest, kind, label) in [
-        ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
-        ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
-        ("rust/app/Cargo.toml", "--bins", "app unit tests"),
-        ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
-        ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
-    ] {
-        let mut command = Command::new("cargo");
-        command
-            .args(["test", "--offline", "-q", "--manifest-path"])
-            .arg(workspace.join(manifest))
-            .arg(kind)
-            .env("CARGO_TARGET_DIR", target)
-            .current_dir(workspace);
-        run(label, command)?;
-    }
+    // Five unit blocks hit different manifests; run concurrently.
+    std::thread::scope(|scope| {
+        let units: Vec<_> = [
+            ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
+            ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
+            ("rust/app/Cargo.toml", "--bins", "app unit tests"),
+            ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
+            ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
+        ]
+        .iter()
+        .map(|(manifest, kind, label)| {
+            let (manifest, kind, label) = (*manifest, *kind, *label);
+            scope.spawn(move || {
+                let mut cmd = Command::new("cargo");
+                cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                    .arg(workspace.join(manifest))
+                    .arg(kind)
+                    .args(test_threads_args(manifest))
+                    .env("CARGO_TARGET_DIR", target)
+                    .current_dir(workspace);
+                run(label, cmd)
+            })
+        })
+        .collect();
+        collect_failures(
+            units.into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("unit thread panicked".into())).map(|_| ()))
+                .collect(),
+        )
+    })?;
 
     html_harnesses(workspace)?;
 
@@ -980,6 +1029,29 @@ mod tests {
             a6_file_url(Path::new("/tmp/gate#pct%test/a b.html")),
             "file:///tmp/gate%23pct%25test/a%20b.html"
         );
+    }
+
+    #[test]
+    fn scripts_suites_run_tests_in_parallel() {
+        let args = test_threads_args("rust/scripts-rs/Cargo.toml");
+        assert_eq!(args[0], "--");
+        assert!(args[1].starts_with("--test-threads="), "{args:?}");
+        assert!(test_threads_args("rust/app/Cargo.toml").is_empty());
+    }
+
+    #[test]
+    fn small_suites_reports_all_failures_not_only_the_first() {
+        // Failure collection must not short-circuit: with `?` a later suite's
+        // failure vanished whenever an earlier one failed, hiding a broken gate.
+        let failures: Vec<String> = [
+            Err("cli".into()),
+            Ok(1u128),
+            Err("mcp".into()),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+        assert_eq!(failures, vec!["cli", "mcp"]);
     }
 
     #[test]

@@ -30,7 +30,7 @@ pre{white-space:pre-wrap;word-break:break-all}
     ok: false, negative: NEGATIVE, shipped_loaded: false, off_center: false,
     events: 0, zoom_start: null, zoom_end: null, zoom_changed: false,
     max_drift_px: null, drift_samples: [], clamp_high: null, clamp_low: null,
-    clamp_ok: false, link_pairs: false, error: null
+    clamp_ok: false, link_pairs: false, a11y_check: false, error: null
   };
   const emit = () => {
     document.getElementById('result').textContent = JSON.stringify(result);
@@ -39,7 +39,7 @@ pre{white-space:pre-wrap;word-break:break-all}
     if (err) result.error = String(err && err.message || err);
     result.ok = !result.error && result.shipped_loaded && result.off_center &&
       result.zoom_changed && result.max_drift_px !== null &&
-      result.max_drift_px <= 1 && result.clamp_ok && result.link_pairs;
+      result.max_drift_px <= 1 && result.clamp_ok && result.link_pairs && result.a11y_check;
     emit();
   };
   const frame = document.getElementById('ship');
@@ -53,6 +53,26 @@ pre{white-space:pre-wrap;word-break:break-all}
       if (!state || !view) throw new Error('shipped viewer state/view missing');
       if (!w.eval('artData')) throw new Error('shipped viewer art not ready');
       result.shipped_loaded = /dancing-dog[^/]*\.html$/.test(frame.getAttribute('src'));
+
+      // a11y markup regression check: canvas described, volatile readout silent, hint complete
+      const canvasLabel = view.getAttribute('aria-label') || '';
+      const canvasDesc = view.getAttribute('aria-describedby') || '';
+      const readout = w.document.getElementById('readout');
+      const readoutLive = readout ? readout.getAttribute('aria-live') : 'missing';
+      const footerHint = w.document.getElementById('hint');
+      const footerText = footerHint ? footerHint.textContent || '' : '';
+      result.a11y_check =
+        canvasDesc === 'hint' &&
+        canvasLabel.toLowerCase().includes('scroll') &&
+        readout !== null &&
+        (readoutLive === null || readoutLive === 'off') &&
+        footerText.includes('scroll to zoom') &&
+        footerText.includes('vertical drag');
+      if (!result.a11y_check) {
+        throw new Error('a11y: canvasDesc=' + canvasDesc + ' canvasLabel=' + canvasLabel.slice(0, 40) +
+          ' readoutLive=' + readoutLive + ' footer=' + footerText.slice(0, 60));
+      }
+
       // Freeze the demo so only wheel input moves the view between samples.
       w.eval('state.playing = false; dancing = false;');
 

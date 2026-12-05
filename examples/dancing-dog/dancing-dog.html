@@ -45,7 +45,7 @@ footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
     <a href="https://github.com/walsykerem/walsy-3d" target="_blank" rel="noopener">github star me</a>
   </nav>
 </header>
-<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-label="View mode"></canvas></div>
+<div class="stage" id="stage"><canvas id="view" width="320" height="320" role="img" aria-describedby="hint" aria-label="Rotatable 3D view of the slices. Drag to rotate, shift-drag to move the sun, scroll to zoom, W A S D to turn; Space pauses."></canvas></div>
 <div id="readout">loading…</div>
 <div class="grid">
   <div class="ctl"><button id="play" type="button" class="playing" title="Space: pause / play">Pause</button></div>
@@ -76,7 +76,7 @@ footer{font-size:11px;color:#8b939e;margin-top:8px;line-height:1.5}
   <label>Sheet <input id="file" type="file" accept="image/png,image/webp"></label>
   <div class="ctl"><button id="export" type="button">Export 16 angles</button></div>
 </div>
-<footer id="hint">drag to rotate · shift+drag for sun · vertical drag tilts · Space pause · W/A/S/D nudge</footer>
+<footer id="hint">drag to rotate · shift+drag for sun · vertical drag squashes · scroll to zoom · Space pause · W/A/S/D nudge</footer>
 </main>
 <script>
 const EMBEDDED = {

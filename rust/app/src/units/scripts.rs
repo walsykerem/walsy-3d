@@ -1,6 +1,6 @@
 //! Sheet reader and engine front end: flags in, image strips and viewers out.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::os::unix::process::CommandExt;
@@ -1848,8 +1848,35 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     ))
 }
 
+/// Resolve the checkout the operator selected: WALSY_ROOT, then the installed
+/// tree beside the running exe, then the build tree baked into this binary.
+/// An installed binary's CARGO_MANIFEST_DIR points at a build machine, so it
+/// cannot be the only fallback once WALSY_ROOT is unset.
+fn workspace_root(root_env: Option<&OsStr>, built: &Path, exe: Option<&Path>) -> PathBuf {
+    if let Some(root) = root_env.filter(|value| !value.is_empty()) {
+        return PathBuf::from(root);
+    }
+    if let Some(root) = exe
+        .and_then(Path::parent)
+        .and_then(|dir| dir.ancestors().find(|dir| dir.join("SKILL.md").is_file()))
+    {
+        return root.to_path_buf();
+    }
+    built
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(built)
+        .to_path_buf()
+}
+
 fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize, String), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exe = std::env::current_exe().ok();
+    let root = workspace_root(
+        std::env::var_os("WALSY_ROOT").as_deref(),
+        built,
+        exe.as_deref(),
+    );
     let suites: [(&str, &[&str]); 3] = [
         ("rust/app/Cargo.toml", &PIPELINE_TESTS),
         ("rust/mcp/Cargo.toml", &MCP_PIPELINE_TESTS),
@@ -1977,7 +2004,13 @@ fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
 }
 
 fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exe = std::env::current_exe().ok();
+    let root = workspace_root(
+        std::env::var_os("WALSY_ROOT").as_deref(),
+        built,
+        exe.as_deref(),
+    );
     let crate_dir = root.join("rust/lint-skill");
     let binary = root.join("rust/lint-skill/target/release/lint-skill");
     let start = Instant::now();
@@ -2280,6 +2313,35 @@ mod tests {
 
     fn raw(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn workspace_root_prefers_the_caller_checkout() {
+        let built = Path::new("/build/worktree/rust/app");
+        assert_eq!(
+            workspace_root(Some(OsStr::new("/caller/checkout")), built, None),
+            PathBuf::from("/caller/checkout")
+        );
+        assert_eq!(
+            workspace_root(Some(OsStr::new("")), built, None),
+            PathBuf::from("/build/worktree")
+        );
+        assert_eq!(workspace_root(None, built, None), PathBuf::from("/build/worktree"));
+    }
+
+    #[test]
+    fn workspace_root_finds_the_installed_tree_without_walsy_root() {
+        let skill = temp_dir("installed-root");
+        fs::write(skill.join("SKILL.md"), b"# skill").unwrap();
+        let exe = skill.join("bin/views_to_slices");
+        let built = Path::new("/build/worktree/rust/app");
+        assert_eq!(workspace_root(None, built, Some(&exe)), skill);
+        assert_eq!(workspace_root(Some(OsStr::new("")), built, Some(&exe)), skill);
+        assert_eq!(
+            workspace_root(Some(OsStr::new("/caller/checkout")), built, Some(&exe)),
+            PathBuf::from("/caller/checkout")
+        );
+        fs::remove_dir_all(&skill).unwrap();
     }
 
     #[test]

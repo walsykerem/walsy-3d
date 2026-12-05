@@ -278,16 +278,19 @@ fn validate(schema: &Value, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+
 fn tools() -> Vec<Value> {
-    let paths = json!({
-        "type": "object",
-        "properties": {
-            "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
-            "out": {"type": "string", "description": "Path of the artifact to write"}
-        },
-        "required": ["sheet", "out"]
-    });
-    vec![
+    TOOLS.get_or_init(|| {
+        let paths = json!({
+            "type": "object",
+            "properties": {
+                "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
+                "out": {"type": "string", "description": "Path of the artifact to write"}
+            },
+            "required": ["sheet", "out"]
+        });
+        vec![
         json!({
             "name": "walsy_carve",
             "description": "Carve a slice strip from a four-view sheet; it also writes specs.json with the real slice size and artifact paths, and omitting slices derives the count from the sheet",
@@ -356,6 +359,7 @@ fn tools() -> Vec<Value> {
             }
         }),
     ]
+    }).clone()
 }
 
 fn call(name: &str, args: &Value) -> Value {
@@ -544,6 +548,10 @@ fn helper_error(label: &str, stderr: &str) -> String {
     }
 }
 
+fn next_poll_interval(current: Duration) -> Duration {
+    current.saturating_mul(2).min(Duration::from_millis(100))
+}
+
 fn run(
     binary: &Path,
     args: &[String],
@@ -595,11 +603,13 @@ fn run(
         });
     }
     let deadline = Instant::now() + timeout();
+    let mut poll_interval = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(exit)) => break Some(exit),
             Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(poll_interval);
+                poll_interval = next_poll_interval(poll_interval);
             }
             Ok(None) => {
                 kill_tree(&mut child);
@@ -980,6 +990,15 @@ mod tests {
     fn base64_matches_a_known_vector() {
         assert_eq!(base64(&[0xfb, 0xff, 0xbf]), "+/+/");
         assert_eq!(base64(b"f"), "Zg==");
+    }
+
+    #[test]
+    fn poll_interval_doubles_then_caps() {
+        let mut interval = Duration::from_millis(1);
+        for expected in [2, 4, 8, 16, 32, 64, 100, 100] {
+            interval = next_poll_interval(interval);
+            assert_eq!(interval.as_millis(), expected);
+        }
     }
 
     #[test]
