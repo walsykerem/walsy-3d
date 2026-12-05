@@ -223,12 +223,19 @@ fn accessor_span(
         .as_u64()
         .ok_or("GLB accessor has no bufferView")? as usize;
     let view = views.get(view).ok_or("GLB bufferView missing")?;
-    let stride = view["byteStride"]
+    let raw_stride = view["byteStride"]
         .as_u64()
         .map(|s| s as usize)
         .unwrap_or(component_size * components);
-    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
-        + acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    if raw_stride < component_size * components {
+        return Err("GLB byteStride is smaller than the data it must carry".into());
+    }
+    let stride = raw_stride;
+    let byte_offset = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let acc_offset = acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let start = byte_offset
+        .checked_add(acc_offset)
+        .ok_or("GLB accessor byte offset overflow")?;
     count
         .checked_mul(stride)
         .and_then(|need| start.checked_add(need))
