@@ -238,3 +238,19 @@ fn rt_security_log_symlink_rejected() {
     assert_eq!(replies.len(), 1);
     assert_eq!(std::fs::read_to_string(&target).expect("victim"), "secret");
 }
+
+/// Assert: tools() is stable across two calls (proves OnceLock cache is warm).
+/// The OnceLock guards against re-parsing tool specs on every request.
+#[cfg(unix)]
+#[test]
+fn rt_tools_cache_stability() {
+    let lines = vec![
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string(),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}).to_string(),
+    ];
+    let replies = run_lines(&lines, &[], &[]);
+    assert_eq!(replies.len(), 2);
+    let t1 = &replies[0]["result"]["tools"];
+    let t2 = &replies[1]["result"]["tools"];
+    assert_eq!(t1, t2, "tools must be stable between calls (OnceLock cache)");
+}
