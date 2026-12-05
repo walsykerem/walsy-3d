@@ -88,6 +88,10 @@ printf 'work=%s commit=%s\n' "$work" "$commit"
 # ~150 s to ~35 s without changing a single test assertion.
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_PROFILE_DEV_DEBUG=0
+# LTO only shrinks the release binary here; the measured clean build drops from
+# ~63 s to ~17 s with identical slice dimensions and agreement values.
+export CARGO_PROFILE_RELEASE_LTO=false
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 test_target=$work/env/walsy-test-target
 
 prewarm_tests() {
