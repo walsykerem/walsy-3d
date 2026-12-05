@@ -86,10 +86,14 @@ printf 'work=%s commit=%s\n' "$work" "$commit"
 
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
-build_manifest build-app rust/app/Cargo.toml
-build_manifest build-lint-skill rust/lint-skill/Cargo.toml
-build_manifest build-mcp rust/mcp/Cargo.toml
-build_manifest build-cli rust/cli/Cargo.toml
+# Absolute manifest paths on purpose: cargo hashes the `--manifest-path` form into
+# the unit fingerprint, so a relative build here makes `lint verify` (which passes
+# an absolute manifest) recompile scripts-rs + views_to_slices (~30 s) inside the
+# first delivery.
+build_manifest build-app "$work/rust/app/Cargo.toml"
+build_manifest build-lint-skill "$work/rust/lint-skill/Cargo.toml"
+build_manifest build-mcp "$work/rust/mcp/Cargo.toml"
+build_manifest build-cli "$work/rust/cli/Cargo.toml"
 b1=$(now_ms)
 build_ms=$((b1 - b0))
 printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \

@@ -230,35 +230,73 @@ fn random_spec(seed: &mut u64) -> String {
     spec
 }
 
+/// One property case: carve the spec twice and prove the strip invariant.
+/// Returns the failure text instead of panicking so a worker cannot hide the
+/// other cases behind its own unwind.
+fn check_spec(dir: &Path, iter: usize, spec: &str) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    let mut verdict = Value::Null;
+    for run in ["a", "b"] {
+        let out = carve(dir, &format!("spec-{iter}-{run}"), spec);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            return Err(format!("iter {iter}: {stderr}\n{spec}"));
+        }
+        verdict = last_json(&out);
+        let png = dir.join(format!("spec-{iter}-{run}.png"));
+        bytes.push(fs::read(&png).map_err(|e| format!("iter {iter}: {e}"))?);
+    }
+    let slices = verdict["slices"].as_u64().unwrap_or(0);
+    let slice_w = verdict["sliceW"].as_u64().unwrap_or(0);
+    let slice_h = verdict["sliceH"].as_u64().unwrap_or(0);
+    let w = verdict["w"].as_u64().unwrap_or(0);
+    if !(slices > 0 && slice_w > 0 && slice_h > 0) {
+        return Err(format!("iter {iter}: {verdict}"));
+    }
+    if w % slices != 0 {
+        return Err(format!("iter {iter}: {verdict}"));
+    }
+    if w != slices * slice_w {
+        return Err(format!("iter {iter}: {verdict}"));
+    }
+    if bytes[0] != bytes[1] {
+        return Err(format!("iter {iter}: strip bytes differ\n{spec}"));
+    }
+    fs::remove_file(dir.join(format!("spec-{iter}-a.png"))).unwrap();
+    fs::remove_file(dir.join(format!("spec-{iter}-b.png"))).unwrap();
+    for run in ["a", "b"] {
+        let _ = fs::remove_file(dir.join(format!("spec-{iter}-{run}.shape")));
+    }
+    Ok(())
+}
+
 #[test]
 fn global_a2_random_valid_specs_keep_the_strip_invariant() {
     let dir = temp_dir("property");
     let mut seed = 0x5eed_1234_abcd_ef01u64;
-    for iter in 0..200 {
-        let spec = random_spec(&mut seed);
-        let mut bytes = Vec::new();
-        let mut verdict = Value::Null;
-        for run in ["a", "b"] {
-            let out = carve(&dir, &format!("spec-{iter}-{run}"), &spec);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(out.status.success(), "iter {iter}: {stderr}\n{spec}");
-            verdict = last_json(&out);
-            bytes.push(fs::read(dir.join(format!("spec-{iter}-{run}.png"))).unwrap());
+    // The 200 specs come from one sequential seed stream, so the cases are the
+    // same on every run; only the carves fan out (each case owns its files).
+    let specs: Vec<String> = (0..200).map(|_| random_spec(&mut seed)).collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 4);
+    let chunk = specs.len().div_ceil(workers);
+    let failures = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let dir = dir.as_path();
+        for (offset, group) in specs.chunks(chunk).enumerate() {
+            let failures = &failures;
+            scope.spawn(move || {
+                for (index, spec) in group.iter().enumerate() {
+                    if let Err(problem) = check_spec(dir, offset * chunk + index, spec) {
+                        failures.lock().unwrap().push(problem);
+                    }
+                }
+            });
         }
-        let slices = verdict["slices"].as_u64().unwrap_or(0);
-        let slice_w = verdict["sliceW"].as_u64().unwrap_or(0);
-        let slice_h = verdict["sliceH"].as_u64().unwrap_or(0);
-        let w = verdict["w"].as_u64().unwrap_or(0);
-        assert!(slices > 0 && slice_w > 0 && slice_h > 0, "iter {iter}: {verdict}");
-        assert_eq!(w % slices, 0, "iter {iter}: {verdict}");
-        assert_eq!(w, slices * slice_w, "iter {iter}: {verdict}");
-        assert_eq!(bytes[0], bytes[1], "iter {iter}: strip bytes differ\n{spec}");
-        fs::remove_file(dir.join(format!("spec-{iter}-a.png"))).unwrap();
-        fs::remove_file(dir.join(format!("spec-{iter}-b.png"))).unwrap();
-        for run in ["a", "b"] {
-            let _ = fs::remove_file(dir.join(format!("spec-{iter}-{run}.shape")));
-        }
-    }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     fs::remove_dir_all(&dir).unwrap();
 }
 
