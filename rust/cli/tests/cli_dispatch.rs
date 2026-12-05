@@ -29,6 +29,30 @@ fn the_binary_prints_its_flag_reference() {
 }
 
 #[test]
+fn argless_modes_reject_trailing_tokens() {
+    // These modes print a reference or run a fixed chain; an extra token used
+    // to be dropped silently, turning a typo into an apparent success.
+    for flag in [
+        "--walsy-flags",
+        "--walsy-shape-spec",
+        "--walsy-gbnf",
+        "--walsy-gates",
+        "--walsy-verify",
+    ] {
+        let out = cli()
+            .args([flag, "garbage"])
+            .output()
+            .expect("run walsy-cli");
+        assert_eq!(out.status.code(), Some(2), "{flag} exit {:?}", out.status);
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.contains("unexpected argument: garbage"),
+            "{flag} stderr was {text:?}"
+        );
+    }
+}
+
+#[test]
 fn inspect_takes_exactly_one_path() {
     // The app refuses inspect beside other work; the CLI must not drop the extra
     // tokens and quietly read the first one.

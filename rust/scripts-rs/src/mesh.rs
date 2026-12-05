@@ -307,6 +307,11 @@ impl PolyMesh {
             } else {
                 let v0 = self.verts[face.verts[0]];
                 let mut area_vec = Vec3::ZERO;
+                let mut max_edge_sq = 0.0f64;
+                for i in 0..n {
+                    let e = self.verts[face.verts[(i + 1) % n]].sub(self.verts[face.verts[i]]);
+                    max_edge_sq = max_edge_sq.max(e.dot(e));
+                }
                 for k in 1..n - 1 {
                     let e1 = self.verts[face.verts[k]].sub(v0);
                     let e2 = self.verts[face.verts[k + 1]].sub(v0);
@@ -315,6 +320,10 @@ impl PolyMesh {
                         area_vec.y + e1.cross(e2).y,
                         area_vec.z + e1.cross(e2).z,
                     );
+                }
+                // A face with no area is degenerate even if its topology is a clean polygon.
+                if area_vec.length() <= 1e-12 * max_edge_sq {
+                    degenerate_faces += 1;
                 }
                 surface_area += 0.5 * area_vec.length();
             }
@@ -353,7 +362,9 @@ impl PolyMesh {
             && boundary_edges == 0
             && non_manifold_edges == 0
             && nan_verts == 0
-            && consistent_winding;
+            && consistent_winding
+            && degenerate_faces == 0
+            && signed_volume.abs() > 0.0;
         let genus = if watertight {
             ((2 * components as i64 - euler) / 2).max(0)
         } else {
@@ -465,7 +476,9 @@ impl PolyMesh {
             let mut verts = Vec::with_capacity(face.verts.len());
             for &v in &face.verts {
                 let v = remap[v];
-                if verts.last() != Some(&v) {
+                // Welding can merge non-adjacent corners of a concave face; drop
+                // every repeat so the face stays a simple polygon.
+                if !verts.contains(&v) {
                     verts.push(v);
                 }
             }
@@ -1518,7 +1531,9 @@ pub fn walsy_decimate(mesh: &PolyMesh, cell: f64) -> PolyMesh {
         let mut verts = Vec::with_capacity(face.verts.len());
         for &v in &face.verts {
             let v = remap[v];
-            if verts.last() != Some(&v) {
+            // A coarse cell can map two non-adjacent corners together; drop every
+            // repeat, not just consecutive ones, so the face stays a simple polygon.
+            if !verts.contains(&v) {
                 verts.push(v);
             }
         }

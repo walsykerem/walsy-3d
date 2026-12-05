@@ -250,7 +250,7 @@ Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `
 
 ## MCP server
 
-Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes, and `walsy_carve`/`walsy_preview` also return the strip image inline.
+Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes, and `walsy_carve` returns the strip image inline while `walsy_preview` returns the check-sheet image inline.
 
 | Tool | Call with | Returns |
 | --- | --- | --- |

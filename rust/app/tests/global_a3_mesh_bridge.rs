@@ -97,6 +97,36 @@ fn global_a3_mesh_bridge_exports_reads_and_colours() {
 }
 
 #[test]
+fn global_a3_autorun_four_up_view() {
+    // Autorun supplies check.png as the preview, so --walsy-view must accept
+    // that derived path and write a 2x2 four-up sheet there.
+    let dir = temp_dir();
+    let spec = dir.join("views.shape");
+    fs::write(&spec, SPEC).unwrap();
+    let out = Command::new(BIN)
+        .arg("--walsy-shape")
+        .arg(&spec)
+        .arg("--walsy-autorun")
+        .arg(&dir)
+        .args(["--walsy-view", "--walsy-size", "64"])
+        .output()
+        .expect("carve binary must run");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let check = dir.join("check.png");
+    let bytes = fs::read(&check).expect("four-up check.png");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    assert_eq!((width, height), (128, 128), "two 64px cells per axis");
+    assert!(dir.join("viewer.html").is_file(), "autorun viewer");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn global_a3_mesh_json_mode_evaluates_stdin() {
     let mut child = Command::new(BIN)
         .arg("--walsy-mesh")

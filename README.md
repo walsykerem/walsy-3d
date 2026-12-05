@@ -125,7 +125,7 @@ exactly four tools:
 | `walsy_viewer` | `sheet`, `out` | HTML turntable viewer |
 | `walsy_lint` | `mode: "check" \| "verify"` | the skill checks |
 
-`walsy-mcp --version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`). `walsy_carve` and `walsy_preview` also return the strip image inline (up to 1 MiB) so an agent reads it without a second file read.
+`walsy-mcp --version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`). `walsy_carve` returns the strip image inline and `walsy_preview` returns the check-sheet image inline (up to 1 MiB), so an agent reads either without a second file read.
 
 Wire it up with `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 `WALSY_LINT`).

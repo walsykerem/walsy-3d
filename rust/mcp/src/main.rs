@@ -252,13 +252,25 @@ fn validate(schema: &Value, args: &Value) -> Result<(), String> {
                 return Err(format!("invalid {name}: {value}"));
             }
         }
-        if let Some(min) = spec["minimum"].as_i64() {
-            if value.as_i64().is_none_or(|number| number < min) {
+        // number bounds must compare as f64; an integer-only read would call
+        // every fractional value out of range.
+        let numeric = if spec["type"] == "number" {
+            value.as_f64()
+        } else {
+            value.as_i64().map(|number| number as f64)
+        };
+        if let Some(min) = spec["minimum"].as_f64() {
+            if numeric.is_none_or(|number| number < min) {
                 return Err(format!("out of range {name}: {value}"));
             }
         }
-        if let Some(max) = spec["maximum"].as_i64() {
-            if value.as_i64().is_none_or(|number| number > max) {
+        if let Some(min) = spec["exclusiveMinimum"].as_f64() {
+            if numeric.is_none_or(|number| number <= min) {
+                return Err(format!("out of range {name}: {value}"));
+            }
+        }
+        if let Some(max) = spec["maximum"].as_f64() {
+            if numeric.is_none_or(|number| number > max) {
                 return Err(format!("out of range {name}: {value}"));
             }
         }
@@ -291,12 +303,12 @@ fn tools() -> Vec<Value> {
                     "top_nose": {"type": "string", "enum": ["auto", "up", "down"]},
                     "side_nose": {"type": "string", "enum": ["left", "right"]},
                     "slices": {"type": "integer", "minimum": 0, "maximum": 128, "description": "Omit to derive the count from the sheet; a count under 6 px per slice is refused"},
-                    "shade": {"type": "number"},
+                    "shade": {"type": "number", "minimum": 0, "maximum": 1, "description": "Depth-shading amount (default 0.2, range 0.0–1.0)"},
                     "round": {"type": "boolean", "description": "Round the slice ends"},
                     "colours": {"type": "integer", "minimum": 0, "maximum": 256, "description": "Palette size limit; 0 keeps every colour"},
                     "dark_thresh": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Outline darkness threshold"},
                     "bg_tol": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Background tolerance against the sheet's corner colour"},
-                    "mm_per_px": {"type": "number", "description": "Real-world millimetres per generated pixel (> 0, default 1.0)"},
+                    "mm_per_px": {"type": "number", "exclusiveMinimum": 0, "description": "Real-world millimetres per generated pixel (> 0, default 1.0)"},
                     "view": {"type": "boolean", "description": "Write a 2x2 four-up check sheet instead of the isometric preview; needs preview"},
                     "size": {"type": "integer", "minimum": 64, "maximum": 2048, "description": "Four-up cell edge in pixels (default 512)"},
                     "svg": {"type": "string", "description": "Path for the four carved views as one SVG"},
@@ -703,6 +715,18 @@ fn carve(args: &Value) -> Result<(String, Option<String>), String> {
             return Err(format!("out of range slices: {n}"));
         }
     }
+    // Re-check the numeric ranges here like the slices guard, so a direct call
+    // fails fast instead of surfacing an opaque helper error.
+    if let Some(shade) = args.get("shade").and_then(Value::as_f64) {
+        if !shade.is_finite() || !(0.0..=1.0).contains(&shade) {
+            return Err(format!("out of range shade: {shade} (0.0..1.0)"));
+        }
+    }
+    if let Some(mm) = args.get("mm_per_px").and_then(Value::as_f64) {
+        if !mm.is_finite() || mm <= 0.0 {
+            return Err(format!("out of range mm_per_px: {mm} (>0)"));
+        }
+    }
     let binary = helper("WALSY_CLI", "../app/target/release/views_to_slices")?;
     let mut argv = Vec::new();
     if let Some(kind) = compose.clone() {
@@ -1016,15 +1040,20 @@ mod tests {
     #[test]
     fn validate_rejects_schema_violations() {
         let schema = tools().into_iter().find(|t| t["name"] == "walsy_carve").unwrap()["inputSchema"].clone();
-        let good = json!({"sheet":"in.png","out":"out.png","side_nose":"right","slices":128});
+        let good = json!({"sheet":"in.png","out":"out.png","side_nose":"right","slices":128,"shade":0.15,"mm_per_px":2.5});
         assert!(validate(&schema, &good).is_ok());
         let cases = [
             (json!({"sheet":"in.png","out":"out.png","side_nose":"middle"}), "invalid side_nose: \"middle\""),
             (json!({"sheet":"in.png","out":"out.png","slices":129}), "out of range slices: 129"),
             (json!({"sheet":"in.png","out":"out.png","slices":-1}), "out of range slices: -1"),
             (json!({"sheet":"in.png","out":"out.png","slices":1.5}), "not an integer: slices"),
+            (json!({"sheet":"in.png","out":"out.png","shade":2.0}), "out of range shade: 2.0"),
+            (json!({"sheet":"in.png","out":"out.png","shade":-0.5}), "out of range shade: -0.5"),
+            (json!({"sheet":"in.png","out":"out.png","mm_per_px":0}), "out of range mm_per_px: 0"),
+            (json!({"sheet":"in.png","out":"out.png","mm_per_px":-1.5}), "out of range mm_per_px: -1.5"),
             (json!({"sheet":7,"out":"out.png"}), "not a string: sheet"),
             (json!({"sheet":"in.png","out":"out.png","shade":"dark"}), "not a number: shade"),
+            (json!({"sheet":"in.png","out":"out.png","mm_per_px":"one"}), "not a number: mm_per_px"),
             (json!({"sheet":"in.png","out":"out.png","round":"yes"}), "not a boolean: round"),
             (
                 json!({"sheet":"in.png","out":"out.png","mod":"check"}),
@@ -1153,5 +1182,25 @@ mod tests {
         assert_eq!(carve(&args).unwrap_err(), "out of range slices: 129");
         let args = json!({"sheet":"in.png","out":"out.png","slices":1.5});
         assert_eq!(carve(&args).unwrap_err(), "invalid slices: 1.5");
+    }
+
+    #[test]
+    fn carve_rejects_bad_shade_before_helpers() {
+        let args = json!({"sheet":"in.png","out":"out.png","shade":-0.5});
+        assert_eq!(carve(&args).unwrap_err(), "out of range shade: -0.5 (0.0..1.0)");
+        let args = json!({"sheet":"in.png","out":"out.png","shade":2.0});
+        assert_eq!(carve(&args).unwrap_err(), "out of range shade: 2 (0.0..1.0)");
+        let args = json!({"sheet":"in.png","out":"out.png","shade":1.5});
+        assert_eq!(carve(&args).unwrap_err(), "out of range shade: 1.5 (0.0..1.0)");
+    }
+
+    #[test]
+    fn carve_rejects_bad_mm_per_px_before_helpers() {
+        let args = json!({"sheet":"in.png","out":"out.png","mm_per_px":-1.0});
+        assert_eq!(carve(&args).unwrap_err(), "out of range mm_per_px: -1 (>0)");
+        let args = json!({"sheet":"in.png","out":"out.png","mm_per_px":0.0});
+        assert_eq!(carve(&args).unwrap_err(), "out of range mm_per_px: 0 (>0)");
+        let args = json!({"sheet":"in.png","out":"out.png","mm_per_px":-0.001});
+        assert_eq!(carve(&args).unwrap_err(), "out of range mm_per_px: -0.001 (>0)");
     }
 }

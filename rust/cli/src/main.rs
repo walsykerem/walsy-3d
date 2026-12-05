@@ -775,6 +775,14 @@ fn main() -> ExitCode {
             .chain(argv[1..].iter().cloned())
             .collect()
     };
+    // The reference, grammar, gates and verify modes take no arguments; a
+    // trailing token is a typo that must not be dropped on the floor.
+    if matches!(&mode, Mode::Flags | Mode::ShapeSpec | Mode::Gates | Mode::Verify) {
+        if let Some(extra) = rest.first() {
+            eprintln!("walsy-cli: unexpected argument: {extra}");
+            return ExitCode::from(2);
+        }
+    }
     let result = match mode {
         Mode::Flags => {
             print!("{HELP}");

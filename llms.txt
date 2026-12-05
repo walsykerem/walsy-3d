@@ -86,7 +86,7 @@ the app binary's own line, separate from `walsy-cli`. `walsy-cli --version` / `-
 | `walsy_viewer` | `sheet`, `out` | HTML viewer |
 | `walsy_lint` | `mode: "check"\|"verify"` | lint result |
 
-`--version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`); `walsy_carve` and `walsy_preview` return the strip image inline (max 1 MiB).
+`--version` prints the server version; `--log PATH` appends one JSON line per call (`ts`, `tool`, `ok`, `ms`); `walsy_carve` returns the strip image inline and `walsy_preview` returns the check-sheet image inline (max 1 MiB).
 
 Wire-up example: `mcp/opencode.json.example` (`WALSY_SKILL_DIR`, `WALSY_CLI`,
 `WALSY_LINT`).

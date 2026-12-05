@@ -58,6 +58,7 @@ for crate in app lint-skill mcp scripts-rs cli; do
     cp "$root/rust/$crate/Cargo.lock" "$stage/rust/$crate/"
   fi
   cp -R "$root/rust/$crate/src" "$stage/rust/$crate/"
+  if [ -d "$root/rust/$crate/tests" ]; then cp -R "$root/rust/$crate/tests" "$stage/rust/$crate/"; fi
 done
 
 cp "$root/rust/app/target/release/views_to_slices" \
