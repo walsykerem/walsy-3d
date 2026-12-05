@@ -511,6 +511,17 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
     })
 }
 
+fn test_threads_args(manifest: &str) -> Vec<String> {
+    if manifest.starts_with("rust/scripts-rs/") {
+        let n = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        vec!["--".into(), format!("--test-threads={n}")]
+    } else {
+        Vec::new()
+    }
+}
+
 fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
     for (manifest, test) in [
         ("rust/mcp/Cargo.toml", "global_t11_mcp_protocol"),
@@ -547,6 +558,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
             .args(["test", "--offline", "-q", "--manifest-path"])
             .arg(workspace.join(manifest))
             .arg(kind)
+            .args(test_threads_args(manifest))
             .env("CARGO_TARGET_DIR", target)
             .current_dir(workspace);
         run(label, command)?;
@@ -980,6 +992,14 @@ mod tests {
             a6_file_url(Path::new("/tmp/gate#pct%test/a b.html")),
             "file:///tmp/gate%23pct%25test/a%20b.html"
         );
+    }
+
+    #[test]
+    fn scripts_suites_run_tests_in_parallel() {
+        let args = test_threads_args("rust/scripts-rs/Cargo.toml");
+        assert_eq!(args[0], "--");
+        assert!(args[1].starts_with("--test-threads="), "{args:?}");
+        assert!(test_threads_args("rust/app/Cargo.toml").is_empty());
     }
 
     #[test]
