@@ -171,7 +171,7 @@ fn cli_gate_runs_global_tests_before_check() {
     // must not satisfy this test.
     let check = "run(\"lint check\", command).map(|_| ())";
     assert!(cli.contains(check), "lint check verdict dropped from CLI gate");
-    for suite in ["run(\"global app tests\", command)?;", "run(\"global test\", command)?;"] {
+    for suite in ["run(\"global app tests\", command)?;", "run(\"global test\", cmd)"] {
         assert!(cli.contains(suite), "missing {suite:?}");
         assert!(before(&cli, suite, check), "{suite:?} runs after lint check");
     }
