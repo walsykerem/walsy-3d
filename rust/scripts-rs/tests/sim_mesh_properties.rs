@@ -134,6 +134,41 @@ fn assert_volume_close(actual: f64, expected: f64, label: &str) {
 }
 
 #[test]
+fn concentric_inverted_boxes_are_rewound_by_nesting_parity() {
+    let outer = walsy_box(Vec3::new(2.0, 2.0, 2.0));
+    let inner = walsy_box(Vec3::new(1.0, 1.0, 1.0));
+    let mut both = PolyMesh::new();
+    for shell in [&outer, &inner] {
+        let offset = both.verts.len();
+        both.verts.extend_from_slice(&shell.verts);
+        for face in &shell.faces {
+            let mut verts: Vec<usize> = face.verts.iter().map(|&v| v + offset).collect();
+            // Fully invert each shell.
+            verts.reverse();
+            both.add_face(Face::new(verts, face.lineage.clone(), face.op_id));
+        }
+    }
+    assert!(both.signed_volume() < 0.0);
+    let n = outer.faces.len();
+    scripts_rs::mesh::walsy_repair_winding(&mut both);
+    // Outer solid must be positive; inner cavity must be negative.
+    let outer_only = {
+        let mut m = PolyMesh::new();
+        m.verts = both.verts.clone();
+        m.faces = both.faces[..n].to_vec();
+        m.signed_volume()
+    };
+    let cavity_only = {
+        let mut m = PolyMesh::new();
+        m.verts = both.verts.clone();
+        m.faces = both.faces[n..].to_vec();
+        m.signed_volume()
+    };
+    assert!(outer_only > 0.0, "outer shell volume {outer_only}");
+    assert!(cavity_only < 0.0, "cavity shell volume {cavity_only}");
+}
+
+#[test]
 fn random_csg_nested_and_offset_boxes_keep_exact_volumes() {
     let seeds = [
         0x1234_5678_9ABC_DEF0,
@@ -161,10 +196,8 @@ fn random_csg_nested_and_offset_boxes_keep_exact_volumes() {
 
         let subtract = walsy_csg(&outer, &inside, CsgOp::Subtract);
         let sinv = subtract.invariants();
-        // shortcut: walsy_repair_winding flips every shell positive, so an
-        // enclosed cavity adds instead of subtracting in signed_volume.
-        // Assert the geometry here; the material volume V-vi is checked by
-        // nested_subtract_reports_material_volume_not_shell_sum below.
+        // walsy_repair_winding winds the enclosed cavity negative (odd nesting
+        // depth), so signed_volume is V-vi. Geometry is asserted here.
         assert_eq!(sinv.components, 2, "nested subtract {seed:#x}: {sinv:?}");
         assert!(sinv.consistent_winding, "nested subtract {seed:#x}: {sinv:?}");
         // BSP output keeps T-junction boundary edges (same as offset CSG test).

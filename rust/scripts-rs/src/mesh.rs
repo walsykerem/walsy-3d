@@ -620,8 +620,20 @@ pub fn walsy_repair_winding(mesh: &mut PolyMesh) {
                 bound.include(mesh.verts[vi]);
             }
         }
-        let sum = used.iter().fold(Vec3::ZERO, |acc, &vi| acc.add(mesh.verts[vi]));
-        points.push(sum.mul(1.0 / used.len().max(1) as f64));
+        // Representative point on the shell surface (first face centroid,
+        // nudged slightly along its normal) rather than the vertex centroid,
+        // which may lie inside a nested shell.
+        let first = &mesh.faces[component[0]];
+        let n = first.verts.len().max(1) as f64;
+        let fc = first
+            .verts
+            .iter()
+            .fold(Vec3::ZERO, |acc, &vi| acc.add(mesh.verts[vi]))
+            .mul(1.0 / n);
+        let extent = bound.size();
+        let scale = extent.x.abs().max(extent.y.abs()).max(extent.z.abs()).max(1e-9);
+        let nudge = face_normal(mesh, first).mul(1e-7 * scale);
+        points.push(fc.add(nudge));
         bounds.push(bound);
     }
     for (index, component) in components.iter().enumerate() {
@@ -632,20 +644,26 @@ pub fn walsy_repair_winding(mesh: &mut PolyMesh) {
                 volume += mesh.verts[fv[a]].dot(mesh.verts[fv[b]].cross(mesh.verts[fv[c]]));
             }
         }
-        if volume >= 0.0 {
+        if volume == 0.0 {
             continue;
         }
-        // A negative shell enclosed by another shell is a cavity, not a
-        // backwards solid: flipping it would turn subtraction into addition.
-        let cavity = components.iter().enumerate().any(|(other, shell)| {
-            other != index
-                && bounds[other].contains(points[index])
-                && point_in_faces(mesh, points[index], shell)
-        });
-        if !cavity {
-            for &fi in component {
-                mesh.faces[fi].verts.reverse();
-            }
+        // Nesting parity: an even number of enclosing shells means a solid
+        // (must be positive); an odd number means a cavity (must be negative).
+        let depth = components
+            .iter()
+            .enumerate()
+            .filter(|&(other, shell)| {
+                other != index
+                    && bounds[other].contains(points[index])
+                    && point_in_faces(mesh, points[index], shell)
+            })
+            .count();
+        let want_positive = depth % 2 == 0;
+        if (volume > 0.0) == want_positive {
+            continue;
+        }
+        for &fi in component {
+            mesh.faces[fi].verts.reverse();
         }
     }
 }
