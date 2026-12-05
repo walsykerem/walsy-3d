@@ -3,6 +3,7 @@ pub mod engine;
 pub mod compose;
 pub mod export;
 pub mod frames;
+pub mod gate;
 pub mod import;
 pub mod io;
 pub mod runner;

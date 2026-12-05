@@ -410,7 +410,7 @@ fn a6_chrome(
 /// A headless Chrome run gets its own, much shorter budget than a build step.
 const CHROME_LIMIT: Duration = Duration::from_secs(60);
 
-fn html_harnesses(workspace: &Path) -> Result<(), String> {
+fn html_harnesses(workspace: &Path) -> Result<String, String> {
     a6_contract(workspace)?;
     let dir = TempDir(env::temp_dir().join(format!(
         "walsy-a6-cli-{}-{}",
@@ -464,7 +464,7 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     }
     println!("global_a6_gesture: PASS {positive}");
     println!("global_a6: negative control PASS (gesture NEGATIVE=true -> ok=false, drift {drift}px)");
-    Ok(())
+    Ok(format!("gesture NEGATIVE=true -> ok=false, drift {drift}px"))
 }
 
 /// Removes its directory on drop, so a failing harness cannot leak the copy and the
@@ -502,12 +502,25 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
             .unwrap_or_else(|_| Err("global app tests: thread panicked".into()));
         // Report every half: with `and` the small-suite error vanished whenever the
         // app suite failed too, so a broken gate looked single-cause.
-        let failures: Vec<String> = [app, small].into_iter().filter_map(Result::err).collect();
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join("\n"))
+        let failures: Vec<String> = [app.err(), small.as_ref().err().cloned()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !failures.is_empty() {
+            return Err(failures.join("\n"));
         }
+        // Both halves passed on this exact fingerprint: hand the verdict to the
+        // autopipeline `tests` row so a delivery in the same tree does not pay for the
+        // same suites twice. Any source change moves the key and forces the rerun.
+        let controls = small.unwrap_or_default();
+        let chrome = scripts_rs::gate::chrome_path().unwrap_or_default();
+        scripts_rs::gate::write(
+            workspace,
+            &scripts_rs::gate::key(workspace, &chrome),
+            &format!("walsy-cli --walsy-gates: PASS (all gate arms)\n{controls}\n"),
+            &controls,
+        );
+        Ok(())
     })
 }
 
@@ -533,7 +546,7 @@ fn collect_failures(results: Vec<Result<(), String>>) -> Result<(), String> {
     }
 }
 
-fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
+fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
     // Integration tests and CLI unit: three independent manifests run concurrently.
     std::thread::scope(|scope| {
         let cli = scope.spawn(|| {
@@ -601,7 +614,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         )
     })?;
 
-    html_harnesses(workspace)?;
+    let controls = html_harnesses(workspace)?;
 
     let lint = helper(
         workspace,
@@ -614,7 +627,8 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         .arg("check")
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
-    run("lint check", command).map(|_| ())
+    run("lint check", command).map(|_| ())?;
+    Ok(controls)
 }
 
 fn verify(workspace: &Path, target: &Path) -> Result<(), String> {

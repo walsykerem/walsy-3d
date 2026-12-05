@@ -114,7 +114,7 @@ cli=$target/release/walsy-cli
 # treats WALSY_CLI as the app, so the wrapper forwards --walsy-compose to the
 # built views_to_slices and every other mode to the built CLI.
 cp "$cli" "$cli.real" || die "cannot preserve $cli"
-printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
+printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
 chmod 755 "$cli" || die "cannot make $cli executable"
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"

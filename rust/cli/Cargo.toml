@@ -3,6 +3,9 @@ name = "walsy-cli"
 version = "0.1.0"
 edition = "2021"
 
+[dependencies]
+scripts-rs = { path = "../scripts-rs" }
+
 [[bin]]
 name = "walsy-cli"
 path = "src/main.rs"

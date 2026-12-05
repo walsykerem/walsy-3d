@@ -1504,29 +1504,6 @@ const PIPELINE_TESTS: [&str; 26] = [
 const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];
 const LINT_PIPELINE_TESTS: [&str; 1] = ["global_t09_lint_negative"];
 
-fn chrome_path() -> Option<String> {
-    if let Ok(path) = std::env::var("WALSY_CHROME") {
-        if !path.is_empty() {
-            return Some(path);
-        }
-    }
-    [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "google-chrome",
-        "chromium",
-    ]
-    .iter()
-    .find(|candidate| candidate.contains('/') && Path::new(candidate).exists())
-    .or_else(|| {
-        ["google-chrome", "chromium"]
-            .iter()
-            .find(|candidate| Command::new(candidate).arg("--version").output().is_ok())
-    })
-    .map(|candidate| candidate.to_string())
-}
-
 fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for &b in path.to_string_lossy().as_bytes() {
@@ -1615,7 +1592,7 @@ fn chrome_launch_race(success: bool, stdout: &str, stderr: &str) -> bool {
 }
 
 fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
-    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
         .map_err(|e| format!("cannot resolve {}: {e}", viewer.display()))?;
     let shot = dir.join(format!("{preset}-angle-{angle}.png"));
@@ -1754,7 +1731,7 @@ fn a6_contract(root: &Path) -> Result<(), String> {
 }
 
 fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
-    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let (harness, profile) = if negative {
         let original = root.join("tests/global/global_a6_gesture.html");
         let source = fs::read_to_string(&original)
@@ -1909,8 +1886,8 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     ];
     let start = Instant::now();
     let log_path = dir.join("tests.log");
-    let key = gate_key(&root);
-    if let Some((cached_log, controls)) = read_gate_cache(&root, &key) {
+    let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
+    if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key) {
         fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
         // No process was spawned: the full gate passed on this exact source fingerprint.
         return Ok((
@@ -2010,95 +1987,13 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
     // Cache only a fully passing gate; a tree with any changed source/key reruns.
-    write_gate_cache(&root, &key, &log, &controls);
+    scripts_rs::gate::write(&root, &key, &log, &controls);
     Ok((
         log_path.display().to_string(),
         elapsed_us,
         bins.len() + unit_suites.len(),
         controls,
     ))
-}
-
-fn newest_mtime(path: &Path) -> Option<SystemTime> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.is_file() {
-        return meta.modified().ok();
-    }
-    fs::read_dir(path)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| newest_mtime(&entry.path()))
-        .max()
-}
-
-/// Freshness key for the expensive gate: commit plus newest source mtime per crate,
-/// shared harness trees and the Chrome binary. Any source edit (even uncommitted)
-/// moves a stamp and forces a full rerun; a stale cache can never pass a changed tree.
-fn gate_key(root: &Path) -> String {
-    let commit = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .unwrap_or_default();
-    let mut sources = vec![
-        root.join("SKILL.md"),
-        root.join("package.sh"),
-        root.join("tests"),
-        root.join("examples"),
-    ];
-    if let Ok(entries) = fs::read_dir(root.join("rust")) {
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            if dir.is_dir() {
-                for name in ["Cargo.toml", "Cargo.lock", "build.rs", "src", "tests"] {
-                    sources.push(dir.join(name));
-                }
-            }
-        }
-    }
-    let stamps: Vec<String> = sources
-        .iter()
-        .map(|path| {
-            newest_mtime(path)
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|age| age.as_nanos().to_string())
-                .unwrap_or_else(|| "-".into())
-        })
-        .collect();
-    format!(
-        "{}|{}|{}",
-        commit,
-        chrome_path().unwrap_or_default(),
-        stamps.join(",")
-    )
-}
-
-fn gate_cache_path(root: &Path) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "walsy-gate-{}.json",
-        root.to_string_lossy().replace(['/', '\\'], "_")
-    ))
-}
-
-fn read_gate_cache(root: &Path, key: &str) -> Option<(String, String)> {
-    let cached: Value = serde_json::from_str(&fs::read_to_string(gate_cache_path(root)).ok()?).ok()?;
-    if cached.get("key").and_then(Value::as_str) != Some(key) {
-        return None;
-    }
-    Some((
-        cached.get("log")?.as_str()?.to_owned(),
-        cached.get("controls")?.as_str()?.to_owned(),
-    ))
-}
-
-fn write_gate_cache(root: &Path, key: &str, log: &str, controls: &str) {
-    let value = json!({ "key": key, "log": log, "controls": controls });
-    // A torn write is only a cache miss; it can never make a failing gate pass.
-    let _ = fs::write(gate_cache_path(root), value.to_string());
 }
 
 fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
@@ -2108,7 +2003,26 @@ fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
     [crate_dir.join("Cargo.toml"), crate_dir.join("Cargo.lock")]
         .iter()
         .chain(std::iter::once(&crate_dir.join("src")))
-        .all(|source| newest_mtime(source).is_some_and(|newest| newest <= built))
+        .all(|source| scripts_rs::gate::newest_mtime(source).is_some_and(|newest| newest <= built))
+}
+
+/// Resolves the lint-skill binary. `WALSY_LINT` wins and is never silently ignored, so a
+/// pipeline run inside a prebuilt tree does not pay for a second cold release build;
+/// returns the binary plus whether it must be built first.
+fn lint_binary(root: &Path, override_path: Option<&OsStr>) -> Result<(PathBuf, bool), String> {
+    if let Some(path) = override_path {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok((path, false));
+        }
+        return Err(format!(
+            "WALSY_LINT is set but is not a file: {}",
+            path.display()
+        ));
+    }
+    let crate_dir = root.join("rust/lint-skill");
+    let binary = crate_dir.join("target/release/lint-skill");
+    Ok((binary.clone(), !lint_binary_fresh(&crate_dir, &binary)))
 }
 
 fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
@@ -2120,13 +2034,13 @@ fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128
         exe.as_deref(),
     );
     let crate_dir = root.join("rust/lint-skill");
-    let binary = root.join("rust/lint-skill/target/release/lint-skill");
+    let (binary, stale) = lint_binary(&root, std::env::var_os("WALSY_LINT").as_deref())?;
     let start = Instant::now();
     // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
     // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
     // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
     // Every spawn is counted so the report never guesses: fresh binary = 1, stale = build + binary.
-    let output = if lint_binary_fresh(&crate_dir, &binary) {
+    let output = if !stale {
         *spawns += 1;
         Command::new(&binary)
             .arg(mode)
@@ -2444,30 +2358,6 @@ mod tests {
     }
 
     #[test]
-    fn gate_cache_hits_only_a_fresh_fingerprint() {
-        let root = std::env::temp_dir().join(format!("walsy-gate-test-{}", std::process::id()));
-        let source = root.join("rust/fixture/src/lib.rs");
-        fs::create_dir_all(source.parent().unwrap()).unwrap();
-        fs::write(&source, "fn f() {}").unwrap();
-        let key = gate_key(&root);
-        let cache = gate_cache_path(&root);
-        write_gate_cache(&root, &key, "pass", "controls");
-        assert_eq!(
-            read_gate_cache(&root, &key),
-            Some(("pass".to_owned(), "controls".to_owned()))
-        );
-        assert_eq!(read_gate_cache(&root, "other-key"), None);
-        // An uncommitted source edit bumps its mtime even without a commit.
-        let _ = Command::new("/usr/bin/touch")
-            .args(["-t", "203001010000"])
-            .arg(&source)
-            .status();
-        assert_ne!(gate_key(&root), key, "changed source must miss the cache");
-        fs::remove_dir_all(&root).ok();
-        fs::remove_file(cache).ok();
-    }
-
-    #[test]
     fn chrome_launch_race_retries_only_a_browser_launch_failure() {
         let markers = "code_sign_clone: ... Google Chrome Framework";
         assert!(chrome_launch_race(false, "", markers));
@@ -2780,6 +2670,26 @@ mod tests {
             file_url(Path::new("/tmp/walsy auto #1/viewer.html")),
             "file:///tmp/walsy%20auto%20%231/viewer.html"
         );
+    }
+
+    #[test]
+    fn lint_binary_honours_walsy_lint_and_never_falls_back() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (default, _) = lint_binary(&root, None).expect("default");
+        assert_eq!(
+            default,
+            root.join("rust/lint-skill/target/release/lint-skill")
+        );
+        let missing = root.join("rust/lint-skill/missing-lint-skill");
+        let error = lint_binary(&root, Some(missing.as_os_str())).expect_err("no fallback");
+        assert!(
+            error.contains("WALSY_LINT is set but is not a file"),
+            "{error}"
+        );
+        let cargo = root.join("rust/lint-skill/Cargo.toml");
+        let (chosen, stale) = lint_binary(&root, Some(cargo.as_os_str())).expect("override");
+        assert_eq!(chosen, cargo);
+        assert!(!stale, "an override must never trigger a rebuild");
     }
 
     #[test]
