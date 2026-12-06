@@ -22,6 +22,8 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
   walsy-cli --walsy-coldstart <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
+  walsy-cli --walsy-coldstart <preset> --walsy-hd --walsy-autorun <dir>
+                                             same, both angle PNGs at 1440x1080
 
 Every long flag uses the --walsy- prefix. --walsy-gates runs the app tests
 alongside the smaller suites, so lint check may finish first; an app failure
@@ -648,13 +650,14 @@ fn verify(workspace: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
+fn pipeline_args(rest: &[String]) -> Result<(String, String, bool), String> {
     let preset = rest
         .first()
         .filter(|value| !value.starts_with("--"))
         .ok_or("usage: --walsy-pipeline <preset> --walsy-autorun <dir>")?
         .clone();
     let mut dir = None;
+    let mut hd = false;
     let mut at = 1;
     while at < rest.len() {
         if rest[at] == "--walsy-autorun" {
@@ -662,6 +665,9 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
             at += 2;
         } else if let Some(value) = rest[at].strip_prefix("--walsy-autorun=") {
             dir = Some(value.to_owned());
+            at += 1;
+        } else if rest[at] == "--walsy-hd" {
+            hd = true;
             at += 1;
         } else {
             return Err(format!("unknown flag: {}", rest[at]));
@@ -673,7 +679,7 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
         }
     }
     let dir = dir.ok_or("--walsy-autorun <dir> required")?;
-    Ok((preset, dir))
+    Ok((preset, dir, hd))
 }
 
 /// Helper processes run from the workspace root, so a caller's relative path
@@ -689,7 +695,7 @@ fn caller_path(path: &str) -> Result<PathBuf, String> {
 }
 
 fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
-    let (preset, dir) = pipeline_args(rest)?;
+    let (preset, dir, hd) = pipeline_args(rest)?;
     let dir = caller_path(&dir)?;
     let app = helper(
         workspace,
@@ -705,6 +711,9 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
         .arg(&dir)
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
+    if hd {
+        command.arg("--walsy-hd");
+    }
     run("autopipeline", command)?;
     println!(
         "report -> {}",
@@ -941,6 +950,7 @@ mod tests {
             "--walsy-verify",
             "--walsy-pipeline",
             "--walsy-coldstart",
+            "--walsy-hd",
             "--walsy-autorun",
             "--walsy-mesh",
             "--walsy-shape-spec",
@@ -1001,12 +1011,22 @@ mod tests {
         ];
         assert_eq!(
             pipeline_args(&split).unwrap(),
-            ("koltuk".to_owned(), "out/a".to_owned())
+            ("koltuk".to_owned(), "out/a".to_owned(), false)
         );
         let inline = vec!["pear".to_owned(), "--walsy-autorun=out/b".to_owned()];
         assert_eq!(
             pipeline_args(&inline).unwrap(),
-            ("pear".to_owned(), "out/b".to_owned())
+            ("pear".to_owned(), "out/b".to_owned(), false)
+        );
+        let hd = vec![
+            "pear".to_owned(),
+            "--walsy-hd".to_owned(),
+            "--walsy-autorun".to_owned(),
+            "out/c".to_owned(),
+        ];
+        assert_eq!(
+            pipeline_args(&hd).unwrap(),
+            ("pear".to_owned(), "out/c".to_owned(), true)
         );
         let bad = vec!["pear".to_owned(), "--other".to_owned()];
         assert_eq!(pipeline_args(&bad).unwrap_err(), "unknown flag: --other");

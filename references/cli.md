@@ -21,6 +21,7 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 | `--walsy-verify` | Run lint verify on a pinned, warm target |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | Carve + render + negative control + report; report at `<dir>/autopipeline-report.md` |
 | `--walsy-coldstart` | Alias of `--walsy-pipeline`, the one-command cold-agent path |
+| `--walsy-hd` | Optional with `--walsy-pipeline`/`--walsy-coldstart`: render both angle PNGs at 1440×1080 instead of 720×540; output size only, sheet and slice detail stay native |
 
 `--walsy-pipeline` and its `--walsy-coldstart` alias require `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
 
