@@ -96,6 +96,9 @@ test_target=$work/env/walsy-test-target
 
 prewarm_tests() {
   export CARGO_TARGET_DIR="$test_target"
+  # 27 test binaries plus 5 unit arms saturate all 10 cores; 6 jobs was 8-12 s
+  # faster than 10 in two fresh A/B probes (87.6/44.6 s vs 100.0/53.0 s).
+  export CARGO_BUILD_JOBS=6
   set -e
   app_flags=''
   for t in global global_a1_cli_contract global_a1_pipeline_index global_a3_mesh_bridge \
