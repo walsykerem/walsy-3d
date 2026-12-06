@@ -108,16 +108,11 @@ prewarm_tests() {
     global_t12_viewer_script_drift global_t_presets; do
     app_flags="$app_flags --test $t"
   done
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/app/Cargo.toml" $app_flags
+  cargo test --offline -q --release --no-run --bins --manifest-path "$work/rust/app/Cargo.toml" $app_flags
   cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --test global_t11_mcp_protocol
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --test global_t09_lint_negative
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --lib
-  jobs=$(sysctl -n hw.ncpu 2>/dev/null || printf 4)
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --tests -- --test-threads="$jobs"
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/app/Cargo.toml" --bins
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --bins
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --bins
+  cargo test --offline -q --release --no-run --bins --test global_t11_mcp_protocol --manifest-path "$work/rust/mcp/Cargo.toml"
+  cargo test --offline -q --release --no-run --bins --test global_t09_lint_negative --manifest-path "$work/rust/lint-skill/Cargo.toml"
+  cargo test --offline -q --release --no-run --tests --manifest-path "$work/rust/scripts-rs/Cargo.toml"
 }
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
