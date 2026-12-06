@@ -872,35 +872,87 @@ fn ensure_parent(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn view_dims(view: &Value) -> Option<(usize, usize)> {
+// Fraction of the shared axis covered by opaque pixels: start, end and fill
+// ratio. Comparing extents instead of raw pixel sizes keeps long thin solids
+// honest without penalising their anisotropic panels.
+fn view_profile(view: &Value, along_rows: bool) -> Option<Vec<Option<f64>>> {
     let rows = view.as_array()?;
-    let cols = rows.first()?.as_array()?.len();
-    (cols > 0).then_some((rows.len(), cols))
-}
-
-// Pairwise 1 - relative difference on each view's rows and cols; 1.0 means the
-// extracted views agree on size, which is the cheap signal that carving is sane.
-fn view_agreement(views: &Value) -> f64 {
-    let dims: Vec<(usize, usize)> = views
-        .as_array()
-        .map(|a| a.iter().filter_map(view_dims).collect())
-        .unwrap_or_default();
-    if dims.len() < 2 {
-        return 0.0;
+    let row_count = rows.len();
+    let col_count = rows.first()?.as_array()?.len();
+    let cells = if along_rows { col_count } else { row_count };
+    let line_len = if along_rows { row_count } else { col_count };
+    if cells == 0 || line_len == 0 {
+        return None;
     }
-    let (mut sum, mut n) = (0.0_f64, 0.0_f64);
-    for i in 0..dims.len() {
-        for j in i + 1..dims.len() {
-            for (a, b) in [(dims[i].0, dims[j].0), (dims[i].1, dims[j].1)] {
-                let max = a.max(b) as f64;
-                if max > 0.0 {
-                    sum += 1.0 - (a as f64 - b as f64).abs() / max;
-                    n += 1.0;
-                }
+    let mut first = None;
+    let mut last = None;
+    let mut covered = 0.0;
+    for outer in 0..line_len {
+        let mut opaque = false;
+        for inner in 0..cells {
+            let (row, col) = if along_rows { (outer, inner) } else { (inner, outer) };
+            if rows.get(row)?.get(col)?.get(3)?.as_u64()? >= 128 {
+                opaque = true;
+                break;
             }
         }
+        if opaque {
+            first.get_or_insert(outer as f64);
+            last = Some(outer as f64);
+            covered += 1.0;
+        }
     }
-    if n == 0.0 { 0.0 } else { (sum / n * 1000.0).round() / 1000.0 }
+    let (Some(first), Some(last)) = (first, last) else {
+        return Some(vec![None, None, None]);
+    };
+    let len = line_len as f64;
+    Some(vec![
+        Some(first / len),
+        Some((last + 1.0) / len),
+        Some(covered / len),
+    ])
+}
+
+fn profile_similarity(a: &[Option<f64>], b: &[Option<f64>]) -> f64 {
+    let (mut error, mut n) = (0.0_f64, 0.0_f64);
+    for (a, b) in a.iter().zip(b) {
+        match (a, b) {
+            (None, None) => {}
+            (Some(a), None) => { error += a.abs(); n += 1.0; }
+            (None, Some(b)) => { error += b.abs(); n += 1.0; }
+            (Some(a), Some(b)) => { error += (a - b).abs(); n += 1.0; }
+        }
+    }
+    if n == 0.0 { 1.0 } else { 1.0 - error / n }
+}
+
+// The four views do not share pixel dimensions: top/side share length, top/front
+// share width, and side/front share depth. Compare silhouettes along those
+// shared axes instead of raw sizes — a long banana has different-sized panels
+// but still describes one solid.
+fn view_agreement(views: &Value) -> f64 {
+    let Some(views) = views.as_array() else {
+        return 0.0;
+    };
+    let (Some(top), Some(side)) = (views.first(), views.get(1)) else {
+        return 0.0;
+    };
+    let mut scores = Vec::new();
+    let mut compare = |a: Option<Vec<Option<f64>>>, b: Option<Vec<Option<f64>>>| {
+        if let (Some(a), Some(b)) = (a, b) {
+            scores.push(profile_similarity(&a, &b));
+        }
+    };
+    compare(view_profile(top, true), view_profile(side, true));
+    for other in views.iter().skip(2) {
+        compare(view_profile(top, false), view_profile(other, false));
+        compare(view_profile(side, false), view_profile(other, true));
+    }
+    if scores.is_empty() {
+        return 0.0;
+    }
+    let worst = scores.iter().copied().fold(1.0_f64, f64::min);
+    (worst * 1000.0).round() / 1000.0
 }
 
 // Visible pixels and distinct RGB colours in one pass over the scanlines. A 2 MB
@@ -2704,6 +2756,32 @@ mod tests {
         let (chosen, stale) = lint_binary(&root, Some(cargo.as_os_str())).expect("override");
         assert_eq!(chosen, cargo);
         assert!(!stale, "an override must never trigger a rebuild");
+    }
+
+    #[test]
+    fn view_agreement_compares_silhouettes_not_raw_dimensions() {
+        let plane = |rows: usize, cols: usize, filled_rows: usize| {
+            json!((0..rows).map(|r| (0..cols).map(|_| {
+                let a = if r < filled_rows { 255 } else { 0 };
+                [1, 2, 3, a]
+            }).collect::<Vec<_>>()).collect::<Vec<_>>())
+        };
+        // Same silhouette on four differently sized panels: old size-only code
+        // scored 0.628 on this shape; shared-axis profiles must agree fully.
+        let consistent = json!([
+            plane(4, 8, 4),
+            plane(4, 3, 4),
+            plane(3, 8, 3),
+            plane(3, 8, 3),
+        ]);
+        assert_eq!(view_agreement(&consistent), 1.0);
+        let broken = json!([
+            plane(4, 8, 4),
+            plane(4, 3, 1),
+            plane(3, 8, 3),
+            plane(3, 8, 3),
+        ]);
+        assert!(view_agreement(&broken) < 0.6, "{}", view_agreement(&broken));
     }
 
     #[test]
