@@ -120,9 +120,6 @@ prewarm_tests() {
   cargo test --offline -q --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --bins
   cargo test --offline -q --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --bins
 }
-prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
-prewarm_pid=$!
-
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
 # Absolute manifest paths on purpose: cargo hashes the `--manifest-path` form into
@@ -137,6 +134,11 @@ b1=$(now_ms)
 build_ms=$((b1 - b0))
 printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \
   "$build_ms" "$build_offline_fallback" "$offline_failures"
+
+# Serialised on purpose: overlapping two cargo job pools makes both slower than
+# running them back to back (measured on this host).
+prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
+prewarm_pid=$!
 
 x0=$(now_ms)
 if ! wait "$prewarm_pid"; then
