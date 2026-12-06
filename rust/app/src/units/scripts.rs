@@ -1518,7 +1518,6 @@ fn file_url(path: &Path) -> String {
 
 // shortcut: Chrome has no internal watchdog; a stalled renderer would hang the CLI forever. Raise only with a real renderer that can exceed a minute.
 const CHROME_LIMIT: Duration = Duration::from_secs(60);
-
 fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     use std::io::Read;
     use std::process::Stdio;
@@ -1591,6 +1590,13 @@ fn chrome_launch_race(success: bool, stdout: &str, stderr: &str) -> bool {
         && !stdout.contains("code_sign_clone")
 }
 
+// A stalled renderer must not burn the whole 60 s watchdog during delivery.
+const CHROME_RENDER_LIMIT: Duration = Duration::from_secs(20);
+
+fn chrome_retryable(error: &str) -> bool {
+    error.contains("timed out") || error.contains("spawn failed")
+}
+
 fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
     let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
@@ -1603,14 +1609,14 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
         "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
     );
     let start = Instant::now();
-    // A shared default profile makes concurrent pipelines kill each other's Chrome.
-    let profile = TempDir(std::env::temp_dir().join(format!(
-        "walsy-render-{}-{angle}",
-        std::process::id()
-    )));
-    let profile_arg = format!("--user-data-dir={}", profile.0.display());
     let mut attempt = 0;
     let output = loop {
+        // A shared default profile makes concurrent pipelines kill each other's Chrome.
+        let profile = TempDir(std::env::temp_dir().join(format!(
+            "walsy-render-{}-{angle}-{attempt}",
+            std::process::id()
+        )));
+        let profile_arg = format!("--user-data-dir={}", profile.0.display());
         let mut runner = Command::new(&chrome);
         runner.args([
             "--headless=new",
@@ -1625,7 +1631,15 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
             &url,
             &profile_arg,
         ]);
-        let out = chrome_run(runner, CHROME_LIMIT)?;
+        let out = match chrome_run(runner, CHROME_RENDER_LIMIT) {
+            Ok(out) => out,
+            Err(error) if attempt < 2 && chrome_retryable(&error) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(250 * attempt));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         // Concurrent macOS Chrome launches can race on the code-sign clone; retry
         // only that launch failure, never a real render/DOM result.
         let race = chrome_launch_race(
@@ -2690,6 +2704,13 @@ mod tests {
         let (chosen, stale) = lint_binary(&root, Some(cargo.as_os_str())).expect("override");
         assert_eq!(chosen, cargo);
         assert!(!stale, "an override must never trigger a rebuild");
+    }
+
+    #[test]
+    fn chrome_retryable_covers_only_transient_failures() {
+        assert!(chrome_retryable("chrome timed out after 20000ms; killed"));
+        assert!(chrome_retryable("chrome spawn failed: no such file"));
+        assert!(!chrome_retryable("chrome exit 5: bad --screenshot path"));
     }
 
     #[test]
