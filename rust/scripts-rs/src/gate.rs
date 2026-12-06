@@ -2,10 +2,12 @@
 //! harnesses). One implementation for both writers (`walsy-cli --walsy-gates`) and
 //! readers (the autopipeline `tests` row): a duplicated fingerprint would drift and
 //! let a stale cache pass a changed tree.
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -44,9 +46,9 @@ pub fn chrome_path() -> Option<String> {
     .map(|candidate| candidate.to_string())
 }
 
-/// Freshness key for the expensive gate: commit plus newest source mtime per crate,
-/// shared harness trees and the Chrome binary. Any source edit (even uncommitted)
-/// moves a stamp and forces a full rerun; a stale cache can never pass a changed tree.
+/// Freshness key for the expensive gate: commit plus a content hash of every
+/// gated source file and the Chrome binary. Content, not mtime, survives a fresh
+/// package copy; any source edit still changes the hash and misses the cache.
 pub fn key(root: &Path, chrome: &str) -> String {
     let commit = Command::new("git")
         .arg("-C")
@@ -73,16 +75,39 @@ pub fn key(root: &Path, chrome: &str) -> String {
             }
         }
     }
-    let stamps: Vec<String> = sources
-        .iter()
-        .map(|path| {
-            newest_mtime(path)
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|age| age.as_nanos().to_string())
-                .unwrap_or_else(|| "-".into())
-        })
-        .collect();
-    format!("{commit}|{chrome}|{}", stamps.join(","))
+    let mut hasher = DefaultHasher::new();
+    for path in &sources {
+        hash_path(path, &mut hasher);
+    }
+    format!("{commit}|{chrome}|{:016x}", hasher.finish())
+}
+
+fn hash_path(path: &Path, hasher: &mut DefaultHasher) {
+    let Some(name) = path.file_name() else { return };
+    name.to_string_lossy().as_ref().hash(hasher);
+    if path.is_dir() {
+        let mut entries: Vec<_> = fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            if entry.file_name().is_some_and(|n| n == "target") {
+                continue;
+            }
+            hash_path(&entry, hasher);
+        }
+    } else if path.is_file() {
+        if let Ok(bytes) = fs::read(path) {
+            bytes.hash(hasher);
+        } else {
+            "-".hash(hasher);
+        }
+    } else {
+        "-".hash(hasher);
+    }
 }
 
 pub fn cache_path(root: &Path) -> PathBuf {
@@ -128,11 +153,8 @@ mod tests {
             Some(("pass".to_owned(), "controls".to_owned()))
         );
         assert_eq!(read(&root, "other-key"), None);
-        // An uncommitted source edit bumps its mtime even without a commit.
-        let _ = Command::new("/usr/bin/touch")
-            .args(["-t", "203001010000"])
-            .arg(&source)
-            .status();
+        // Content edits miss the cache even when the copy preserves every mtime.
+        fs::write(&source, "fn g() {}").unwrap();
         assert_ne!(key(&root, "chrome"), fresh, "changed source must miss the cache");
         fs::remove_dir_all(&root).ok();
         fs::remove_file(cache).ok();
