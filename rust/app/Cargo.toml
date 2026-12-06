@@ -10,7 +10,6 @@ name = "views_to_slices"
 path = "src/main.rs"
 
 [dependencies]
-clap = "4"
 png = "0.18"
 serde_json = "1"
 scripts-rs = { path = "../scripts-rs" }

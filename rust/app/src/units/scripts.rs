@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clap::ArgMatches;
 use png::{ColorType, Decoder, Transformations};
 use serde_json::{Value, json};
 
@@ -2439,8 +2438,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 }
 
-pub fn run(_matches: &ArgMatches) -> ExitCode {
-    // Read argv directly so a literal `--` separator survives clap's pass-through.
+pub fn run() -> ExitCode {
+    // Read argv directly so a literal `--` separator survives unchanged.
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let refs: Vec<&OsString> = raw.iter().collect();
     let mut opts = match parse(&refs) {
