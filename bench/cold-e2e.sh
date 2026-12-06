@@ -206,6 +206,11 @@ fi
 run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
 x1=$(now_ms)
 tests_ms=$((x1 - x0))
+# The deferred per-preset tests.log placeholders now hold the real gate log.
+for tests_log in "$artifacts"/*/tests.log; do
+  [ -f "$tests_log" ] || continue
+  cp "$logs/tests-gates.log" "$tests_log" || die "cannot fill $tests_log"
+done
 printf 'tests_ms=%s\n' "$tests_ms"
 
 rows=$(grep -c '' "$jsonl" || true)

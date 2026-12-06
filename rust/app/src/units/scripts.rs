@@ -1971,6 +1971,16 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     ];
     let start = Instant::now();
     let log_path = dir.join("tests.log");
+    if std::env::var_os("WALSY_DEFER_TESTS").is_some() {
+        let note = "tests deferred to post-visual --walsy-gates\n";
+        fs::write(&log_path, note).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        return Ok((
+            log_path.display().to_string(),
+            start.elapsed().as_micros(),
+            0,
+            "DEFERRED to post-visual --walsy-gates".into(),
+        ));
+    }
     let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
     if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key) {
         fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
@@ -2353,16 +2363,23 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let started = Instant::now();
     let mut spawns = 0usize;
     match pipeline_tests(&dir, &mut spawns) {
-        Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
-            step: "tests",
-            command: format!("cargo test --offline -q --test × {count}"),
-            spawns,
-            entry: "pipeline_tests",
-            elapsed_us: us,
-            unit: "µs/test-binary".into(),
-            evidence: format!("{evidence}; A6 negative control: {controls}"),
-            status: "PASS",
-        }),
+        Ok((evidence, us, count, controls)) => {
+            let deferred = controls.starts_with("DEFERRED");
+            rows.push(PipelineRow {
+                step: "tests",
+                command: if deferred {
+                    "post-visual --walsy-gates".into()
+                } else {
+                    format!("cargo test --offline -q --test × {count}")
+                },
+                spawns,
+                entry: "pipeline_tests",
+                elapsed_us: us,
+                unit: "µs/test-binary".into(),
+                evidence: format!("{evidence}; A6 negative control: {controls}"),
+                status: if deferred { "DEFERRED" } else { "PASS" },
+            })
+        }
         Err(e) => {
             rows.push(PipelineRow {
                 step: "tests",

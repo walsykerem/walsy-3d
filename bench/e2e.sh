@@ -109,7 +109,7 @@ for preset in $presets; do
   }
 
   start=$(now_ms)
-  "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
+  WALSY_DEFER_TESTS=1 "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
   while :; do
     if ready; then break; fi

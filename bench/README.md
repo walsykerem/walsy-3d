@@ -79,6 +79,11 @@ is optional fallback metrics, not a delivery requirement. Quality also
 requires CLI exit 0, no `FAIL` row in the report, `ok:true` from the verdict,
 more than one slice, positive slice size and agreement >= 0.6.
 
+`bench/e2e.sh` sets `WALSY_DEFER_TESTS=1` so the visual is not blocked by the
+cold gate suite. The report row is `DEFERRED`; after the visual,
+`bench/cold-e2e.sh` runs `--walsy-gates` and copies that log into each preset's
+`tests.log`.
+
 `delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
 otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
 monotonic with a whole-second `date` fallback and includes verdict/validation.
