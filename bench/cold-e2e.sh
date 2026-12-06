@@ -92,10 +92,10 @@ export CARGO_PROFILE_DEV_DEBUG=0
 # ~63 s to ~17 s with identical slice dimensions and agreement values.
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-test_target=$work/env/walsy-test-target
 
+# Release-profile tests reuse the shipped build's dependencies: 20.2 s vs 40.1 s cold.
 prewarm_tests() {
-  export CARGO_TARGET_DIR="$test_target"
+  export CARGO_TARGET_DIR="$target"
   set -e
   app_flags=''
   for t in global global_a1_cli_contract global_a1_pipeline_index global_a3_mesh_bridge \
@@ -109,16 +109,16 @@ prewarm_tests() {
     global_t12_viewer_script_drift global_t_presets; do
     app_flags="$app_flags --test $t"
   done
-  cargo test --offline -q --no-run --manifest-path "$work/rust/app/Cargo.toml" $app_flags
-  cargo test --offline -q --no-run --manifest-path "$work/rust/cli/Cargo.toml"
-  cargo test --offline -q --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --test global_t11_mcp_protocol
-  cargo test --offline -q --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --test global_t09_lint_negative
-  cargo test --offline -q --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --lib
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/app/Cargo.toml" $app_flags
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --test global_t11_mcp_protocol
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --test global_t09_lint_negative
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --lib
   jobs=$(sysctl -n hw.ncpu 2>/dev/null || printf 4)
-  cargo test --offline -q --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --tests -- --test-threads="$jobs"
-  cargo test --offline -q --no-run --manifest-path "$work/rust/app/Cargo.toml" --bins
-  cargo test --offline -q --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --bins
-  cargo test --offline -q --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --bins
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/scripts-rs/Cargo.toml" --tests -- --test-threads="$jobs"
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/app/Cargo.toml" --bins
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/mcp/Cargo.toml" --bins
+  cargo test --offline -q --release --no-run --manifest-path "$work/rust/lint-skill/Cargo.toml" --bins
 }
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
@@ -147,7 +147,7 @@ if ! wait "$prewarm_pid"; then
 fi
 # Tests read the prewarmed target; shipped release helpers beside the CLI stay
 # in $target and the delivery below switches back to it.
-export CARGO_TARGET_DIR="$test_target"
+export CARGO_TARGET_DIR="$target"
 # lint check/verify are preset-independent; one cold-run result is enough. The
 # wrapper replays stdout/stderr/exit for later presets so eight deliveries do not
 # launch sixteen identical Chrome verifications.

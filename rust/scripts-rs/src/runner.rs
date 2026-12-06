@@ -78,6 +78,7 @@ pub fn build_tests(manifest: &Path, tests: &[&str]) -> Result<Vec<Bin>, String> 
         .arg("test")
         .arg("--offline")
         .arg("--no-run")
+        .arg("--release")
         .arg("--message-format=json")
         .arg("--manifest-path")
         .arg(manifest);
