@@ -124,15 +124,48 @@ prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
 prewarm_pid=$!
 
 b0=$(now_ms)
-export CARGO_TARGET_DIR="$target"
 # Absolute manifest paths on purpose: cargo hashes the `--manifest-path` form into
 # the unit fingerprint, so a relative build here makes `lint verify` (which passes
 # an absolute manifest) recompile scripts-rs + views_to_slices (~30 s) inside the
 # first delivery.
-build_manifest build-app "$work/rust/app/Cargo.toml"
-build_manifest build-lint-skill "$work/rust/lint-skill/Cargo.toml"
-build_manifest build-mcp "$work/rust/mcp/Cargo.toml"
-build_manifest build-cli "$work/rust/cli/Cargo.toml"
+# One target dir per crate: with a shared dir cargo serialises the four release
+# builds on the build lock (~80 s). Side by side the wall is the app build alone, and
+# the app dir stays the delivery dir, so `lint verify` still finds its artifacts.
+builds="build-app:$work/rust/app/Cargo.toml build-lint-skill:$work/rust/lint-skill/Cargo.toml build-mcp:$work/rust/mcp/Cargo.toml build-cli:$work/rust/cli/Cargo.toml"
+for pair in $builds; do
+  name=${pair%%:*}
+  manifest=${pair#*:}
+  if [ "$name" = build-app ]; then dir=$target; else dir=$work/env/$name-target; fi
+  # Spawned from the loop, not from a pipeline subshell: `wait` only waits for the
+  # children of this shell.
+  (
+    CARGO_TARGET_DIR="$dir" cargo build --offline --release --manifest-path "$manifest" \
+      > "$logs/$name-offline.log" 2>&1
+    echo $? > "$logs/$name.rc"
+  ) &
+done
+wait
+retry=0
+for pair in $builds; do
+  [ "$(cat "$logs/${pair%%:*}.rc")" -eq 0 ] || retry=1
+done
+if [ "$retry" -eq 1 ]; then
+  # Rare path: an offline build failed, so fall back to the sequential online retry
+  # (build_manifest keeps the fallback counters and prints the compiler tail).
+  for pair in $builds; do
+    name=${pair%%:*}
+    manifest=${pair#*:}
+    if [ "$name" = build-app ]; then dir=$target; else dir=$work/env/$name-target; fi
+    CARGO_TARGET_DIR="$dir" build_manifest "$name" "$manifest"
+  done
+fi
+for name in build-lint-skill build-mcp build-cli; do
+  bin=lint-skill
+  [ "$name" = build-mcp ] && bin=walsy-mcp
+  [ "$name" = build-cli ] && bin=walsy-cli
+  cp "$work/env/$name-target/release/$bin" "$target/release/$bin" ||
+    die "cannot stage $bin into $target/release"
+done
 b1=$(now_ms)
 build_ms=$((b1 - b0))
 printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \
