@@ -490,7 +490,7 @@ fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
             .map(|chunk| {
                 let mut command = Command::new("cargo");
                 command
-                    .args(["test", "--offline", "-q", "--manifest-path"])
+                    .args(["test", "--offline", "-q", "--release", "--manifest-path"])
                     .arg(workspace.join("rust/app/Cargo.toml"));
                 for test in chunk {
                     command.arg("--test").arg(test);
@@ -556,7 +556,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
     let (arms, controls) = std::thread::scope(|scope| {
         let cli = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/cli/Cargo.toml"))
                 .env("CARGO_TARGET_DIR", target)
                 .current_dir(workspace);
@@ -564,7 +564,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
         });
         let mcp_test = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/mcp/Cargo.toml"))
                 .args(["--test", "global_t11_mcp_protocol"])
                 .env("CARGO_TARGET_DIR", target)
@@ -573,7 +573,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
         });
         let lint_test = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/lint-skill/Cargo.toml"))
                 .args(["--test", "global_t09_lint_negative"])
                 .env("CARGO_TARGET_DIR", target)
@@ -592,7 +592,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
             let (manifest, kind, label) = (*manifest, *kind, *label);
             scope.spawn(move || {
                 let mut cmd = Command::new("cargo");
-                cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                     .arg(workspace.join(manifest))
                     .arg(kind)
                     .args(test_threads_args(manifest))
