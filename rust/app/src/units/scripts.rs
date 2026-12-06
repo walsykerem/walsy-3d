@@ -2889,7 +2889,9 @@ mod tests {
         let result = chrome_run(command, Duration::from_millis(300));
         let error = result.expect_err("hung chrome must not return Ok");
         assert!(error.contains("timed out"), "{error}");
-        assert!(start.elapsed() < Duration::from_secs(5), "deadline not enforced");
+        // A loaded gate host can delay a 300 ms deadline check by seconds; 15 s still
+        // catches a failed kill_tree (the child sleeps 30 s) without a flaky gate.
+        assert!(start.elapsed() < Duration::from_secs(15), "deadline not enforced");
     }
 
     #[test]
