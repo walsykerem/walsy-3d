@@ -92,6 +92,8 @@ export CARGO_PROFILE_DEV_DEBUG=0
 # ~63 s to ~17 s with identical slice dimensions and agreement values.
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# Cold builds have no reusable incremental state; writing it only adds work.
+export CARGO_INCREMENTAL=0
 
 prewarm_tests() {
   export CARGO_TARGET_DIR="$target"
