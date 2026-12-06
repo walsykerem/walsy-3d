@@ -946,10 +946,12 @@ fn view_agreement(views: &Value) -> f64 {
             scores.push(profile_similarity(&a, &b));
         }
     };
-    compare(view_profile(top, true), view_profile(side, true));
+    // Engine layout: top = length rows x width cols, side = depth rows x length
+    // cols, front/back = depth rows x width cols.
+    compare(view_profile(top, true), view_profile(side, false));
     for other in views.iter().skip(2) {
         compare(view_profile(top, false), view_profile(other, false));
-        compare(view_profile(side, false), view_profile(other, true));
+        compare(view_profile(side, true), view_profile(other, true));
     }
     if scores.is_empty() {
         return 0.0;
