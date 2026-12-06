@@ -148,8 +148,40 @@ fi
 # Tests read the prewarmed target; shipped release helpers beside the CLI stay
 # in $target and the delivery below switches back to it.
 export CARGO_TARGET_DIR="$test_target"
-# --walsy-gates runs lint check through the same helper override the CLI uses.
-export WALSY_LINT="$target/release/lint-skill"
+# lint check/verify are preset-independent; one cold-run result is enough. The
+# wrapper replays stdout/stderr/exit for later presets so eight deliveries do not
+# launch sixteen identical Chrome verifications.
+lint_real=$target/release/lint-skill
+lint_cache=$work/lint-memo
+lint_memo=$work/lint-skill-memo
+mkdir -p "$lint_cache"
+cat > "$lint_memo" <<EOF
+#!/bin/sh
+mode=\${1:-}
+case "\$mode" in
+  check|verify) ;;
+  *) exec "$lint_real" "\$@" ;;
+esac
+out="$lint_cache/\$mode.out"
+err="$lint_cache/\$mode.err"
+rc="$lint_cache/\$mode.rc"
+if [ -f "\$rc" ] && [ -f "\$out" ] && [ -f "\$err" ]; then
+  cat "\$out"
+  cat "\$err" >&2
+  exit "\$(cat "\$rc")"
+fi
+"$lint_real" "\$@" > "\$out" 2> "\$err"
+status=\$?
+printf '%s\n' "\$status" > "\$rc"
+cat "\$out"
+cat "\$err" >&2
+exit "\$status"
+EOF
+chmod 755 "$lint_memo" || die "cannot make $lint_memo executable"
+export WALSY_LINT="$lint_memo"
+printf 'lint memo: check and verify run once per cold run; later presets replay cached output\n'
+
+# --walsy-gates runs lint check through the memo wrapper too: one cold-run check.
 run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
 export CARGO_TARGET_DIR="$target"
 x1=$(now_ms)
@@ -165,6 +197,18 @@ cli=$target/release/walsy-cli
 cp "$cli" "$cli.real" || die "cannot preserve $cli"
 printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
 chmod 755 "$cli" || die "cannot make $cli executable"
+# Viewer angle screenshots may use the smaller Playwright headless shell; the
+# gesture harness and lint visual gate keep full Chrome via WALSY_CHROME.
+render_chrome=${WALSY_E2E_RENDER_CHROME:-}
+if [ -z "$render_chrome" ]; then
+  for candidate in "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell; do
+    [ -x "$candidate" ] && render_chrome=$candidate && break
+  done
+fi
+if [ -n "$render_chrome" ]; then
+  export WALSY_RENDER_CHROME="$render_chrome"
+  printf 'bench/cold-e2e: viewer render chrome %s\n' "$render_chrome"
+fi
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"
 t4=$(now_ms)

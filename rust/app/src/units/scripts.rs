@@ -1654,7 +1654,13 @@ fn chrome_retryable(error: &str) -> bool {
 }
 
 fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32, hd: bool) -> Result<(String, String, u128), String> {
-    let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    // Render-only override: the harness and lint visual gate keep WALSY_CHROME;
+    // this path alone may use the faster headless shell.
+    let chrome = std::env::var("WALSY_RENDER_CHROME")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .or_else(|| scripts_rs::gate::chrome_path())
+        .ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
         .map_err(|e| format!("cannot resolve {}: {e}", viewer.display()))?;
     let shot = dir.join(format!("{preset}-angle-{angle}.png"));

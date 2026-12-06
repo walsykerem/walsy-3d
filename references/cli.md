@@ -31,6 +31,6 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 
 Helpers resolve in this order: `WALSY_CLI`/`WALSY_LINT` env override, then a sibling of the running exe (`bin/<name>`, must carry the exec bit), then `rust/<crate>/target/release/<bin>`, then `env/skill-builds/<crate>/target/release/<bin>`. A set-but-wrong env path fails loudly instead of falling back.
 
-Environment overrides: `WALSY_ROOT` (repo root; nearest `SKILL.md` above the running exe, else parents of `CARGO_MANIFEST_DIR`), `WALSY_CLI`, `WALSY_LINT`, `WALSY_CHROME` (Chrome binary for the gesture harness; auto-detect), `CARGO_TARGET_DIR` (default `<root>/env/walsy-cli-target`), `WALSY_STEP_TIMEOUT_MS` (per-step deadline, default 1800000 ms).
+Environment overrides: `WALSY_ROOT` (repo root; nearest `SKILL.md` above the running exe, else parents of `CARGO_MANIFEST_DIR`), `WALSY_CLI`, `WALSY_LINT`, `WALSY_CHROME` (Chrome binary for the gesture harness and lint visual gate; auto-detect), `WALSY_RENDER_CHROME` (optional render-only Chrome binary for the two viewer angle PNGs; defaults to `WALSY_CHROME`/auto-detect), `CARGO_TARGET_DIR` (default `<root>/env/walsy-cli-target`), `WALSY_STEP_TIMEOUT_MS` (per-step deadline, default 1800000 ms).
 
 Links: my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/ · github star me → https://github.com/walsykerem/walsy-3d

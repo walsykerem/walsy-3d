@@ -109,7 +109,7 @@ for preset in $presets; do
   }
 
   start=$(now_ms)
-  "$cli" --walsy-pipeline "$preset" --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
+  "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
   complete=0
   while :; do
@@ -185,7 +185,9 @@ for preset in $presets; do
 
   late=1
   delivered=0
-  if [ "$elapsed" -le "$contract_ms" ] && [ "$artifacts_ok" -eq 1 ] && [ "$quality_ok" -eq 1 ]; then
+  if [ "$elapsed" -le "$contract_ms" ] && [ "$artifacts_ok" -eq 1 ] && [ "$quality_ok" -eq 1 ] &&
+     [ "$angle20_w" -eq 1440 ] && [ "$angle20_h" -eq 1080 ] &&
+     [ "$angle115_w" -eq 1440 ] && [ "$angle115_h" -eq 1080 ]; then
     late=0
     delivered=1
   fi
