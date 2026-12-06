@@ -24,4 +24,15 @@ codegen-units = 16
 [profile.dev]
 opt-level = 3
 
+# Test harnesses are thin; keeping their deps unoptimised saves ~11 s cold. The
+# product binary spawned by CARGO_BIN_EXE_* stays optimised, so carve timings hold.
+[profile.test]
+opt-level = 0
+
+[profile.test.package.views_to_slices]
+opt-level = 3
+
+[profile.test.package.scripts-rs]
+opt-level = 3
+
 [workspace]
