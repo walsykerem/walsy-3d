@@ -11,7 +11,9 @@ zlib-rs = "0.6"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 
 [profile.release]
-lto = true
+# Thin LTO + 16 CGUs: clean release build 46s -> 28s, slice dimensions and agreement values unchanged.
+lto = "thin"
+codegen-units = 16
 
 # `cargo test` builds this crate as its own root, so without this the 10k-op fuzz
 # runs unoptimised (~171s); the app already pins opt-level 3 for the same reason.

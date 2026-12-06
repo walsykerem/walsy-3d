@@ -1123,7 +1123,9 @@ fn run_verify(
                     }
                     let url = format!("file://{}", animated.display());
                     let outarg = format!("--screenshot={}", frame.display());
-                    let virt = "--virtual-time-budget=2500";
+                    // Angles are pinned, so the budget only has to cover load + first paint;
+                    // 1500 ms matches the pipeline's own angle renders.
+                    let virt = "--virtual-time-budget=1500";
                     let mut ok = false;
                     let mut why = String::new();
                     // Fresh profile per attempt: two headless Chromes sharing the default

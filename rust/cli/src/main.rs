@@ -481,37 +481,38 @@ impl Drop for TempDir {
 }
 
 fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
-    let mut command = Command::new("cargo");
-    command
-        .args(["test", "--offline", "-q", "--manifest-path"])
-        .arg(workspace.join("rust/app/Cargo.toml"));
-    for test in TESTS {
-        command.arg("--test").arg(test);
-    }
-    command
-        .env("CARGO_TARGET_DIR", target)
-        .current_dir(workspace);
-    // The app binaries and the smaller suites do not share state, so the long app run
-    // gets company: this hides the mcp/lint/cli/gesture work behind it instead of
-    // paying for each step one after the other.
+    // The 27 app test binaries share no state, so four cargo groups run them side by
+    // side; one cargo command runs them one after another.
+    const GROUPS: usize = 4;
     std::thread::scope(|scope| {
-        let app = scope.spawn(|| {
-            run("global app tests", command)?;
-            Ok(())
-        });
+        let apps: Vec<_> = TESTS
+            .chunks(TESTS.len().div_ceil(GROUPS))
+            .map(|chunk| {
+                let mut command = Command::new("cargo");
+                command
+                    .args(["test", "--offline", "-q", "--manifest-path"])
+                    .arg(workspace.join("rust/app/Cargo.toml"));
+                for test in chunk {
+                    command.arg("--test").arg(test);
+                }
+                command
+                    .env("CARGO_TARGET_DIR", target)
+                    .current_dir(workspace);
+                scope.spawn(move || -> Result<(), String> {
+                    run("global app tests", command)?;
+                    Ok(())
+                })
+            })
+            .collect();
         let small = small_suites(workspace, target);
-        let app = app
-            .join()
-            .unwrap_or_else(|_| Err("global app tests: thread panicked".into()));
+        let mut results: Vec<Result<(), String>> = apps
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("global app tests: thread panicked".into())))
+            .collect();
         // Report every half: with `and` the small-suite error vanished whenever the
         // app suite failed too, so a broken gate looked single-cause.
-        let failures: Vec<String> = [app.err(), small.as_ref().err().cloned()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if !failures.is_empty() {
-            return Err(failures.join("\n"));
-        }
+        results.push(small.as_ref().map(|_| ()).map_err(Clone::clone));
+        collect_failures(results)?;
         // Both halves passed on this exact fingerprint: hand the verdict to the
         // autopipeline `tests` row so a delivery in the same tree does not pay for the
         // same suites twice. Any source change moves the key and forces the rerun.
@@ -550,8 +551,9 @@ fn collect_failures(results: Vec<Result<(), String>>) -> Result<(), String> {
 }
 
 fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
-    // Integration tests and CLI unit: three independent manifests run concurrently.
-    std::thread::scope(|scope| {
+    // Eight independent arms plus the gesture harness share one scope: two sequential
+    // scopes added the shorter block to the wall instead of hiding it.
+    let (arms, controls) = std::thread::scope(|scope| {
         let cli = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
             cmd.args(["test", "--offline", "-q", "--manifest-path"])
@@ -578,16 +580,6 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
                 .current_dir(workspace);
             run("global test", cmd)
         });
-        collect_failures(
-            [cli, mcp_test, lint_test]
-                .into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Err("integration/cli thread panicked".into())).map(|_| ()))
-                .collect(),
-        )
-    })?;
-
-    // Five unit blocks hit different manifests; run concurrently.
-    std::thread::scope(|scope| {
         let units: Vec<_> = [
             ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
             ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
@@ -610,14 +602,25 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
             })
         })
         .collect();
-        collect_failures(
-            units.into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Err("unit thread panicked".into())).map(|_| ()))
-                .collect(),
-        )
+        // The harness drives two headless Chromes and shares no state with cargo, so it
+        // runs beside the suites instead of after them.
+        let controls = html_harnesses(workspace)?;
+        let mut results: Vec<Result<(), String>> = [cli, mcp_test, lint_test]
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("integration/cli thread panicked".into()))
+                    .map(|_| ())
+            })
+            .collect();
+        results.extend(units.into_iter().map(|h| {
+            h.join()
+                .unwrap_or_else(|_| Err("unit thread panicked".into()))
+                .map(|_| ())
+        }));
+        Ok::<_, String>((results, controls))
     })?;
-
-    let controls = html_harnesses(workspace)?;
+    collect_failures(arms)?;
 
     let lint = helper(
         workspace,

@@ -16,8 +16,9 @@ serde_json = "1"
 scripts-rs = { path = "../scripts-rs" }
 
 [profile.release]
-lto = true
-codegen-units = 1
+# Thin LTO + 16 CGUs: clean release build 46s -> 28s, slice dimensions and agreement values unchanged.
+lto = "thin"
+codegen-units = 16
 
 # Integration tests spawn the dev-profile product binary via CARGO_BIN_EXE_*, so the
 # unoptimised carve dominates `cargo test` (~8x: 15.4s vs 1.9s on 128 apple slices).
