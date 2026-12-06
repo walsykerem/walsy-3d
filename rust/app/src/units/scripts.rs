@@ -2048,7 +2048,7 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
         *spawns += 1;
         let mut command = Command::new("cargo");
         command
-            .args(["test", "--offline", "-q", "--release", target, "--manifest-path"])
+            .args(["test", "--offline", "-q", target, "--manifest-path"])
             .arg(root.join(manifest));
         let out = chrome_run(command, Duration::from_secs(600))?;
         log.push_str(&format!(
