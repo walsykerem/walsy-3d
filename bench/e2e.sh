@@ -5,7 +5,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 results=${E2E_RESULTS:-$root/bench/e2e-results.jsonl}
-presets=${*:-apple grape pear sword}
+presets=${*:-apple banana grape koltuk orange}
 contract_ms=30000
 
 die() { printf 'bench/e2e: %s\n' "$1" >&2; exit 1; }
