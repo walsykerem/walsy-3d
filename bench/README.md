@@ -137,7 +137,7 @@ suites in parallel.
 | `tool` | string | `walsy-cold-e2e` |
 | `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
 | `presets` | int | number of e2e rows; always 5 |
-| `clone_ms`, `build_ms`, `tests_ms` | int | phase wall time |
+| `clone_ms`, `build_ms`, `prewarm_ms`, `tests_ms` | int | phase wall time; prewarm overlaps e2e, tests are the post-visual gate run |
 | `first_delivery_ms` | int | run start to first preset's `visual_ms`; the 30 s cold-start gate |
 | `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`; remaining presets + gate suite |
 | `total_ms` | int | whole run, one monotonic clock |

@@ -190,22 +190,27 @@ if [ -n "$render_chrome" ]; then
   printf 'bench/cold-e2e: viewer render chrome %s\n' "$render_chrome"
 fi
 
+# Compile gate binaries while the five presets render; e2e has no cargo step
+# because pipeline_tests is deferred to the post-visual gate run.
+x0=$(now_ms)
+prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
+prewarm_pid=$!
+
 # e2e delivers first: the 30 s contract stops at the first visual; gates follow.
 e2e_start=$(now_ms)
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"
 
-# Full gate suite runs after the first visual so cold-start-to-visual excludes it.
-x0=$(now_ms)
-prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
-prewarm_pid=$!
 if ! wait "$prewarm_pid"; then
   cat "$logs/prewarm-tests.log" >&2
   die "gate prewarm failed (log: $logs/prewarm-tests.log)"
 fi
+prewarm_ms=$(( $(now_ms) - x0 ))
+printf 'prewarm_ms=%s\n' "$prewarm_ms"
+gate_start=$(now_ms)
 run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
 x1=$(now_ms)
-tests_ms=$((x1 - x0))
+tests_ms=$((x1 - gate_start))
 # The deferred per-preset tests.log placeholders now hold the real gate log.
 for tests_log in "$artifacts"/*/tests.log; do
   [ -f "$tests_log" ] || continue
@@ -256,14 +261,14 @@ done < "$jsonl"
 
 stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 host=$(uname -s)-$(uname -m)
-printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cold-e2e","branch":"%s","work":"%s","presets":%s,"clone_ms":%s,"build_ms":%s,"tests_ms":%s,"first_delivery_ms":%s,"visual_within_30s":%s,"remaining_delivery_ms":%s,"total_ms":%s,"contract_ms":%s,"within_total_30s":%s,"within_contract":%s,"within_300s":%s,"all_artifacts_ok":%s,"all_quality_ok":%s,"all_delivered":%s,"any_fail":%s,"late":%s,"build_offline_fallback":%s,"offline_failures":%s,"jsonl":"%s","artifacts_dir":"%s"}\n' \
-  "$stamp" "$commit" "$host" "$branch" "$work" "$rows" "$clone_ms" "$build_ms" \
+printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cold-e2e","branch":"%s","work":"%s","presets":%s,"clone_ms":%s,"build_ms":%s,"prewarm_ms":%s,"tests_ms":%s,"first_delivery_ms":%s,"visual_within_30s":%s,"remaining_delivery_ms":%s,"total_ms":%s,"contract_ms":%s,"within_total_30s":%s,"within_contract":%s,"within_300s":%s,"all_artifacts_ok":%s,"all_quality_ok":%s,"all_delivered":%s,"any_fail":%s,"late":%s,"build_offline_fallback":%s,"offline_failures":%s,"jsonl":"%s","artifacts_dir":"%s"}\n' \
+  "$stamp" "$commit" "$host" "$branch" "$work" "$rows" "$clone_ms" "$build_ms" "$prewarm_ms" \
   "$tests_ms" "$first_delivery_ms" "$visual_within_30s" "$remaining_delivery_ms" "$total_ms" "$contract_ms" \
   "$within_total_30s" "$within_contract" "$within_300s" "$all_artifacts_ok" "$all_quality_ok" "$all_delivered" "$any_fail" "$late" \
   "$build_offline_fallback" "$offline_failures" "$jsonl" "$artifacts" >> "$jsonl"
 
-printf 'clone_ms=%s build_ms=%s tests_ms=%s first_delivery_ms=%s visual_within_30s=%s remaining_delivery_ms=%s total_ms=%s within_total_30s=%s within_contract=%s within_300s=%s\n' \
-  "$clone_ms" "$build_ms" "$tests_ms" "$first_delivery_ms" "$visual_within_30s" "$remaining_delivery_ms" \
+printf 'clone_ms=%s build_ms=%s prewarm_ms=%s tests_ms=%s first_delivery_ms=%s visual_within_30s=%s remaining_delivery_ms=%s total_ms=%s within_total_30s=%s within_contract=%s within_300s=%s\n' \
+  "$clone_ms" "$build_ms" "$prewarm_ms" "$tests_ms" "$first_delivery_ms" "$visual_within_30s" "$remaining_delivery_ms" \
   "$total_ms" "$within_total_30s" "$within_contract" "$within_300s"
 printf 'bench/cold-e2e: %s rows (%s presets + 1 summary) in %s\n' "$(grep -c '' "$jsonl")" "$preset_count" "$jsonl"
 printf 'bench/cold-e2e: work=%s artifacts=%s\n' "$work" "$artifacts"
