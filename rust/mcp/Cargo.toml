@@ -12,4 +12,6 @@ description = "Minimal MCP stdio server for walsy-3d workflows"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 
 [profile.release]
-lto = true
+# Thin LTO + 16 CGUs: clean release build 46s -> 28s, slice dimensions and agreement values unchanged.
+lto = "thin"
+codegen-units = 16

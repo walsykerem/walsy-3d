@@ -63,17 +63,19 @@ fn missing_a6(src: &str) -> Vec<&'static str> {
 fn autopipeline_runs_check_and_verify_gates() {
     let src = source();
     assert!(src.contains("fn lint_gate("));
-    assert!(src.contains("for mode in [\"check\", \"verify\"]"));
+    // Both modes still run; they now overlap the angle renders inside one scoped thread.
+    assert!(src.contains("[\"check\", \"verify\"]"));
+    assert!(src.contains("let lint = scope.spawn("));
     assert!(src.contains("lint-{mode}.log"));
     assert!(src.contains("µs/check"));
-    let lint_loop = "for mode in [\"check\", \"verify\"]";
+    let lint_rows = "for (mode, result, spawns, started_us) in linted";
     assert!(
-        before(&src, "match negative_control(", lint_loop),
-        "negative control runs before the lint gate"
+        before(&src, "match negative_control(", lint_rows),
+        "negative control row is reported before the lint rows"
     );
     assert!(
-        before(&src, "match pipeline_tests(&dir, &mut spawns)", lint_loop),
-        "pipeline tests run before the lint gate"
+        before(&src, "match pipeline_tests(&dir, &mut spawns)", lint_rows),
+        "pipeline tests row is reported before the lint rows"
     );
 }
 

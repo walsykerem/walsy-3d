@@ -66,7 +66,7 @@ pub fn defaults(kind: &str) -> Option<PresetDefaults> {
             bg_tol: 28,
         },
         "sandalye" => PresetDefaults {
-            slices: 32,
+            slices: 24,
             top_nose: "down",
             side_nose: "left",
             order: "reading",
@@ -1096,10 +1096,10 @@ fn furniture_spec(kind: &str) -> Option<FurnitureSpec> {
         },
         "sandalye" => FurnitureSpec {
             left: 12,
-            right: 28,
+            right: 34,
             back: 6,
             seat: 24,
-            foot: 36,
+            foot: 28,
             arms: false,
             tones: [
                 [96, 66, 30, 255],
@@ -1513,7 +1513,7 @@ mod tests {
         assert_eq!(defaults("koltuk").unwrap().slices, 40);
         assert_eq!(defaults("orange").unwrap().slices, 64);
         assert_eq!(defaults("pear").unwrap().slices, 40);
-        assert_eq!(defaults("sandalye").unwrap().slices, 32);
+        assert_eq!(defaults("sandalye").unwrap().slices, 24);
         assert_eq!(defaults("sword").unwrap().slices, 40);
         assert!(sheet("koltuk").is_ok());
         assert!(sheet("pear").is_ok());

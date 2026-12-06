@@ -49,3 +49,106 @@ carves, including process spawn.
   19x20 slices, the auto count yields 37x39. So `min_ms` and `strip_bytes` are
   only comparable between rows with the same `slices`.
 
+## End-to-end delivery bench
+
+`sh bench/e2e.sh [preset...]` (default `apple grape pear sword`) measures the
+prompt -> delivered-objects contract. It appends one JSON line per preset to
+`bench/e2e-results.jsonl` (`E2E_RESULTS` overrides the path). Each run uses a
+fresh directory under `bench/e2e-out` (`E2E_OUT` overrides it; TMPDIR is used
+when that directory cannot be created) and invokes
+`walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>` unchanged. The clock
+stops as soon as all required artifacts exist, not when the wrapper exits; the
+wrapper's exit status still counts toward quality.
+
+Prewarm once after any source/build change with a throwaway `walsy-cli --walsy-pipeline apple --walsy-autorun <tmp>`; the gate cache is keyed to source mtimes and commit. `e2e.sh` never warms inside the timed window, so a cold cache legitimately reports `delivered:0`.
+
+Resolution happens before the clock starts, with no implicit build:
+`$WALSY_CLI`, then `$CARGO_TARGET_DIR/release/walsy-cli`,
+`env/walsy-cli-target/release/walsy-cli`, `rust/cli/target/release/walsy-cli`,
+`bin/walsy-cli` and finally `PATH`. A missing binary fails with a clear message
+before any timing starts. Slice metrics come from
+`views_to_slices --walsy-compose <preset> <tmp> --walsy-verdict` when the app
+binary is resolvable, otherwise from `specs.json` / the report; those extra
+reads are untimed.
+
+Required artifacts: `slices.png`, `check.png`, `viewer.html`,
+`<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`,
+`tests.log`, `autopipeline-report.md`. Each must be non-empty; PNG
+dimensions are read from the IHDR with `od` and must be positive. `specs.json`
+is optional fallback metrics, not a delivery requirement. Quality also
+requires CLI exit 0, no `FAIL` row in the report, `ok:true` from the verdict,
+more than one slice, positive slice size and agreement >= 0.6.
+
+`delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
+otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
+monotonic with a whole-second `date` fallback and includes verdict/validation.
+`strip_bytes` is the measured size of
+`slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
+`*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels;
+`verdict_ok`, `cli_ok`, `report_ok` expose the quality inputs.
+
+Self-check: `sh -n bench/e2e.sh`, then after a run
+`perl -MJSON::PP -e 'decode_json($_) while <>' bench/e2e-results.jsonl`.
+An empty result file is valid; a malformed line exits non-zero.
+
+## Cold from-scratch e2e bench
+
+`sh bench/cold-e2e.sh` measures the whole delivery cost, not the warm
+`e2e.sh` number. One monotonic clock starts before the clone and stops after
+`bench/e2e.sh` returns: fresh clone of `fix11`, release build of app,
+lint-skill, mcp and cli, the full `walsy-cli --walsy-gates` set, then one
+cold pipeline run over all eight presets (`apple banana grape koltuk orange
+pear sandalye sword`). It never prewarms, never uses the current checkout's
+cargo target or gate cache, and appends one summary row after the eight
+per-preset rows from
+`bench/e2e.sh`. Expect a total much larger than a warmed `e2e.sh` delivery.
+
+```sh
+sh bench/cold-e2e.sh
+COLD_E2E_OUT=/tmp/walsy-cold-e2e.jsonl sh bench/cold-e2e.sh
+COLD_E2E_ARTIFACTS=/tmp/walsy-cold-e2e-out sh bench/cold-e2e.sh
+```
+
+`COLD_E2E_OUT` is the JSONL path (default `$TMPDIR/walsy-cold-e2e.jsonl`).
+`COLD_E2E_ARTIFACTS` is the artifact directory (default inside the fresh work
+dir). The work dir and logs are kept and printed. `WALSY_CLI` is set for
+`bench/e2e.sh` as requested, but the built CLI is wrapped: `--walsy-compose`
+is forwarded to the built `views_to_slices` (the same path is also used as the
+app by `e2e.sh`), and every other mode unsets `WALSY_CLI` before exec because
+`rust/cli` reuses that env var as its app-helper override. A nonzero
+per-preset row stops the script and prints the exact pipeline command and its
+`pipeline.log`, because `bench/e2e.sh` itself exits 0 on failed delivery.
+Builds use an offline-first cargo command with an online retry per manifest;
+`build_offline_fallback` and `offline_failures` record that path. Tests are offline-only: one
+`walsy-cli --walsy-gates` run covers the app integration tests, lint-skill, scripts-rs, cli and mcp
+suites in parallel.
+
+### Cold summary row schema (last JSONL line)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ts` | string | UTC ISO-8601 time the run finished |
+| `commit`, `host`, `branch` | string | cloned commit, `uname` host, `fix11` |
+| `tool` | string | `walsy-cold-e2e` |
+| `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
+| `presets` | int | number of e2e rows; always 8 |
+| `clone_ms`, `build_ms`, `tests_ms` | int | phase wall time |
+| `first_delivery_ms` | int | from run start to first preset's artifact-ready `elapsed_ms` |
+| `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`, including remaining presets and wrapper overhead |
+| `total_ms` | int | whole run, one monotonic clock |
+| `within_total_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
+| `within_contract` | int | 1 when all 8 e2e rows report `delivered:1` (per-preset 30 s gate) |
+| `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 8 e2e rows agree |
+| `all_delivered` | int | 1 only when all 8 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
+| `any_fail` | int | 1 only on artifact/quality failure; a cold run over 30 s does not set it |
+| `late` | int | 1 when `total_ms` > 30000; informational here, not a delivery failure |
+| `build_offline_fallback`, `offline_failures` | int | online retry used / number of offline build failures |
+| `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
+
+The eight rows before the summary keep the `bench/e2e.sh` schema above; their
+`elapsed_ms` includes verdict and validation. `within_total_30s` therefore answers a different
+question from `e2e.sh` `delivered`, which is 30 s per-preset. A cold run can
+have `within_total_30s:0`, `within_contract:1`, `all_delivered:1` and `any_fail:0` when every preset still
+passes artifact and quality checks but the whole run exceeds 30 s. The script
+exits 1 only for artifact/quality failures, not for `total_ms` over 30 s.
+

@@ -20,7 +20,10 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-inspect <png|mesh>       read a strip or mesh back as one JSON line
   walsy-cli --walsy-mesh <json|->            evaluate one mesh spec (stdin with -)
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
+  walsy-cli --walsy-coldstart <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
+  walsy-cli --walsy-coldstart <preset> --walsy-hd --walsy-autorun <dir>
+                                             same, both angle PNGs at 1440x1080
 
 Every long flag uses the --walsy- prefix. --walsy-gates runs the app tests
 alongside the smaller suites, so lint check may finish first; an app failure
@@ -410,7 +413,7 @@ fn a6_chrome(
 /// A headless Chrome run gets its own, much shorter budget than a build step.
 const CHROME_LIMIT: Duration = Duration::from_secs(60);
 
-fn html_harnesses(workspace: &Path) -> Result<(), String> {
+fn html_harnesses(workspace: &Path) -> Result<String, String> {
     a6_contract(workspace)?;
     let dir = TempDir(env::temp_dir().join(format!(
         "walsy-a6-cli-{}-{}",
@@ -464,7 +467,7 @@ fn html_harnesses(workspace: &Path) -> Result<(), String> {
     }
     println!("global_a6_gesture: PASS {positive}");
     println!("global_a6: negative control PASS (gesture NEGATIVE=true -> ok=false, drift {drift}px)");
-    Ok(())
+    Ok(format!("gesture NEGATIVE=true -> ok=false, drift {drift}px"))
 }
 
 /// Removes its directory on drop, so a failing harness cannot leak the copy and the
@@ -478,36 +481,50 @@ impl Drop for TempDir {
 }
 
 fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
-    let mut command = Command::new("cargo");
-    command
-        .args(["test", "--offline", "-q", "--manifest-path"])
-        .arg(workspace.join("rust/app/Cargo.toml"));
-    for test in TESTS {
-        command.arg("--test").arg(test);
-    }
-    command
-        .env("CARGO_TARGET_DIR", target)
-        .current_dir(workspace);
-    // The app binaries and the smaller suites do not share state, so the long app run
-    // gets company: this hides the mcp/lint/cli/gesture work behind it instead of
-    // paying for each step one after the other.
+    // The 27 app test binaries share no state, so four cargo groups run them side by
+    // side; one cargo command runs them one after another.
+    const GROUPS: usize = 4;
     std::thread::scope(|scope| {
-        let app = scope.spawn(|| {
-            run("global app tests", command)?;
-            Ok(())
-        });
+        let apps: Vec<_> = TESTS
+            .chunks(TESTS.len().div_ceil(GROUPS))
+            .map(|chunk| {
+                let mut command = Command::new("cargo");
+                command
+                    .args(["test", "--offline", "-q", "--release", "--manifest-path"])
+                    .arg(workspace.join("rust/app/Cargo.toml"));
+                for test in chunk {
+                    command.arg("--test").arg(test);
+                }
+                command
+                    .env("CARGO_TARGET_DIR", target)
+                    .current_dir(workspace);
+                scope.spawn(move || -> Result<(), String> {
+                    run("global app tests", command)?;
+                    Ok(())
+                })
+            })
+            .collect();
         let small = small_suites(workspace, target);
-        let app = app
-            .join()
-            .unwrap_or_else(|_| Err("global app tests: thread panicked".into()));
+        let mut results: Vec<Result<(), String>> = apps
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("global app tests: thread panicked".into())))
+            .collect();
         // Report every half: with `and` the small-suite error vanished whenever the
         // app suite failed too, so a broken gate looked single-cause.
-        let failures: Vec<String> = [app, small].into_iter().filter_map(Result::err).collect();
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join("\n"))
-        }
+        results.push(small.as_ref().map(|_| ()).map_err(Clone::clone));
+        collect_failures(results)?;
+        // Both halves passed on this exact fingerprint: hand the verdict to the
+        // autopipeline `tests` row so a delivery in the same tree does not pay for the
+        // same suites twice. Any source change moves the key and forces the rerun.
+        let controls = small.unwrap_or_default();
+        let chrome = scripts_rs::gate::chrome_path().unwrap_or_default();
+        scripts_rs::gate::write(
+            workspace,
+            &scripts_rs::gate::key(workspace, &chrome),
+            &format!("walsy-cli --walsy-gates: PASS (all gate arms)\n{controls}\n"),
+            &controls,
+        );
+        Ok(())
     })
 }
 
@@ -533,12 +550,13 @@ fn collect_failures(results: Vec<Result<(), String>>) -> Result<(), String> {
     }
 }
 
-fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
-    // Integration tests and CLI unit: three independent manifests run concurrently.
-    std::thread::scope(|scope| {
+fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
+    // Eight independent arms plus the gesture harness share one scope: two sequential
+    // scopes added the shorter block to the wall instead of hiding it.
+    let (arms, controls) = std::thread::scope(|scope| {
         let cli = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/cli/Cargo.toml"))
                 .env("CARGO_TARGET_DIR", target)
                 .current_dir(workspace);
@@ -546,7 +564,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         });
         let mcp_test = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/mcp/Cargo.toml"))
                 .args(["--test", "global_t11_mcp_protocol"])
                 .env("CARGO_TARGET_DIR", target)
@@ -555,23 +573,13 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         });
         let lint_test = scope.spawn(|| {
             let mut cmd = Command::new("cargo");
-            cmd.args(["test", "--offline", "-q", "--manifest-path"])
+            cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                 .arg(workspace.join("rust/lint-skill/Cargo.toml"))
                 .args(["--test", "global_t09_lint_negative"])
                 .env("CARGO_TARGET_DIR", target)
                 .current_dir(workspace);
             run("global test", cmd)
         });
-        collect_failures(
-            [cli, mcp_test, lint_test]
-                .into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Err("integration/cli thread panicked".into())).map(|_| ()))
-                .collect(),
-        )
-    })?;
-
-    // Five unit blocks hit different manifests; run concurrently.
-    std::thread::scope(|scope| {
         let units: Vec<_> = [
             ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
             ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
@@ -584,7 +592,7 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
             let (manifest, kind, label) = (*manifest, *kind, *label);
             scope.spawn(move || {
                 let mut cmd = Command::new("cargo");
-                cmd.args(["test", "--offline", "-q", "--manifest-path"])
+                cmd.args(["test", "--offline", "-q", "--release", "--manifest-path"])
                     .arg(workspace.join(manifest))
                     .arg(kind)
                     .args(test_threads_args(manifest))
@@ -594,14 +602,25 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
             })
         })
         .collect();
-        collect_failures(
-            units.into_iter()
-                .map(|h| h.join().unwrap_or_else(|_| Err("unit thread panicked".into())).map(|_| ()))
-                .collect(),
-        )
+        // The harness drives two headless Chromes and shares no state with cargo, so it
+        // runs beside the suites instead of after them.
+        let controls = html_harnesses(workspace)?;
+        let mut results: Vec<Result<(), String>> = [cli, mcp_test, lint_test]
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("integration/cli thread panicked".into()))
+                    .map(|_| ())
+            })
+            .collect();
+        results.extend(units.into_iter().map(|h| {
+            h.join()
+                .unwrap_or_else(|_| Err("unit thread panicked".into()))
+                .map(|_| ())
+        }));
+        Ok::<_, String>((results, controls))
     })?;
-
-    html_harnesses(workspace)?;
+    collect_failures(arms)?;
 
     let lint = helper(
         workspace,
@@ -614,7 +633,8 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<(), String> {
         .arg("check")
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
-    run("lint check", command).map(|_| ())
+    run("lint check", command).map(|_| ())?;
+    Ok(controls)
 }
 
 fn verify(workspace: &Path, target: &Path) -> Result<(), String> {
@@ -633,13 +653,14 @@ fn verify(workspace: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
+fn pipeline_args(rest: &[String]) -> Result<(String, String, bool), String> {
     let preset = rest
         .first()
         .filter(|value| !value.starts_with("--"))
         .ok_or("usage: --walsy-pipeline <preset> --walsy-autorun <dir>")?
         .clone();
     let mut dir = None;
+    let mut hd = false;
     let mut at = 1;
     while at < rest.len() {
         if rest[at] == "--walsy-autorun" {
@@ -647,6 +668,9 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
             at += 2;
         } else if let Some(value) = rest[at].strip_prefix("--walsy-autorun=") {
             dir = Some(value.to_owned());
+            at += 1;
+        } else if rest[at] == "--walsy-hd" {
+            hd = true;
             at += 1;
         } else {
             return Err(format!("unknown flag: {}", rest[at]));
@@ -658,7 +682,7 @@ fn pipeline_args(rest: &[String]) -> Result<(String, String), String> {
         }
     }
     let dir = dir.ok_or("--walsy-autorun <dir> required")?;
-    Ok((preset, dir))
+    Ok((preset, dir, hd))
 }
 
 /// Helper processes run from the workspace root, so a caller's relative path
@@ -674,7 +698,7 @@ fn caller_path(path: &str) -> Result<PathBuf, String> {
 }
 
 fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> {
-    let (preset, dir) = pipeline_args(rest)?;
+    let (preset, dir, hd) = pipeline_args(rest)?;
     let dir = caller_path(&dir)?;
     let app = helper(
         workspace,
@@ -690,6 +714,9 @@ fn pipeline(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), Stri
         .arg(&dir)
         .env("CARGO_TARGET_DIR", target)
         .current_dir(workspace);
+    if hd {
+        command.arg("--walsy-hd");
+    }
     run("autopipeline", command)?;
     println!(
         "report -> {}",
@@ -780,7 +807,7 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-inspect" => Ok(Mode::Inspect),
         "--walsy-mesh" => Ok(Mode::Mesh),
-        "--walsy-pipeline" => Ok(Mode::Pipeline),
+        "--walsy-pipeline" | "--walsy-coldstart" => Ok(Mode::Pipeline),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
     }
 }
@@ -906,6 +933,7 @@ mod tests {
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(Some("--walsy-coldstart")), Ok(Mode::Pipeline)));
         assert!(matches!(mode_of(Some("--walsy-mesh")), Ok(Mode::Mesh)));
         assert!(matches!(mode_of(Some("--walsy-gbnf")), Ok(Mode::ShapeSpec)));
         assert!(matches!(mode_of(None), Ok(Mode::Flags)));
@@ -924,6 +952,8 @@ mod tests {
             "--walsy-gates",
             "--walsy-verify",
             "--walsy-pipeline",
+            "--walsy-coldstart",
+            "--walsy-hd",
             "--walsy-autorun",
             "--walsy-mesh",
             "--walsy-shape-spec",
@@ -984,12 +1014,22 @@ mod tests {
         ];
         assert_eq!(
             pipeline_args(&split).unwrap(),
-            ("koltuk".to_owned(), "out/a".to_owned())
+            ("koltuk".to_owned(), "out/a".to_owned(), false)
         );
         let inline = vec!["pear".to_owned(), "--walsy-autorun=out/b".to_owned()];
         assert_eq!(
             pipeline_args(&inline).unwrap(),
-            ("pear".to_owned(), "out/b".to_owned())
+            ("pear".to_owned(), "out/b".to_owned(), false)
+        );
+        let hd = vec![
+            "pear".to_owned(),
+            "--walsy-hd".to_owned(),
+            "--walsy-autorun".to_owned(),
+            "out/c".to_owned(),
+        ];
+        assert_eq!(
+            pipeline_args(&hd).unwrap(),
+            ("pear".to_owned(), "out/c".to_owned(), true)
         );
         let bad = vec!["pear".to_owned(), "--other".to_owned()];
         assert_eq!(pipeline_args(&bad).unwrap_err(), "unknown flag: --other");

@@ -193,11 +193,13 @@ fn failures(html: &str) -> Vec<&'static str> {
     if html.contains("state.scan") {
         out.push("no competing scan timer or phase");
     }
-    if !html.contains("const off = Math.round(z * S) - Math.round(mid * S);") {
-        out.push("pixel-snapped slice lift");
+    // Rounding the rise merges adjacent layers into a flat wall and leaves stripes
+    // (references/engines.md), so the lift must stay continuous.
+    if !html.contains("const off = (z - mid) * S;") {
+        out.push("continuous slice lift");
     }
-    if !html.contains("const off = Math.round(z * S) - Math.round(half * S);") {
-        out.push("pixel-snapped ground lift");
+    if !html.contains("const off = (z - half) * S;") {
+        out.push("continuous ground lift");
     }
     if !html.contains("Object.assign(state, DEFAULTS, { slices: payloadSlices });") {
         out.push("restart keeps the angle-derived scan phase");
@@ -233,12 +235,12 @@ fn fixed_viewer_passes_every_guard() {
 fn negative_control_old_wobbly_viewer_fails() {
     let old = VIEWER
         .replace(
-            "const off = Math.round(z * S) - Math.round(mid * S);",
             "const off = (z - mid) * S;",
+            "const off = Math.round(z * S) - Math.round(mid * S);",
         )
         .replace(
-            "const off = Math.round(z * S) - Math.round(half * S);",
             "const off = (z - half) * S;",
+            "const off = Math.round(z * S) - Math.round(half * S);",
         )
         .replace(
             "return Math.floor((((state.angle % 360) + 360) % 360) * n / 360) % n;",
@@ -251,8 +253,8 @@ fn negative_control_old_wobbly_viewer_fails() {
 
     let fails = failures(&old);
     for expected in [
-        "pixel-snapped slice lift",
-        "pixel-snapped ground lift",
+        "continuous slice lift",
+        "continuous ground lift",
         "scan index tied to view angle",
         "no competing scan timer or phase",
         "restart keeps the angle-derived scan phase",

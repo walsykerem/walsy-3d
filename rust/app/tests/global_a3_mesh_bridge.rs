@@ -22,8 +22,15 @@ rect 10,6 18,22 fill=#7a4c2a edge=#18181e
 ";
 
 fn temp_dir() -> PathBuf {
+    // A clock alone is not unique: libtest runs the tests of this binary in
+    // parallel, and two tests that share a dir delete each other's outputs.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let dir = std::env::temp_dir().join(format!("walsy-a3-mesh-{nanos}"));
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "walsy-a3-mesh-{}-{nanos}-{seq}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).unwrap();
     dir
 }

@@ -41,7 +41,9 @@ fi
 
 # Stage next to the destination, then swap in only after every check passes.
 stage=$(mktemp -d "$(dirname "$dest_abs")/.walsy-pkg.XXXXXX")
-trap 'rm -rf "$stage"' EXIT INT TERM
+warm=$(mktemp -d "$(dirname "$dest_abs")/.walsy-warm.XXXXXX")
+target=$(mktemp -d "$(dirname "$dest_abs")/.walsy-target.XXXXXX")
+trap 'rm -rf "$stage" "$warm" "$target"' EXIT INT TERM
 
 mkdir -p "$stage/bin" "$stage/mcp" "$stage/rust"
 
@@ -65,6 +67,12 @@ cp "$root/rust/app/target/release/views_to_slices" \
    "$root/rust/lint-skill/target/release/lint-skill" \
    "$root/rust/mcp/target/release/walsy-mcp" \
    "$root/rust/cli/target/release/walsy-cli" "$stage/bin/"
+
+# Warm the one-process gate cache inside the staged tree. CARGO_TARGET_DIR stays
+# outside the package so no target/ is shipped; the cache rides in stage/env.
+mkdir -p "$stage/env" "$warm/out"
+env -u WALSY_ROOT -u WALSY_LINT CARGO_TARGET_DIR="$target" \
+  "$stage/bin/walsy-cli" --walsy-coldstart apple --walsy-autorun "$warm/out" >/dev/null
 
 # Self-check: the tree must lint clean and carry no *.py, targets or links.
 # A `target` dir here can only come from a stray build inside a copied source;

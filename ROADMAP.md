@@ -15,3 +15,4 @@ Open work only, no dates. Everything else is already in `README.md`.
 ## Tooling
 
 - Bench rows for the gate chain (cold and warm `--walsy-gates`) beside the carve rows.
+- 30 s max-quality `--walsy-pipeline` delivery on warm release binaries: baseline 158,730 ms, target ≤30,000 ms; claim only with `<dir>/autopipeline-report.md` timing.

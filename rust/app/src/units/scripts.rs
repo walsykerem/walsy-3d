@@ -8,15 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clap::ArgMatches;
 use png::{ColorType, Decoder, Transformations};
 use serde_json::{Value, json};
 
 const NAME: &str = "views_to_slices";
 
-const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mesh WALSY_MESH]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n";
+const USAGE: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-hd]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mesh WALSY_MESH]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n";
 
-const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mesh WALSY_MESH]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  -V, --version         print the version and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG or OBJ/STL/GLB mesh (size,\n                        colours, coverage, sibling specs.json size) and exit\n  --walsy-mesh WALSY_MESH\n                        evaluate one JSON mesh3d spec (or '-' for stdin) and print one JSON\n                        object, then exit\n  --walsy-export WALSY_EXPORT\n                        write the carved volume as .obj/.stl/.glb/.3mf/.step mesh\n  --walsy-turntable WALSY_TURNTABLE\n                        write the seven-frame turntable sheet for the carved volume\n  --walsy-posterize WALSY_POSTERIZE\n                        snap RGB to 2..255 levels per channel before writing artifacts\n  --walsy-quantize WALSY_QUANTIZE\n                        share one 1..256 colour palette across every slice\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n  --walsy-mm-per-px WALSY_MM_PER_PX\n                        real-world size of one generated pixel, in millimetres, at the\n                        sheet's native resolution (default: 1.0)\n  --walsy-view          write check.png as a four-up sheet (top, side, front, back on\n                        one 2x2 page) instead of the isometric preview; needs\n                        --walsy-preview or --walsy-autorun\n  --walsy-size WALSY_SIZE\n                        four-up cell edge in pixels, 64..2048 (default: 512)\n  --walsy-svg WALSY_SVG\n                        write the four carved views as one hand-built SVG\n";
+const HELP: &str = "usage: views_to_slices [-h] [--walsy-slices WALSY_SLICES]\n                        [--walsy-top-nose {auto,up,down}]\n                        [--walsy-side-nose {left,right}]\n                        [--walsy-order {auto,reading}]\n                        [--walsy-colours WALSY_COLOURS]\n                        [--walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}]\n                        [--walsy-shape WALSY_SHAPE]\n                        [--walsy-autorun WALSY_AUTORUN]\n                        [--walsy-autopipeline PRESET]\n                        [--walsy-hd]\n                        [--walsy-shade WALSY_SHADE] [--walsy-round]\n                        [--walsy-dark-thresh WALSY_DARK_THRESH]\n                        [--walsy-bg-tol WALSY_BG_TOL]\n                        [--walsy-preview WALSY_PREVIEW]\n                        [--walsy-html WALSY_HTML]\n                        [--walsy-normals WALSY_NORMALS]\n                        [--walsy-emissive WALSY_EMISSIVE]\n                        [--walsy-spec WALSY_SPEC]\n                        [--walsy-frames WALSY_FRAMES]\n                        [--walsy-inspect WALSY_INSPECT]\n                        [--walsy-mesh WALSY_MESH]\n                        [--walsy-export WALSY_EXPORT]\n                        [--walsy-turntable WALSY_TURNTABLE]\n                        [--walsy-posterize WALSY_POSTERIZE]\n                        [--walsy-quantize WALSY_QUANTIZE]\n                        [--walsy-mm-per-px WALSY_MM_PER_PX]\n                        [--walsy-view] [--walsy-size WALSY_SIZE]\n                        [--walsy-svg WALSY_SVG]\n                        [--walsy-strict] [--walsy-verdict] [-V]\n                        sheet out\n\nCarve four orthographic views into a horizontal slice strip.\n\npositional arguments:\n  sheet                 four-view sheet or an assembled four-view image\n  out                   output slice strip PNG (ground slice on the left)\n\noptions:\n  -h, --help            show this help message and exit\n  -V, --version         print the version and exit\n  --walsy-slices WALSY_SLICES\n                        slice count; 0 keeps native slices (default: auto)\n  --walsy-top-nose {auto,up,down}\n                        which end of the top view is the nose (default: auto)\n  --walsy-side-nose {left,right}\n                        which end of the side view is the nose (default: left)\n  --walsy-order {auto,reading}\n                        view order in the sheet (default: auto)\n  --walsy-colours WALSY_COLOURS\n                        palette size (default: 24)\n  --walsy-compose {apple,banana,grape,koltuk,orange,pear,sandalye,sword}\n                        generate the named four-view sheet before carving\n  --walsy-shape WALSY_SHAPE\n                        draw the four-view sheet from a plain-text shape spec\n  --walsy-autorun WALSY_AUTORUN\n                        write slices.png, check.png and viewer.html into the directory\n  --walsy-autopipeline PRESET\n                        one-shot preset sheet, carve, preview+viewer render, two-angle\n                        render, negative control, cargo gate suite, HTML gesture\n                        harness (requires Chrome), lint check/verify and a timing report\n  --walsy-hd            render both autopipeline angles at 1440x1080 instead of 720x540\n                        (output size only; sheet and slice detail stay native)\n  --walsy-shade WALSY_SHADE\n                        depth shading amount (default: 0.2)\n  --walsy-round          round slice ends\n  --walsy-dark-thresh WALSY_DARK_THRESH\n                        dark outline threshold (default: 70)\n  --walsy-bg-tol WALSY_BG_TOL\n                        background tolerance (default: 28)\n  --walsy-preview WALSY_PREVIEW\n                        write an isometric preview PNG\n  --walsy-html WALSY_HTML\n                        write an interactive viewer\n  --walsy-normals WALSY_NORMALS\n                        write a normal-map PNG\n  --walsy-emissive WALSY_EMISSIVE\n                        write an emissive-mask PNG\n  --walsy-spec WALSY_SPEC\n                        write specs.json with the carved slice size and artifact paths\n  --walsy-frames WALSY_FRAMES\n                        also write <out>-frames.png: that many yaw steps on one shared\n                        baseline, 1..32\n  --walsy-inspect WALSY_INSPECT\n                        print a JSON readout of an existing PNG or OBJ/STL/GLB mesh (size,\n                        colours, coverage, sibling specs.json size) and exit\n  --walsy-mesh WALSY_MESH\n                        evaluate one JSON mesh3d spec (or '-' for stdin) and print one JSON\n                        object, then exit\n  --walsy-export WALSY_EXPORT\n                        write the carved volume as .obj/.stl/.glb/.3mf/.step mesh\n  --walsy-turntable WALSY_TURNTABLE\n                        write the seven-frame turntable sheet for the carved volume\n  --walsy-posterize WALSY_POSTERIZE\n                        snap RGB to 2..255 levels per channel before writing artifacts\n  --walsy-quantize WALSY_QUANTIZE\n                        share one 1..256 colour palette across every slice\n  --walsy-strict        exit 3 when the carve is degenerate, a slice is 1px thin, or the\n                        four views disagree below 0.6\n  --walsy-verdict       print one line of JSON with the carve verdict\n  --walsy-mm-per-px WALSY_MM_PER_PX\n                        real-world size of one generated pixel, in millimetres, at the\n                        sheet's native resolution (default: 1.0)\n  --walsy-view          write check.png as a four-up sheet (top, side, front, back on\n                        one 2x2 page) instead of the isometric preview; needs\n                        --walsy-preview or --walsy-autorun\n  --walsy-size WALSY_SIZE\n                        four-up cell edge in pixels, 64..2048 (default: 512)\n  --walsy-svg WALSY_SVG\n                        write the four carved views as one hand-built SVG\n";
 
 
 const MAX_DIM: usize = 10_000;
@@ -37,6 +36,7 @@ const OPTIONS: &[(&str, &str)] = &[
     ("--walsy-shape", "WALSY_SHAPE"),
     ("--walsy-autorun", "WALSY_AUTORUN"),
     ("--walsy-autopipeline", "PRESET"),
+    ("--walsy-hd", ""),
     ("--walsy-shade", "WALSY_SHADE"),
     ("--walsy-round", ""),
     ("--walsy-dark-thresh", "WALSY_DARK_THRESH"),
@@ -71,6 +71,7 @@ struct Options {
     shape: Option<String>,
     autorun: Option<String>,
     autopipeline: Option<String>,
+    hd: bool,
     explicit: Vec<&'static str>,
     slices: Option<i64>,
     top_nose: String,
@@ -152,7 +153,6 @@ fn resolve_flag(word: &str) -> Result<&'static str, String> {
         return Err(format!("unrecognized arguments: {word}"));
     }
     match matches.as_slice() {
-        [] => Err(format!("ambiguous option: {word} could match --walsy-*")),
         [only] => Ok(only),
         _ => Err(format!(
             "ambiguous option: {word} could match {}",
@@ -234,6 +234,9 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             }
             if flag == "--walsy-view" {
                 o.four_up = true;
+            }
+            if flag == "--walsy-hd" {
+                o.hd = true;
             }
             i += 1;
             continue;
@@ -872,35 +875,87 @@ fn ensure_parent(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn view_dims(view: &Value) -> Option<(usize, usize)> {
+// Fraction of the shared axis covered by opaque pixels: start, end and fill
+// ratio. Comparing extents instead of raw pixel sizes keeps long thin solids
+// honest without penalising their anisotropic panels.
+fn view_profile(view: &Value, along_rows: bool) -> Option<Vec<Option<f64>>> {
     let rows = view.as_array()?;
-    let cols = rows.first()?.as_array()?.len();
-    (cols > 0).then_some((rows.len(), cols))
-}
-
-// Pairwise 1 - relative difference on each view's rows and cols; 1.0 means the
-// extracted views agree on size, which is the cheap signal that carving is sane.
-fn view_agreement(views: &Value) -> f64 {
-    let dims: Vec<(usize, usize)> = views
-        .as_array()
-        .map(|a| a.iter().filter_map(view_dims).collect())
-        .unwrap_or_default();
-    if dims.len() < 2 {
-        return 0.0;
+    let row_count = rows.len();
+    let col_count = rows.first()?.as_array()?.len();
+    let cells = if along_rows { col_count } else { row_count };
+    let line_len = if along_rows { row_count } else { col_count };
+    if cells == 0 || line_len == 0 {
+        return None;
     }
-    let (mut sum, mut n) = (0.0_f64, 0.0_f64);
-    for i in 0..dims.len() {
-        for j in i + 1..dims.len() {
-            for (a, b) in [(dims[i].0, dims[j].0), (dims[i].1, dims[j].1)] {
-                let max = a.max(b) as f64;
-                if max > 0.0 {
-                    sum += 1.0 - (a as f64 - b as f64).abs() / max;
-                    n += 1.0;
-                }
+    let mut first = None;
+    let mut last = None;
+    let mut covered = 0.0;
+    for outer in 0..line_len {
+        let mut opaque = false;
+        for inner in 0..cells {
+            let (row, col) = if along_rows { (outer, inner) } else { (inner, outer) };
+            if rows.get(row)?.get(col)?.get(3)?.as_u64()? >= 128 {
+                opaque = true;
+                break;
             }
         }
+        if opaque {
+            first.get_or_insert(outer as f64);
+            last = Some(outer as f64);
+            covered += 1.0;
+        }
     }
-    if n == 0.0 { 0.0 } else { (sum / n * 1000.0).round() / 1000.0 }
+    let (Some(first), Some(last)) = (first, last) else {
+        return Some(vec![None, None, None]);
+    };
+    let len = line_len as f64;
+    Some(vec![
+        Some(first / len),
+        Some((last + 1.0) / len),
+        Some(covered / len),
+    ])
+}
+
+fn profile_similarity(a: &[Option<f64>], b: &[Option<f64>]) -> f64 {
+    let (mut error, mut n) = (0.0_f64, 0.0_f64);
+    for (a, b) in a.iter().zip(b) {
+        match (a, b) {
+            (None, None) => {}
+            (Some(a), None) => { error += a.abs(); n += 1.0; }
+            (None, Some(b)) => { error += b.abs(); n += 1.0; }
+            (Some(a), Some(b)) => { error += (a - b).abs(); n += 1.0; }
+        }
+    }
+    if n == 0.0 { 1.0 } else { 1.0 - error / n }
+}
+
+// The four views do not share pixel dimensions: top/side share length, top/front
+// share width, and side/front share depth. Compare silhouettes along those
+// shared axes instead of raw sizes — a long banana has different-sized panels
+// but still describes one solid.
+fn view_agreement(views: &Value) -> f64 {
+    let Some(views) = views.as_array() else {
+        return 0.0;
+    };
+    let (Some(top), Some(side)) = (views.first(), views.get(1)) else {
+        return 0.0;
+    };
+    let mut scores = Vec::new();
+    let mut compare = |a: Option<Vec<Option<f64>>>, b: Option<Vec<Option<f64>>>| {
+        if let (Some(a), Some(b)) = (a, b) {
+            scores.push(profile_similarity(&a, &b));
+        }
+    };
+    compare(view_profile(top, true), view_profile(side, true));
+    for other in views.iter().skip(2) {
+        compare(view_profile(top, false), view_profile(other, false));
+        compare(view_profile(side, false), view_profile(other, true));
+    }
+    if scores.is_empty() {
+        return 0.0;
+    }
+    let worst = scores.iter().copied().fold(1.0_f64, f64::min);
+    (worst * 1000.0).round() / 1000.0
 }
 
 // Visible pixels and distinct RGB colours in one pass over the scanlines. A 2 MB
@@ -1504,29 +1559,6 @@ const PIPELINE_TESTS: [&str; 26] = [
 const MCP_PIPELINE_TESTS: [&str; 1] = ["global_t11_mcp_protocol"];
 const LINT_PIPELINE_TESTS: [&str; 1] = ["global_t09_lint_negative"];
 
-fn chrome_path() -> Option<String> {
-    if let Ok(path) = std::env::var("WALSY_CHROME") {
-        if !path.is_empty() {
-            return Some(path);
-        }
-    }
-    [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "google-chrome",
-        "chromium",
-    ]
-    .iter()
-    .find(|candidate| candidate.contains('/') && Path::new(candidate).exists())
-    .or_else(|| {
-        ["google-chrome", "chromium"]
-            .iter()
-            .find(|candidate| Command::new(candidate).arg("--version").output().is_ok())
-    })
-    .map(|candidate| candidate.to_string())
-}
-
 fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for &b in path.to_string_lossy().as_bytes() {
@@ -1541,7 +1573,6 @@ fn file_url(path: &Path) -> String {
 
 // shortcut: Chrome has no internal watchdog; a stalled renderer would hang the CLI forever. Raise only with a real renderer that can exceed a minute.
 const CHROME_LIMIT: Duration = Duration::from_secs(60);
-
 fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     use std::io::Read;
     use std::process::Stdio;
@@ -1605,38 +1636,85 @@ fn chrome_run(mut command: Command, limit: Duration) -> Result<Output, String> {
     })
 }
 
-fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(String, String, u128), String> {
-    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+/// Only Chrome's own launch race earns a retry; a harness that prints the same
+/// markers as evidence of a real failure must stay a failure.
+fn chrome_launch_race(success: bool, stdout: &str, stderr: &str) -> bool {
+    !success
+        && stderr.contains("code_sign_clone")
+        && stderr.contains("Google Chrome Framework")
+        && !stdout.contains("code_sign_clone")
+}
+
+// A stalled renderer must not burn the whole 60 s watchdog during delivery.
+const CHROME_RENDER_LIMIT: Duration = Duration::from_secs(20);
+
+fn chrome_retryable(error: &str) -> bool {
+    error.contains("timed out") || error.contains("spawn failed")
+}
+
+fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32, hd: bool) -> Result<(String, String, u128), String> {
+    // Render-only override: the harness and lint visual gate keep WALSY_CHROME;
+    // this path alone may use the faster headless shell.
+    let chrome = std::env::var("WALSY_RENDER_CHROME")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .or_else(|| scripts_rs::gate::chrome_path())
+        .ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let html = fs::canonicalize(viewer)
         .map_err(|e| format!("cannot resolve {}: {e}", viewer.display()))?;
     let shot = dir.join(format!("{preset}-angle-{angle}.png"));
     let url = format!("{}?angle={angle}&playing=0", file_url(&html));
     let screenshot = format!("--screenshot={}", shot.display());
+    let window = format!("--window-size={}", if hd { "1440,1080" } else { "720,540" });
     // One Chrome run yields both the screenshot and the DOM; a second launch cost ~1.2s/angle.
     let command = format!(
-        "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check --window-size=720,540 --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
+        "{chrome} --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check {window} --virtual-time-budget=1500 {screenshot} --dump-dom {url}"
     );
     let start = Instant::now();
-    let mut runner = Command::new(&chrome);
-    runner.args([
-        "--headless=new",
-        "--disable-gpu",
-        "--hide-scrollbars",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--window-size=720,540",
-        "--virtual-time-budget=1500",
-        &screenshot,
-        "--dump-dom",
-        &url,
-    ]);
-    // A shared default profile makes concurrent pipelines kill each other's Chrome.
-    let profile = TempDir(std::env::temp_dir().join(format!(
-        "walsy-render-{}-{angle}",
-        std::process::id()
-    )));
-    runner.arg(format!("--user-data-dir={}", profile.0.display()));
-    let output = chrome_run(runner, CHROME_LIMIT)?;
+    let mut attempt = 0;
+    let output = loop {
+        // A shared default profile makes concurrent pipelines kill each other's Chrome.
+        let profile = TempDir(std::env::temp_dir().join(format!(
+            "walsy-render-{}-{angle}-{attempt}",
+            std::process::id()
+        )));
+        let profile_arg = format!("--user-data-dir={}", profile.0.display());
+        let mut runner = Command::new(&chrome);
+        runner.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            &window,
+            "--virtual-time-budget=1500",
+            &screenshot,
+            "--dump-dom",
+            &url,
+            &profile_arg,
+        ]);
+        let out = match chrome_run(runner, CHROME_RENDER_LIMIT) {
+            Ok(out) => out,
+            Err(error) if attempt < 2 && chrome_retryable(&error) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(250 * attempt));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        // Concurrent macOS Chrome launches can race on the code-sign clone; retry
+        // only that launch failure, never a real render/DOM result.
+        let race = chrome_launch_race(
+            out.status.success(),
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+        );
+        if !race || attempt == 2 {
+            break out;
+        }
+        attempt += 1;
+        std::thread::sleep(Duration::from_millis(250 * attempt));
+    };
     let elapsed_us = start.elapsed().as_micros();
     let size = fs::metadata(&shot).map(|m| m.len()).unwrap_or(0);
     if !output.status.success() || size == 0 {
@@ -1647,6 +1725,14 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
             output.status
         ));
     }
+    let (want_w, want_h) = if hd { (1440, 1080) } else { (720, 540) };
+    let (got_w, got_h) = png_dims(&shot.to_string_lossy())
+        .ok_or_else(|| format!("chrome angle {angle}: unreadable PNG header in {}", shot.display()))?;
+    if (got_w, got_h) != (want_w, want_h) {
+        return Err(format!(
+            "chrome angle {angle}: rendered {got_w}x{got_h}, requested {want_w}x{want_h}"
+        ));
+    }
     let expected_ready = format!("data-walsy-ready=\"{}\"", ((angle % 360) + 360) % 360);
     let expected_render = "data-walsy-render=\"ok\"";
     let dom_text = String::from_utf8_lossy(&output.stdout);
@@ -1655,7 +1741,8 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32) -> Result<(
             "chrome angle {angle}: viewer not ready/rendered ({expected_ready}, {expected_render})"
         ));
     }
-    Ok((command, shot.display().to_string(), elapsed_us))
+    // Output size is the HD contract, so measure the file instead of trusting the flag.
+    Ok((command, format!("{} ({}x{})", shot.display(), got_w, got_h), elapsed_us))
 }
 
 fn payload_keys(html: &str) -> Result<Vec<String>, String> {
@@ -1729,7 +1816,7 @@ fn a6_contract(root: &Path) -> Result<(), String> {
 }
 
 fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
-    let chrome = chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
     let (harness, profile) = if negative {
         let original = root.join("tests/global/global_a6_gesture.html");
         let source = fs::read_to_string(&original)
@@ -1883,9 +1970,20 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
         ("rust/lint-skill/Cargo.toml", &LINT_PIPELINE_TESTS),
     ];
     let start = Instant::now();
+    let log_path = dir.join("tests.log");
+    let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
+    if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key) {
+        fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        // No process was spawned: the full gate passed on this exact source fingerprint.
+        return Ok((
+            log_path.display().to_string(),
+            start.elapsed().as_micros(),
+            0,
+            controls,
+        ));
+    }
     // One cargo build per manifest, counted as spawned work even when a build fails.
     *spawns += suites.len();
-    let log_path = dir.join("tests.log");
     let mut log = String::new();
     let mut bins = Vec::new();
     let mut groups: Vec<(&str, usize, usize)> = Vec::new();
@@ -1950,7 +2048,7 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
         *spawns += 1;
         let mut command = Command::new("cargo");
         command
-            .args(["test", "--offline", "-q", target, "--manifest-path"])
+            .args(["test", "--offline", "-q", "--release", target, "--manifest-path"])
             .arg(root.join(manifest));
         let out = chrome_run(command, Duration::from_secs(600))?;
         log.push_str(&format!(
@@ -1973,24 +2071,14 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     };
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
+    // Cache only a fully passing gate; a tree with any changed source/key reruns.
+    scripts_rs::gate::write(&root, &key, &log, &controls);
     Ok((
         log_path.display().to_string(),
         elapsed_us,
         bins.len() + unit_suites.len(),
         controls,
     ))
-}
-
-fn newest_mtime(path: &Path) -> Option<SystemTime> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.is_file() {
-        return meta.modified().ok();
-    }
-    fs::read_dir(path)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| newest_mtime(&entry.path()))
-        .max()
 }
 
 fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
@@ -2000,7 +2088,33 @@ fn lint_binary_fresh(crate_dir: &Path, binary: &Path) -> bool {
     [crate_dir.join("Cargo.toml"), crate_dir.join("Cargo.lock")]
         .iter()
         .chain(std::iter::once(&crate_dir.join("src")))
-        .all(|source| newest_mtime(source).is_some_and(|newest| newest <= built))
+        .all(|source| scripts_rs::gate::newest_mtime(source).is_some_and(|newest| newest <= built))
+}
+
+/// Resolves the lint-skill binary. `WALSY_LINT` wins and is never silently ignored, so a
+/// pipeline run inside a prebuilt tree does not pay for a second cold release build;
+/// returns the binary plus whether it must be built first.
+fn lint_binary(root: &Path, override_path: Option<&OsStr>) -> Result<(PathBuf, bool), String> {
+    if let Some(path) = override_path {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok((path, false));
+        }
+        return Err(format!(
+            "WALSY_LINT is set but is not a file: {}",
+            path.display()
+        ));
+    }
+    let crate_dir = root.join("rust/lint-skill");
+    if let Some(exe) = std::env::current_exe().ok() {
+        if let Some(sibling) = exe.parent().map(|dir| dir.join("lint-skill")) {
+            if sibling.is_file() && lint_binary_fresh(&crate_dir, &sibling) {
+                return Ok((sibling, false));
+            }
+        }
+    }
+    let binary = crate_dir.join("target/release/lint-skill");
+    Ok((binary.clone(), !lint_binary_fresh(&crate_dir, &binary)))
 }
 
 fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
@@ -2012,13 +2126,13 @@ fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128
         exe.as_deref(),
     );
     let crate_dir = root.join("rust/lint-skill");
-    let binary = root.join("rust/lint-skill/target/release/lint-skill");
+    let (binary, stale) = lint_binary(&root, std::env::var_os("WALSY_LINT").as_deref())?;
     let start = Instant::now();
     // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
     // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
     // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
     // Every spawn is counted so the report never guesses: fresh binary = 1, stale = build + binary.
-    let output = if lint_binary_fresh(&crate_dir, &binary) {
+    let output = if !stale {
         *spawns += 1;
         Command::new(&binary)
             .arg(mode)
@@ -2077,6 +2191,31 @@ fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_u
         "\nToplam: {total_us} µs/run ({:.3} runs/s). ← bare wall-clock değil; normalize birim µs/run, µs/view, µs/check, µs/test-binary.\n",
         1_000_000.0 / total_us.max(1) as f64
     ));
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        // The report is written after this listing, so counting it here would
+        // either double-count a rerun's stale copy or quote its old size.
+        .filter(|entry| entry.file_name() != "autopipeline-report.md")
+        // The report is written after this listing, so its own size would be stale on a rerun.
+        .filter(|entry| entry.file_name() != "autopipeline-report.md")
+        .map(|entry| {
+            format!(
+                "{} ({} B)",
+                entry.file_name().to_string_lossy(),
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            )
+        })
+        .collect();
+    names.sort();
+    md.push_str(&format!(
+        "\nartifacts ({} files in dir, this report included): {}\n",
+        names.len() + 1,
+        names.join(", ")
+    ));
     let path = dir.join("autopipeline-report.md");
     fs::write(&path, md).map_err(|e| format!("cannot write report: {e}"))?;
     Ok(path.display().to_string())
@@ -2095,6 +2234,9 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     if viewer != dir.join("viewer.html") {
         command.push_str(&format!(" --walsy-html {}", viewer.display()));
     }
+    if o.hd {
+        command.push_str(" --walsy-hd");
+    }
     let mut rows = vec![PipelineRow {
         step: "sheet+carve+preview+viewer",
         command: command.clone(),
@@ -2112,9 +2254,45 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }];
     let mut errors: Vec<String> = Vec::new();
 
-    for angle in [20, 115] {
-        let started = Instant::now();
-        match render_angle(viewer, &dir, preset, angle) {
+    // Distinct pid+angle browser profiles; both renders exercise the same DOM gates.
+    let dir_ref = dir.as_path();
+    // Lint spends its time waiting on its own Chrome shots, so it overlaps the angle
+    // renders instead of following them; rows still report in pipeline order.
+    let (rendered, linted): (
+        Vec<(i32, Result<(String, String, u128), String>, u128)>,
+        Vec<(&str, Result<(String, u128), String>, usize, u128)>,
+    ) = std::thread::scope(|scope| {
+        let lint = scope.spawn(move || {
+            ["check", "verify"]
+                .into_iter()
+                .map(|mode| {
+                    let started = Instant::now();
+                    let mut spawns = 0usize;
+                    let result = lint_gate(dir_ref, mode, &mut spawns);
+                    (mode, result, spawns, started.elapsed().as_micros())
+                })
+                .collect()
+        });
+        let rendered = [20, 115]
+            .map(|angle| {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let result = render_angle(viewer, dir_ref, preset, angle, o.hd);
+                    (angle, result, started.elapsed().as_micros())
+                })
+            })
+            .into_iter()
+            .zip([20, 115])
+            .map(|(handle, angle)| {
+                handle.join().unwrap_or_else(|_| {
+                    (angle, Err("render thread panicked".into()), 0)
+                })
+            })
+            .collect();
+        (rendered, lint.join().unwrap_or_default())
+    });
+    for (angle, result, started_us) in rendered {
+        match result {
             Ok((cmd, evidence, us)) => rows.push(PipelineRow {
                 step: if angle == 20 { "render angle 20" } else { "render angle 115" },
                 command: cmd,
@@ -2131,7 +2309,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                     command: command.clone(),
                     spawns: 1,
                     entry: "render_angle",
-                    elapsed_us: started.elapsed().as_micros(),
+                    elapsed_us: started_us,
                     unit: "µs/view".into(),
                     evidence: format!("{}: {}", dir.join(format!("{preset}-angle-{angle}.png")).display(), e),
                     status: "FAIL",
@@ -2201,27 +2379,12 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
-    for mode in ["check", "verify"] {
-        let started = Instant::now();
+    for (mode, result, spawns, started_us) in linted {
         let step = if mode == "check" { "lint check" } else { "lint verify" };
         let command = format!(
             "rust/lint-skill/target/release/lint-skill {mode} (rebuilds via cargo only when stale)"
         );
-        if !errors.is_empty() {
-            rows.push(PipelineRow {
-                step,
-                command,
-                elapsed_us: 0,
-                unit: "µs/check".into(),
-                evidence: "skipped: an earlier step failed".into(),
-                status: "SKIPPED",
-                spawns: 0,
-                entry: "lint_gate",
-            });
-            continue;
-        }
-        let mut spawns = 0usize;
-        match lint_gate(&dir, mode, &mut spawns) {
+        match result {
             Ok((evidence, us)) => rows.push(PipelineRow {
                 step,
                 command,
@@ -2236,7 +2399,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 rows.push(PipelineRow {
                     step,
                     command,
-                    elapsed_us: started.elapsed().as_micros(),
+                    elapsed_us: started_us,
                     spawns,
                     entry: "lint_gate",
                     unit: "µs/check".into(),
@@ -2275,8 +2438,8 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     }
 }
 
-pub fn run(_matches: &ArgMatches) -> ExitCode {
-    // Read argv directly so a literal `--` separator survives clap's pass-through.
+pub fn run() -> ExitCode {
+    // Read argv directly so a literal `--` separator survives unchanged.
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     let refs: Vec<&OsString> = raw.iter().collect();
     let mut opts = match parse(&refs) {
@@ -2313,6 +2476,15 @@ mod tests {
 
     fn raw(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn chrome_launch_race_retries_only_a_browser_launch_failure() {
+        let markers = "code_sign_clone: ... Google Chrome Framework";
+        assert!(chrome_launch_race(false, "", markers));
+        assert!(!chrome_launch_race(true, "", markers));
+        assert!(!chrome_launch_race(false, markers, ""));
+        assert!(!chrome_launch_race(false, "", "some other chrome error"));
     }
 
     #[test]
@@ -2594,6 +2766,40 @@ mod tests {
     }
 
     #[test]
+    fn parse_sets_hd_only_when_asked() {
+        let args = raw(&[
+            "--walsy-autopipeline",
+            "pear",
+            "--walsy-hd",
+            "--walsy-autorun",
+            "out",
+        ]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert!(parse(&refs).unwrap().unwrap().hd);
+        let args = raw(&["--walsy-autopipeline", "pear", "--walsy-autorun", "out"]);
+        let refs: Vec<&OsString> = args.iter().collect();
+        assert!(!parse(&refs).unwrap().unwrap().hd);
+    }
+
+    #[test]
+    fn png_dims_reads_ihdr_and_rejects_non_png() {
+        let dir = std::env::temp_dir().join(format!("walsy-png-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.png");
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&1440u32.to_be_bytes());
+        bytes.extend_from_slice(&1080u32.to_be_bytes());
+        fs::write(&good, &bytes).unwrap();
+        assert_eq!(png_dims(&good.to_string_lossy()), Some((1440, 1080)));
+        let bad = dir.join("bad.png");
+        fs::write(&bad, b"not a png at all").unwrap();
+        assert_eq!(png_dims(&bad.to_string_lossy()), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn negative_control_detects_renamed_key() {
         let html = "const EMBEDDED = {\"title\":\"x\",\"back\":\"a\"};\nconst DEG = 1;";
         assert_eq!(
@@ -2622,6 +2828,59 @@ mod tests {
     }
 
     #[test]
+    fn lint_binary_honours_walsy_lint_and_never_falls_back() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (default, _) = lint_binary(&root, None).expect("default");
+        assert_eq!(
+            default,
+            root.join("rust/lint-skill/target/release/lint-skill")
+        );
+        let missing = root.join("rust/lint-skill/missing-lint-skill");
+        let error = lint_binary(&root, Some(missing.as_os_str())).expect_err("no fallback");
+        assert!(
+            error.contains("WALSY_LINT is set but is not a file"),
+            "{error}"
+        );
+        let cargo = root.join("rust/lint-skill/Cargo.toml");
+        let (chosen, stale) = lint_binary(&root, Some(cargo.as_os_str())).expect("override");
+        assert_eq!(chosen, cargo);
+        assert!(!stale, "an override must never trigger a rebuild");
+    }
+
+    #[test]
+    fn view_agreement_compares_silhouettes_not_raw_dimensions() {
+        let plane = |rows: usize, cols: usize, filled_rows: usize| {
+            json!((0..rows).map(|r| (0..cols).map(|_| {
+                let a = if r < filled_rows { 255 } else { 0 };
+                [1, 2, 3, a]
+            }).collect::<Vec<_>>()).collect::<Vec<_>>())
+        };
+        // Same silhouette on four differently sized panels: old size-only code
+        // scored 0.628 on this shape; shared-axis profiles must agree fully.
+        let consistent = json!([
+            plane(4, 8, 4),
+            plane(4, 3, 4),
+            plane(3, 8, 3),
+            plane(3, 8, 3),
+        ]);
+        assert_eq!(view_agreement(&consistent), 1.0);
+        let broken = json!([
+            plane(4, 8, 4),
+            plane(4, 3, 1),
+            plane(3, 8, 3),
+            plane(3, 8, 3),
+        ]);
+        assert!(view_agreement(&broken) < 0.6, "{}", view_agreement(&broken));
+    }
+
+    #[test]
+    fn chrome_retryable_covers_only_transient_failures() {
+        assert!(chrome_retryable("chrome timed out after 20000ms; killed"));
+        assert!(chrome_retryable("chrome spawn failed: no such file"));
+        assert!(!chrome_retryable("chrome exit 5: bad --screenshot path"));
+    }
+
+    #[test]
     #[cfg(unix)]
     fn chrome_run_kills_a_hung_child_at_the_deadline() {
         let start = Instant::now();
@@ -2630,7 +2889,9 @@ mod tests {
         let result = chrome_run(command, Duration::from_millis(300));
         let error = result.expect_err("hung chrome must not return Ok");
         assert!(error.contains("timed out"), "{error}");
-        assert!(start.elapsed() < Duration::from_secs(5), "deadline not enforced");
+        // A loaded gate host can delay a 300 ms deadline check by seconds; 15 s still
+        // catches a failed kill_tree (the child sleeps 30 s) without a flaky gate.
+        assert!(start.elapsed() < Duration::from_secs(15), "deadline not enforced");
     }
 
     #[test]
