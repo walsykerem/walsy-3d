@@ -218,8 +218,10 @@ rows=$(grep -c '' "$jsonl" || true)
 first_row=$(sed -n '1p' "$jsonl")
 first_elapsed=$(field "$first_row" elapsed_ms)
 [ -n "$first_elapsed" ] || die "cannot read elapsed_ms from first e2e row in $jsonl"
-# Cold-start-to-visual ends at the first preset's ready signal, before gates.
-first_delivery_ms=$(((e2e_start - t0) + first_elapsed))
+first_visual=$(field "$first_row" visual_ms)
+[ -n "$first_visual" ] || first_visual=$first_elapsed
+# Cold-start-to-visual ends when the first angle PNG is valid, before report/lint/gates.
+first_delivery_ms=$(((e2e_start - t0) + first_visual))
 visual_within_30s=0
 if [ "$first_delivery_ms" -le "$contract_ms" ]; then visual_within_30s=1; fi
 

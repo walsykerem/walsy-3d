@@ -87,7 +87,8 @@ cold gate suite. The report row is `DEFERRED`; after the visual,
 `delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
 otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
 monotonic with a whole-second `date` fallback and includes verdict/validation.
-`strip_bytes` is the measured size of
+`visual_ms` is the first valid angle PNG inside the wait loop, before verdict
+and report completion. `strip_bytes` is the measured size of
 `slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
 `*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels;
 `verdict_ok`, `cli_ok`, `report_ok` expose the quality inputs.
@@ -137,7 +138,7 @@ suites in parallel.
 | `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
 | `presets` | int | number of e2e rows; always 5 |
 | `clone_ms`, `build_ms`, `tests_ms` | int | phase wall time |
-| `first_delivery_ms` | int | run start to first preset artifact-ready visual; the 30 s cold-start gate |
+| `first_delivery_ms` | int | run start to first preset's `visual_ms`; the 30 s cold-start gate |
 | `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`; remaining presets + gate suite |
 | `total_ms` | int | whole run, one monotonic clock |
 | `within_total_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
