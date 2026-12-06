@@ -79,6 +79,7 @@ footer{font-size:11px;color:#5d6673;margin-top:8px;line-height:1.5}
 <script>
 const EMBEDDED = /*__EMBEDDED_STACK__*/null;
 const DEG = Math.PI / 180;
+const EPS = 1e-6;
 const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
 const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -102,7 +103,7 @@ const view = els.view, ctx = view.getContext('2d');
 let payloadSlices = 0, sliceW = 0, sliceH = 0, sheetData = null, sheetW = 0;
 let frontPx = null, backPx = null, vol = null, defaultSheet = null;
 let art = null, artCtx = null, artData = null, artW = 0, artH = 0;
-let solid = null, glow = { r: null, g: null, b: null };
+let solid = null, depth = null, glow = { r: null, g: null, b: null };
 let panX = 0, panY = 0;
 const sil = { front: 0, back: 0 };
 
@@ -266,7 +267,7 @@ function layout(){
   const maxHalfW = mx + 6;
   const maxHalfH = halfH + halfW * MAX_SINP + (vol.n - 1) * S * MAX_SINP * 0.5 + 8;
   const nextW = Math.ceil(maxHalfW * 2) + 4, nextH = Math.ceil(maxHalfH * 2) + 4;
-  // artData, solid and three Float32 glow planes cost ~17 bytes per art pixel.
+  // artData, solid, the depth plane and three Float32 glow planes cost ~21 bytes per art pixel.
   // Refuse before touching artW/artH: leaving them grown while artData keeps its
   // old size makes the next frame index past every buffer and draw a garbage frame.
   if (nextW * nextH > MAX_ART_PX){
@@ -285,6 +286,7 @@ function layout(){
   artCtx = art.getContext('2d');
   artData = artCtx.createImageData(artW, artH);
   solid = new Uint8Array(artW * artH);
+  depth = new Float32Array(artW * artH);
   glow = { r: new Float32Array(artW * artH), g: new Float32Array(artW * artH), b: new Float32Array(artW * artH) };
   resize();
   state.dirty = true;
@@ -377,24 +379,28 @@ function groundPass(px, env, ca, sa, S){
   if (state.shadow){
     const a = env.shadowA;
     for (let z = 0; z < n; z += zs){
-      const off = Math.round(z * S) - Math.round(half * S);
-      for (let y = vol.h - 1; y >= 0; y -= stepY){
-        for (let x = 0; x < w; x += stepX){
-          if (!vol.foot[y * w + x]) continue;
-          const u = x - w / 2;
-          const ax = Math.round(artW / 2 + u * ca + off * sa + skewX);
-          const ay = Math.round(gy + 2 + skewY + (off * sa - u * sa) * 0.05);
-          if (ax < 0 || ay < 0 || ax >= artW || ay >= artH) continue;
-          const o = (ay * artW + ax) * 4;
-          px[o] = px[o] * (1 - a) + 18 * a;
-          px[o + 1] = px[o + 1] * (1 - a) + 21 * a;
-          px[o + 2] = px[o + 2] * (1 - a) + 27 * a;
-          if (ax + 1 < artW){
-            const o2 = o + 4;
-            px[o2] = px[o2] * (1 - a) + 20 * a;
-            px[o2 + 1] = px[o2 + 1] * (1 - a) + 23 * a;
-            px[o2 + 2] = px[o2 + 2] * (1 - a) + 29 * a;
-          }
+      const off = (z - half) * S;
+      for (let x = 0; x < w; x += stepX){
+        // Ground footprint is the x/z occupancy, not the front silhouette: the old
+        // silhouette-based shadow collapsed into vertical stripes as |cos| -> 0.
+        let hit = false;
+        for (let y = h - 1; y >= 0; y -= stepY){
+          if (vol.occ[(z * h + y) * w + x]){ hit = true; break; }
+        }
+        if (!hit) continue;
+        const u = x + 0.5 - w / 2;
+        const ax = Math.round(artW / 2 + u * ca + off * sa + skewX);
+        const ay = Math.round(gy + 2 + skewY + (off * sa - u * sa) * 0.05);
+        if (ax < 0 || ay < 0 || ax >= artW || ay >= artH) continue;
+        const o = (ay * artW + ax) * 4;
+        px[o] = px[o] * (1 - a) + 18 * a;
+        px[o + 1] = px[o + 1] * (1 - a) + 21 * a;
+        px[o + 2] = px[o + 2] * (1 - a) + 27 * a;
+        if (ax + 1 < artW){
+          const o2 = o + 4;
+          px[o2] = px[o2] * (1 - a) + 20 * a;
+          px[o2 + 1] = px[o2 + 1] * (1 - a) + 23 * a;
+          px[o2 + 2] = px[o2 + 2] * (1 - a) + 29 * a;
         }
       }
     }
@@ -420,33 +426,22 @@ function groundPass(px, env, ca, sa, S){
 function paintGhost(px, img, ca, sa, alpha, offsetY){
   if (!img) return;
   const w = img.width, h = img.height, cx = w / 2, cy = h / 2;
-  const a = ca >= 0 ? Math.max(ca, 0.13) : Math.min(ca, -0.13);
-  const invA = 1 / a, invSq = 1 / state.squash;
-  const ox = artW / 2, b = sa * sinPitch();
+  const sq = state.squash, b = sa * sinPitch();
+  const ox = Math.round(artW / 2 - cx) + cx, oy = Math.round(offsetY - cy) + cy;
   const base = alpha / 255;
-  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-  for (let c = 0; c < 4; c++){
-    const u = (c & 1 ? cx : -cx), vv = (c & 2 ? cy : -cy);
-    const ax = ox + u * a, ay = offsetY + vv * state.squash + u * b;
-    if (ax < x0) x0 = ax;
-    if (ax > x1) x1 = ax;
-    if (ay < y0) y0 = ay;
-    if (ay > y1) y1 = ay;
-  }
-  const ax0 = Math.max(0, Math.floor(x0)), ax1 = Math.min(artW - 1, Math.ceil(x1));
-  const ay0 = Math.max(0, Math.floor(y0)), ay1 = Math.min(artH - 1, Math.ceil(y1));
-  for (let ay = ay0; ay <= ay1; ay++){
-    const dy = ay - offsetY;
-    const row = ay * artW;
-    for (let ax = ax0; ax <= ax1; ax++){
-      const u = (ax - ox) * invA;
-      const sx = Math.round(u + cx), sy = Math.round((dy - u * b) * invSq + cy);
-      if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+  // Forward splat: every image pixel is written, so a compressed ghost keeps its
+  // silhouette instead of losing 89% of its pixels the way inverse sampling did.
+  for (let sy = 0; sy < h; sy++){
+    const vv = sy + 0.5 - cy;
+    for (let sx = 0; sx < w; sx++){
       const si = (sy * w + sx) * 4;
-      const sa2 = img.data[si + 3];
-      if (sa2 < 30) continue;
-      const k = base * (sa2 / 255);
-      const o = (row + ax) * 4;
+      const a2 = img.data[si + 3];
+      if (a2 < 30) continue;
+      const u = sx + 0.5 - cx;
+      const ax = Math.round(ox + u * ca), ay = Math.round(oy + vv * sq + u * b);
+      if (ax < 0 || ay < 0 || ax >= artW || ay >= artH) continue;
+      const k = base * (a2 / 255);
+      const o = (ay * artW + ax) * 4;
       px[o] = px[o] * (1 - k) + img.data[si] * k;
       px[o + 1] = px[o + 1] * (1 - k) + img.data[si + 1] * k;
       px[o + 2] = px[o + 2] * (1 - k) + img.data[si + 2] * k;
@@ -477,39 +472,37 @@ function visibleSlices(){
 function drawSlice(px, z, ca, sa, env, L, S){
   const w = vol.w, h = vol.h, cx = w / 2, cy = h / 2;
   const mid = (vol.n - 1) * 0.5;
-  const off = Math.round(z * S) - Math.round(mid * S);
-  const a = ca >= 0 ? Math.max(ca, 0.13) : Math.min(ca, -0.13);
-  const invA = 1 / a;
-  const ox = artW / 2 + off * sa;
-  const oy = artH / 2 - off * ca * sinPitch();
-  const sq = state.squash, invSq = 1 / sq;
-  const b = sa * sinPitch();
+  const off = (z - mid) * S;
+  const sq = state.squash, sP = sinPitch();
+  const b = sa * sP;
+  // Snap the slice origin to the pixel grid: an axis-aligned slice is then exactly one
+  // pixel per voxel. Rounding the origin keeps the stack crisp; the old code rounded the
+  // per-slice offset instead, which opened holes whenever spacing was below 1.
+  const bx = Math.round(artW / 2 + off * sa - cx) + cx;
+  const by = Math.round(artH / 2 - off * ca * sP - cy) + cy;
+  // A voxel is a box, not a plane. Its footprint has to include the depth one voxel
+  // spans along the stack, or edge-on angles draw 1px lines with holes between them.
+  const t = Math.min(1, S);
+  const ex = (Math.abs(ca) + Math.abs(sa) * t) * 0.5;
+  const ey = (sq + Math.abs(b) + Math.abs(ca) * sP * t) * 0.5;
   const minX = vol.minX[z], maxX = vol.maxX[z], minY = vol.minY[z], maxY = vol.maxY[z];
   if (maxX < 0) return;
-  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-  for (let c = 0; c < 4; c++){
-    const u = (c & 1 ? maxX + 1 : minX) - cx;
-    const vv = (c & 2 ? maxY + 1 : minY) - cy;
-    const ax = ox + u * a;
-    const ay = oy + vv * sq + u * b;
-    if (ax < x0) x0 = ax;
-    if (ax > x1) x1 = ax;
-    if (ay < y0) y0 = ay;
-    if (ay > y1) y1 = ay;
-  }
-  const ax0 = Math.max(0, Math.floor(x0)), ax1 = Math.min(artW - 1, Math.ceil(x1));
-  const ay0 = Math.max(0, Math.floor(y0)), ay1 = Math.min(artH - 1, Math.ceil(y1));
   const amb = env.amb, sunC = env.sun, sunI = env.sunI, lit = state.light;
-  for (let ay = ay0; ay <= ay1; ay++){
-    const dy = ay - oy;
-    const row = ay * artW;
-    for (let ax = ax0; ax <= ax1; ax++){
-      const u = (ax - ox) * invA;
-      const vv = (dy - u * b) * invSq;
-      const sx = Math.round(u + cx), sy = Math.round(vv + cy);
-      if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue;
+  for (let sy = minY; sy <= maxY; sy++){
+    const vv = sy + 0.5 - cy;
+    for (let sx = minX; sx <= maxX; sx++){
       const i = (z * h + sy) * w + sx;
       if (!vol.occ[i]) continue;
+      const u = sx + 0.5 - cx;
+      const axc = bx + u * ca, ayc = by + vv * sq + u * b;
+      const x0 = Math.max(0, Math.ceil(axc - ex - 0.5 - EPS));
+      const x1 = Math.min(artW - 1, Math.floor(axc + ex - 0.5 + EPS));
+      const y0 = Math.max(0, Math.ceil(ayc - ey - 0.5 - EPS));
+      const y1 = Math.min(artH - 1, Math.floor(ayc + ey - 0.5 + EPS));
+      if (x1 < x0 || y1 < y0) continue;
+      // Distance along the view axis: z*ca*sq is the slice order the painter pass used,
+      // the u/v terms settle voxels of one slice that land on the same pixel.
+      const far = off * ca * sq - u * sa * sq + vv * sP;
       const aof = vol.ao[i] / 255;
       const ambF = 0.45 + 0.55 * aof;
       let r, g, bl;
@@ -530,18 +523,25 @@ function drawSlice(px, z, ca, sa, env, L, S){
         const k = e / 255;
         const ek = 1 + k * 1.6;
         r *= ek; g *= ek; bl *= ek;
-        if (k > 0.3){
-          glow.r[row + ax] += vol.r[i] * k * 0.85;
-          glow.g[row + ax] += vol.g[i] * k * 0.85;
-          glow.b[row + ax] += vol.b[i] * k * 0.85;
+      }
+      const er = r > 255 ? 255 : r, eg = g > 255 ? 255 : g, eb = bl > 255 ? 255 : bl;
+      const glowK = e && e / 255 > 0.3 ? e / 255 * 0.85 : 0;
+      for (let ay = y0; ay <= y1; ay++){
+        const row = ay * artW;
+        for (let ax = x0; ax <= x1; ax++){
+          const p = row + ax;
+          if (far >= depth[p]) continue;
+          depth[p] = far;
+          const o = p * 4;
+          px[o] = er; px[o + 1] = eg; px[o + 2] = eb; px[o + 3] = 255;
+          solid[p] = 1;
+          if (glowK){
+            glow.r[p] += vol.r[i] * glowK;
+            glow.g[p] += vol.g[i] * glowK;
+            glow.b[p] += vol.b[i] * glowK;
+          }
         }
       }
-      const o = (row + ax) * 4;
-      px[o] = r > 255 ? 255 : r;
-      px[o + 1] = g > 255 ? 255 : g;
-      px[o + 2] = bl > 255 ? 255 : bl;
-      px[o + 3] = 255;
-      solid[row + ax] = 1;
     }
   }
 }
@@ -616,6 +616,7 @@ function walsyDrawFrame(){
   L.x /= m; L.y /= m; L.z /= m;
   background(px, env);
   solid.fill(0);
+  depth.fill(Infinity);
   glow.r.fill(0); glow.g.fill(0); glow.b.fill(0);
   groundPass(px, env, ca, sa, S);
   groundLine(px, env);

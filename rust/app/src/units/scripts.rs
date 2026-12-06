@@ -2192,6 +2192,11 @@ fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_u
         .flatten()
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.path().is_file())
+        // The report is written after this listing, so counting it here would
+        // either double-count a rerun's stale copy or quote its old size.
+        .filter(|entry| entry.file_name() != "autopipeline-report.md")
+        // The report is written after this listing, so its own size would be stale on a rerun.
+        .filter(|entry| entry.file_name() != "autopipeline-report.md")
         .map(|entry| {
             format!(
                 "{} ({} B)",

@@ -1341,6 +1341,31 @@ fn paint_stack(
     let (cosine, sine) = (radians.cos(), radians.sin());
     let mut canvas = Plane::new(canvas_h, canvas_w, 4);
 
+    let eps = 1e-6;
+    let half_w = w as f64 / 2.0;
+    let half_h = h as f64 / 2.0;
+    let ex = (cosine.abs() + sine.abs()) * 0.5;
+    // Half-open pixel boxes: neighbouring voxels tile the plane, so this paints every
+    // projected pixel once without fattening an axis-aligned slice. A box too thin to
+    // hold a pixel centre still paints the pixel under its centre, else edge-on slices
+    // would vanish.
+    let rect = |cx: f64, cy: f64, ey: f64| {
+        let x0 = (cx - ex - eps).ceil().max(0.0) as i64;
+        let x1 = ((cx + ex - eps).ceil() as i64 - 1).min(canvas_w as i64 - 1);
+        let y0 = (cy - ey - eps).ceil().max(0.0) as i64;
+        let y1 = ((cy + ey - eps).ceil() as i64 - 1).min(canvas_h as i64 - 1);
+        let mut out = (x0, x1, y0, y1);
+        if out.1 < out.0 {
+            out.0 = (cx.floor() as i64).clamp(0, canvas_w as i64 - 1);
+            out.1 = out.0;
+        }
+        if out.3 < out.2 {
+            out.2 = (cy.floor() as i64).clamp(0, canvas_h as i64 - 1);
+            out.3 = out.2;
+        }
+        out
+    };
+
     if shadow && squash != 0.0 {
         let mut footprint = vec![false; h * w];
         for z in 0..n {
@@ -1352,62 +1377,60 @@ fn paint_stack(
                 }
             }
         }
-        for py in 0..canvas_h {
-            for px in 0..canvas_w {
-                let dx = px as i64 - centre_x - 2;
-                let dy = (py as i64 - base_y - 3) as f64 / squash;
-                let sx = (dx as f64 * cosine + dy * sine + w as f64 / 2.0).floor() as i64;
-                let sy = (-dx as f64 * sine + dy * cosine + h as f64 / 2.0).floor() as i64;
-                if sx >= 0 && sx < w as i64 && sy >= 0 && sy < h as i64
-                    && footprint[sy as usize * w + sx as usize]
-                {
-                    canvas.paint(py, px, [186, 198, 212, 255]);
+        let ey = (cosine.abs() + sine.abs()) * squash * 0.5;
+        for sy in 0..h {
+            for sx in 0..w {
+                if !footprint[sy * w + sx] {
+                    continue;
+                }
+                let u = sx as f64 + 0.5 - half_w;
+                let v = sy as f64 + 0.5 - half_h;
+                let (x0, x1, y0, y1) = rect(
+                    centre_x as f64 + 2.0 + u * cosine - v * sine,
+                    base_y as f64 + 3.0 + (u * sine + v * cosine) * squash,
+                    ey,
+                );
+                for py in y0..=y1 {
+                    for px in x0..=x1 {
+                        canvas.paint(py as usize, px as usize, [186, 198, 212, 255]);
+                    }
                 }
             }
         }
     }
 
     let mut body = Plane::new(canvas_h, canvas_w, 4);
+    // Forward splat: every occupied voxel paints the pixel box it projects to. Inverse
+    // canvas->slice sampling skipped voxels once |cos| or |sin| shrank, which left holes
+    // and thin slabs near edge-on angles.
+    let ey = (cosine.abs() + sine.abs()) * squash.abs() * 0.5;
+    let mut best = vec![f64::NEG_INFINITY; canvas_h * canvas_w];
     for z in 0..n {
         // Project the layer offset continuously; round only at the final pixel.
         let rise = z as f64 * spacing;
-        if squash == 0.0 {
-            let py = round_even(base_y as f64 - rise).clamp(0, canvas_h as i64 - 1) as usize;
-            // Collapse every source pixel onto the horizontal screen axis, keeping
-            // the nearest-to-camera row per column. Camera depth is u*sine+v*cosine,
-            // so at cos<0 (angles 90..270) the near row is min sy, not max sy.
-            let mut best = vec![f64::NEG_INFINITY; canvas_w];
-            for sy in 0..h {
-                for sx in 0..w {
-                    let p = vol.at(z, sy, sx);
-                    if p[3] == 0 {
-                        continue;
-                    }
-                    let u = sx as f64 + 0.5 - w as f64 / 2.0;
-                    let v = sy as f64 + 0.5 - h as f64 / 2.0;
-                    let dx = u * cosine - v * sine;
-                    let px = centre_x + dx.floor() as i64;
-                    if px >= 0 && px < canvas_w as i64 {
-                        let depth = u * sine + v * cosine;
-                        if depth >= best[px as usize] {
-                            best[px as usize] = depth;
-                            body.paint(py, px as usize, p);
-                        }
-                    }
+        for sy in 0..h {
+            for sx in 0..w {
+                let p = vol.at(z, sy, sx);
+                if p[3] == 0 {
+                    continue;
                 }
-            }
-            continue;
-        }
-        for py in 0..canvas_h {
-            for px in 0..canvas_w {
-                let dx = px as i64 - centre_x;
-                let dy = ((py as i64 - base_y) as f64 + rise) / squash;
-                let sx = (dx as f64 * cosine + dy * sine + w as f64 / 2.0).floor() as i64;
-                let sy = (-dx as f64 * sine + dy * cosine + h as f64 / 2.0).floor() as i64;
-                if sx >= 0 && sx < w as i64 && sy >= 0 && sy < h as i64 {
-                    let p = vol.at(z, sy as usize, sx as usize);
-                    if p[3] > 0 {
-                        body.paint(py, px, p);
+                let u = sx as f64 + 0.5 - half_w;
+                let v = sy as f64 + 0.5 - half_h;
+                let (x0, x1, y0, y1) = rect(
+                    centre_x as f64 + u * cosine - v * sine,
+                    base_y as f64 + (u * sine + v * cosine) * squash - rise,
+                    ey,
+                );
+                // Later layers are nearer (painter order); inside one layer camera depth
+                // u*sine+v*cosine decides, so an edge-on slice keeps its front row.
+                let score = z as f64 * 1.0e6 + u * sine + v * cosine;
+                for py in y0..=y1 {
+                    for px in x0..=x1 {
+                        let k = py as usize * canvas_w + px as usize;
+                        if score > best[k] {
+                            best[k] = score;
+                            body.paint(py as usize, px as usize, p);
+                        }
                     }
                 }
             }
