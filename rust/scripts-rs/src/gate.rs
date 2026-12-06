@@ -86,10 +86,7 @@ pub fn key(root: &Path, chrome: &str) -> String {
 }
 
 pub fn cache_path(root: &Path) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "walsy-gate-{}.json",
-        root.to_string_lossy().replace(['/', '\\'], "_")
-    ))
+    root.join("env/walsy-gate-cache.json")
 }
 
 pub fn read(root: &Path, key: &str) -> Option<(String, String)> {
@@ -105,8 +102,12 @@ pub fn read(root: &Path, key: &str) -> Option<(String, String)> {
 
 pub fn write(root: &Path, key: &str, log: &str, controls: &str) {
     let value = serde_json::json!({ "key": key, "log": log, "controls": controls });
+    let path = cache_path(root);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     // A torn write is only a cache miss; it can never make a failing gate pass.
-    let _ = fs::write(cache_path(root), value.to_string());
+    let _ = fs::write(path, value.to_string());
 }
 
 #[cfg(test)]

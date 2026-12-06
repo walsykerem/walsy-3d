@@ -20,6 +20,7 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-inspect <png|mesh>       read a strip or mesh back as one JSON line
   walsy-cli --walsy-mesh <json|->            evaluate one mesh spec (stdin with -)
   walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
+  walsy-cli --walsy-coldstart <preset> --walsy-autorun <dir>
                                              carve + render + negative control + report
 
 Every long flag uses the --walsy- prefix. --walsy-gates runs the app tests
@@ -794,7 +795,7 @@ fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
         "--walsy-verify" => Ok(Mode::Verify),
         "--walsy-inspect" => Ok(Mode::Inspect),
         "--walsy-mesh" => Ok(Mode::Mesh),
-        "--walsy-pipeline" => Ok(Mode::Pipeline),
+        "--walsy-pipeline" | "--walsy-coldstart" => Ok(Mode::Pipeline),
         other => Err(format!("unknown mode: {other}; try --walsy-flags")),
     }
 }
@@ -920,6 +921,7 @@ mod tests {
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
+        assert!(matches!(mode_of(Some("--walsy-coldstart")), Ok(Mode::Pipeline)));
         assert!(matches!(mode_of(Some("--walsy-mesh")), Ok(Mode::Mesh)));
         assert!(matches!(mode_of(Some("--walsy-gbnf")), Ok(Mode::ShapeSpec)));
         assert!(matches!(mode_of(None), Ok(Mode::Flags)));
@@ -938,6 +940,7 @@ mod tests {
             "--walsy-gates",
             "--walsy-verify",
             "--walsy-pipeline",
+            "--walsy-coldstart",
             "--walsy-autorun",
             "--walsy-mesh",
             "--walsy-shape-spec",

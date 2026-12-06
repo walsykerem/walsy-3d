@@ -20,8 +20,9 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 | `--walsy-gates` | Run global tests + unit suites + lint check |
 | `--walsy-verify` | Run lint verify on a pinned, warm target |
 | `--walsy-pipeline <preset> --walsy-autorun <dir>` | Carve + render + negative control + report; report at `<dir>/autopipeline-report.md` |
+| `--walsy-coldstart` | Alias of `--walsy-pipeline`, the one-command cold-agent path |
 
-`--walsy-pipeline` requires `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
+`--walsy-pipeline` and its `--walsy-coldstart` alias require `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
 
 `--walsy-gates` runs one `cargo test --offline -q --manifest-path rust/app/Cargo.toml` over the 27 targets in `TESTS` (in `rust/cli/src/main.rs`; 26 `global_*` files plus the `global` harness) in a scoped thread, overlapping `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's unit tests (12 unit + 15 dispatch integration tests), `scripts-rs --lib`, `app`/`mcp`/`lint-skill --bins` unit suites, `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control), and `lint check`. `--walsy-pipeline` runs the 26-target `PIPELINE_TESTS` subset. The app thread is joined last, so `lint check` may finish first; an app failure still fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
 

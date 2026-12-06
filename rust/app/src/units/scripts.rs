@@ -2087,6 +2087,13 @@ fn lint_binary(root: &Path, override_path: Option<&OsStr>) -> Result<(PathBuf, b
         ));
     }
     let crate_dir = root.join("rust/lint-skill");
+    if let Some(exe) = std::env::current_exe().ok() {
+        if let Some(sibling) = exe.parent().map(|dir| dir.join("lint-skill")) {
+            if sibling.is_file() && lint_binary_fresh(&crate_dir, &sibling) {
+                return Ok((sibling, false));
+            }
+        }
+    }
     let binary = crate_dir.join("target/release/lint-skill");
     Ok((binary.clone(), !lint_binary_fresh(&crate_dir, &binary)))
 }

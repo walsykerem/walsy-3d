@@ -860,6 +860,32 @@ fn root_files(root: &Path, out: &mut Vec<PathBuf>, bad: &mut Vec<String>) {
     }
 }
 
+fn verify_binary_fresh(root: &Path, binary: &Path) -> bool {
+    let Ok(bin_mtime) = fs::metadata(binary).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let app = root.join("rust/app");
+    let mut sources = Vec::new();
+    newest_in(&app.join("src"), &mut sources);
+    newest_in(&app.join("."), &mut sources);
+    sources.push(app.join("Cargo.toml"));
+    newest_in(&root.join("rust/scripts-rs/src"), &mut sources);
+    sources.push(root.join("rust/scripts-rs/Cargo.toml"));
+    sources.push(root.join("rust/scripts-rs/Cargo.lock"));
+    newest_in(&root.join("rust/lint-skill"), &mut sources);
+    newest_in(&root.join("tests/global"), &mut sources);
+    newest_in(&root.join("references"), &mut sources);
+    sources.push(root.join("rust/scripts-rs/src/viewer.html"));
+    sources.push(root.join("SKILL.md"));
+    sources.push(root.join("examples/dancing-dog/sheet.png"));
+    sources
+        .iter()
+        .filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max()
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+        <= bin_mtime
+}
+
 fn verify(args: &[String]) -> i32 {
     let root = skill_dir();
     if let Some(bad) = args.iter().find(|a| a.as_str() != "--changed-only") {
@@ -876,38 +902,24 @@ fn verify(args: &[String]) -> i32 {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("walsy-verify-target"));
-    let binary = target.join("release/views_to_slices");
-
-    if changed_only && binary.exists() {
-        let Ok(bin_mtime) = fs::metadata(&binary).and_then(|m| m.modified()) else {
-            // fall through to build
-            return run_verify(&root, &manifest, &binary, &target);
-        };
-        let mut sources = Vec::new();
-        newest_in(&app.join("src"), &mut sources);
-        newest_in(&app.join("."), &mut sources);
-        sources.push(app.join("Cargo.toml"));
-        newest_in(&root.join("rust/scripts-rs/src"), &mut sources);
-        // `app` path-depends on `scripts-rs`, so its manifest changes the binary too.
-        sources.push(root.join("rust/scripts-rs/Cargo.toml"));
-        sources.push(root.join("rust/scripts-rs/Cargo.lock"));
-        newest_in(&root.join("rust/lint-skill"), &mut sources);
-        newest_in(&root.join("tests/global"), &mut sources);
-        newest_in(&root.join("references"), &mut sources);
-        sources.push(root.join("rust/scripts-rs/src/viewer.html"));
-        sources.push(root.join("SKILL.md"));
-        sources.push(root.join("examples/dancing-dog/sheet.png"));
-        let newest = sources
-            .iter()
-            .filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
-            .max()
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        if newest <= bin_mtime {
-            println!("VERIFY SKIP unchanged");
-            return 0;
-        }
+    let target_bin = target.join("release/views_to_slices");
+    if changed_only && target_bin.exists() && verify_binary_fresh(&root, &target_bin) {
+        println!("VERIFY SKIP unchanged");
+        return 0;
     }
-    run_verify(&root, &manifest, &binary, &target)
+    // Installed trees ship a sibling app binary; use it when it is not stale.
+    let shipped = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| dir.join("views_to_slices")))
+        .filter(|p| p.is_file() && verify_binary_fresh(&root, p));
+    let (binary, needs_build) = match shipped {
+        Some(path) => (path, false),
+        None => (target_bin, true),
+    };
+    if !needs_build {
+        println!("VERIFY build SKIP shipped binary");
+    }
+    run_verify(&root, &manifest, &binary, &target, needs_build)
 }
 
 fn newest_in(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -977,25 +989,33 @@ fn build_failure(code: Option<i32>, stderr: &str) -> String {
 const BUILD_LIMIT: Duration = Duration::from_secs(900);
 const CARVE_LIMIT: Duration = Duration::from_secs(300);
 
-fn run_verify(root: &Path, manifest: &Path, binary: &Path, target: &Path) -> i32 {
-    let mut build = Command::new("cargo");
-    build
-        .args(["build", "--offline", "--release", "--manifest-path"])
-        .arg(manifest)
-        .env("CARGO_TARGET_DIR", target);
-    match run_bounded(build, BUILD_LIMIT) {
-        Some((Some(status), _, _)) if status.success() => println!("VERIFY build OK"),
-        // The compiler's message is the diagnosis; the exit code alone is not.
-        Some((status, _, stderr)) => {
-            if status.is_none() {
-                println!("VERIFY FAIL build: timed out after {}s", BUILD_LIMIT.as_secs());
+fn run_verify(
+    root: &Path,
+    manifest: &Path,
+    binary: &Path,
+    target: &Path,
+    needs_build: bool,
+) -> i32 {
+    if needs_build {
+        let mut build = Command::new("cargo");
+        build
+            .args(["build", "--offline", "--release", "--manifest-path"])
+            .arg(manifest)
+            .env("CARGO_TARGET_DIR", target);
+        match run_bounded(build, BUILD_LIMIT) {
+            Some((Some(status), _, _)) if status.success() => println!("VERIFY build OK"),
+            // The compiler's message is the diagnosis; the exit code alone is not.
+            Some((status, _, stderr)) => {
+                if status.is_none() {
+                    println!("VERIFY FAIL build: timed out after {}s", BUILD_LIMIT.as_secs());
+                }
+                println!("{}", build_failure(status.and_then(|s| s.code()), &stderr));
+                return 1;
             }
-            println!("{}", build_failure(status.and_then(|s| s.code()), &stderr));
-            return 1;
-        }
-        None => {
-            println!("VERIFY FAIL build: could not start cargo");
-            return 1;
+            None => {
+                println!("VERIFY FAIL build: could not start cargo");
+                return 1;
+            }
         }
     }
     if !binary.exists() {
@@ -1674,5 +1694,21 @@ early exit; discount gate; cost visibility; trust results\n";
     #[test]
     fn unknown_verify_flag_fails_before_building() {
         assert_eq!(verify(&["--bogus".to_string()]), 1);
+    }
+
+    #[test]
+    fn verify_binary_fresh_tracks_source_mtime() {
+        let root = std::env::temp_dir().join(format!("walsy-verify-fresh-{}", std::process::id()));
+        let source = root.join("rust/app/src/lib.rs");
+        let binary = root.join("bin/views_to_slices");
+        fs::create_dir_all(source.parent().unwrap()).expect("mkdir source");
+        fs::create_dir_all(binary.parent().unwrap()).expect("mkdir binary");
+        fs::write(&source, "fn f() {}").expect("write source");
+        fs::write(&binary, "binary").expect("write binary");
+        assert!(verify_binary_fresh(&root, &binary));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(&source, "fn g() {}").expect("rewrite source");
+        assert!(!verify_binary_fresh(&root, &binary));
+        let _ = fs::remove_dir_all(&root);
     }
 }
