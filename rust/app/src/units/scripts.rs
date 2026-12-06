@@ -154,7 +154,6 @@ fn resolve_flag(word: &str) -> Result<&'static str, String> {
         return Err(format!("unrecognized arguments: {word}"));
     }
     match matches.as_slice() {
-        [] => Err(format!("ambiguous option: {word} could match --walsy-*")),
         [only] => Ok(only),
         _ => Err(format!(
             "ambiguous option: {word} could match {}",
@@ -1721,6 +1720,14 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32, hd: bool) -
             output.status
         ));
     }
+    let (want_w, want_h) = if hd { (1440, 1080) } else { (720, 540) };
+    let (got_w, got_h) = png_dims(&shot.to_string_lossy())
+        .ok_or_else(|| format!("chrome angle {angle}: unreadable PNG header in {}", shot.display()))?;
+    if (got_w, got_h) != (want_w, want_h) {
+        return Err(format!(
+            "chrome angle {angle}: rendered {got_w}x{got_h}, requested {want_w}x{want_h}"
+        ));
+    }
     let expected_ready = format!("data-walsy-ready=\"{}\"", ((angle % 360) + 360) % 360);
     let expected_render = "data-walsy-render=\"ok\"";
     let dom_text = String::from_utf8_lossy(&output.stdout);
@@ -1729,7 +1736,8 @@ fn render_angle(viewer: &Path, dir: &Path, preset: &str, angle: i32, hd: bool) -
             "chrome angle {angle}: viewer not ready/rendered ({expected_ready}, {expected_render})"
         ));
     }
-    Ok((command, shot.display().to_string(), elapsed_us))
+    // Output size is the HD contract, so measure the file instead of trusting the flag.
+    Ok((command, format!("{} ({}x{})", shot.display(), got_w, got_h), elapsed_us))
 }
 
 fn payload_keys(html: &str) -> Result<Vec<String>, String> {
@@ -2178,6 +2186,26 @@ fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_u
         "\nToplam: {total_us} µs/run ({:.3} runs/s). ← bare wall-clock değil; normalize birim µs/run, µs/view, µs/check, µs/test-binary.\n",
         1_000_000.0 / total_us.max(1) as f64
     ));
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .map(|entry| {
+            format!(
+                "{} ({} B)",
+                entry.file_name().to_string_lossy(),
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            )
+        })
+        .collect();
+    names.sort();
+    md.push_str(&format!(
+        "\nartifacts ({} files in dir, this report included): {}\n",
+        names.len() + 1,
+        names.join(", ")
+    ));
     let path = dir.join("autopipeline-report.md");
     fs::write(&path, md).map_err(|e| format!("cannot write report: {e}"))?;
     Ok(path.display().to_string())
@@ -2218,25 +2246,41 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
 
     // Distinct pid+angle browser profiles; both renders exercise the same DOM gates.
     let dir_ref = dir.as_path();
-    let rendered: Vec<(i32, Result<(String, String, u128), String>, u128)> =
-        std::thread::scope(|scope| {
-            [20, 115]
-                .map(|angle| {
-                    scope.spawn(move || {
-                        let started = Instant::now();
-                        let result = render_angle(viewer, dir_ref, preset, angle, o.hd);
-                        (angle, result, started.elapsed().as_micros())
-                    })
-                })
+    // Lint spends its time waiting on its own Chrome shots, so it overlaps the angle
+    // renders instead of following them; rows still report in pipeline order.
+    let (rendered, linted): (
+        Vec<(i32, Result<(String, String, u128), String>, u128)>,
+        Vec<(&str, Result<(String, u128), String>, usize, u128)>,
+    ) = std::thread::scope(|scope| {
+        let lint = scope.spawn(move || {
+            ["check", "verify"]
                 .into_iter()
-                .zip([20, 115])
-                .map(|(handle, angle)| {
-                    handle.join().unwrap_or_else(|_| {
-                        (angle, Err("render thread panicked".into()), 0)
-                    })
+                .map(|mode| {
+                    let started = Instant::now();
+                    let mut spawns = 0usize;
+                    let result = lint_gate(dir_ref, mode, &mut spawns);
+                    (mode, result, spawns, started.elapsed().as_micros())
                 })
                 .collect()
         });
+        let rendered = [20, 115]
+            .map(|angle| {
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let result = render_angle(viewer, dir_ref, preset, angle, o.hd);
+                    (angle, result, started.elapsed().as_micros())
+                })
+            })
+            .into_iter()
+            .zip([20, 115])
+            .map(|(handle, angle)| {
+                handle.join().unwrap_or_else(|_| {
+                    (angle, Err("render thread panicked".into()), 0)
+                })
+            })
+            .collect();
+        (rendered, lint.join().unwrap_or_default())
+    });
     for (angle, result, started_us) in rendered {
         match result {
             Ok((cmd, evidence, us)) => rows.push(PipelineRow {
@@ -2325,27 +2369,12 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         }
     }
 
-    for mode in ["check", "verify"] {
-        let started = Instant::now();
+    for (mode, result, spawns, started_us) in linted {
         let step = if mode == "check" { "lint check" } else { "lint verify" };
         let command = format!(
             "rust/lint-skill/target/release/lint-skill {mode} (rebuilds via cargo only when stale)"
         );
-        if !errors.is_empty() {
-            rows.push(PipelineRow {
-                step,
-                command,
-                elapsed_us: 0,
-                unit: "µs/check".into(),
-                evidence: "skipped: an earlier step failed".into(),
-                status: "SKIPPED",
-                spawns: 0,
-                entry: "lint_gate",
-            });
-            continue;
-        }
-        let mut spawns = 0usize;
-        match lint_gate(&dir, mode, &mut spawns) {
+        match result {
             Ok((evidence, us)) => rows.push(PipelineRow {
                 step,
                 command,
@@ -2360,7 +2389,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
                 rows.push(PipelineRow {
                     step,
                     command,
-                    elapsed_us: started.elapsed().as_micros(),
+                    elapsed_us: started_us,
                     spawns,
                     entry: "lint_gate",
                     unit: "µs/check".into(),
@@ -2740,6 +2769,24 @@ mod tests {
         let args = raw(&["--walsy-autopipeline", "pear", "--walsy-autorun", "out"]);
         let refs: Vec<&OsString> = args.iter().collect();
         assert!(!parse(&refs).unwrap().unwrap().hd);
+    }
+
+    #[test]
+    fn png_dims_reads_ihdr_and_rejects_non_png() {
+        let dir = std::env::temp_dir().join(format!("walsy-png-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("good.png");
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&1440u32.to_be_bytes());
+        bytes.extend_from_slice(&1080u32.to_be_bytes());
+        fs::write(&good, &bytes).unwrap();
+        assert_eq!(png_dims(&good.to_string_lossy()), Some((1440, 1080)));
+        let bad = dir.join("bad.png");
+        fs::write(&bad, b"not a png at all").unwrap();
+        assert_eq!(png_dims(&bad.to_string_lossy()), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

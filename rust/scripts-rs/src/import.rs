@@ -68,7 +68,9 @@ fn obj_index(token: &str, len: usize) -> Result<u32, String> {
     let resolved = if value > 0 {
         value - 1
     } else {
-        len as i64 + value
+        (len as i64)
+            .checked_add(value)
+            .ok_or_else(|| format!("index {value} out of range"))?
     };
     if resolved < 0 || resolved >= len as i64 {
         return Err(format!("index {value} out of range"));
@@ -308,6 +310,12 @@ fn glb_indices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obj_index_rejects_i64_min_without_overflow() {
+        assert!(obj_index("-9223372036854775808", 8).is_err());
+        assert_eq!(obj_index("-1", 8).unwrap(), 7);
+    }
 
     #[test]
     fn obj_faces_accept_slashes_and_negative_indices() {
