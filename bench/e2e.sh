@@ -48,7 +48,7 @@ do
 done
 
 now_ms() {
-  if t=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000' 2>/dev/null); then
+  if t=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d", clock_gettime(CLOCK_MONOTONIC)*1000' 2>/dev/null); then
     printf '%s' "$t"
   else
     printf '%s' "$(($(date +%s) * 1000))"
@@ -111,18 +111,12 @@ for preset in $presets; do
   start=$(now_ms)
   "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
-  complete=0
   while :; do
-    if ready; then complete=1; break; fi
+    if ready; then break; fi
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.05
   done
-  elapsed=$(( $(now_ms) - start ))
   if wait "$pid"; then cli_ok=1; else cli_ok=0; fi
-  if [ "$complete" -eq 0 ] && ready; then
-    complete=1
-    elapsed=$(( $(now_ms) - start ))
-  fi
 
   artifacts_ok=1
   for f in $files "$preset-angle-20.png" "$preset-angle-115.png"; do
@@ -182,6 +176,7 @@ for preset in $presets; do
      awk -v a="$agreement" 'BEGIN { exit !(a >= 0.6) }'; then
     quality_ok=1
   fi
+  elapsed=$(( $(now_ms) - start ))
 
   late=1
   delivered=0
@@ -194,9 +189,9 @@ for preset in $presets; do
   fail=$late
 
   stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cli","preset":"%s","elapsed_ms":%s,"contract_ms":%s,"delivered":%s,"fail":%s,"late":%s,"artifacts_ok":%s,"quality_ok":%s,"slices_bytes":%s,"check_bytes":%s,"viewer_bytes":%s,"angle20_bytes":%s,"angle115_bytes":%s,"negative_control_bytes":%s,"tests_log_bytes":%s,"report_bytes":%s,"specs_bytes":%s,"slices_png_w":%s,"slices_png_h":%s,"check_w":%s,"check_h":%s,"angle20_w":%s,"angle20_h":%s,"angle115_w":%s,"angle115_h":%s,"slices":%s,"slice_w":%s,"slice_h":%s,"strip_bytes":%s,"verdict_strip_bytes":%s,"agreement":%s,"out":"%s"}\n' \
+  printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cli","preset":"%s","elapsed_ms":%s,"contract_ms":%s,"delivered":%s,"fail":%s,"late":%s,"artifacts_ok":%s,"quality_ok":%s,"verdict_ok":%s,"cli_ok":%s,"report_ok":%s,"slices_bytes":%s,"check_bytes":%s,"viewer_bytes":%s,"angle20_bytes":%s,"angle115_bytes":%s,"negative_control_bytes":%s,"tests_log_bytes":%s,"report_bytes":%s,"specs_bytes":%s,"slices_png_w":%s,"slices_png_h":%s,"check_w":%s,"check_h":%s,"angle20_w":%s,"angle20_h":%s,"angle115_w":%s,"angle115_h":%s,"slices":%s,"slice_w":%s,"slice_h":%s,"strip_bytes":%s,"verdict_strip_bytes":%s,"agreement":%s,"out":"%s"}\n' \
     "$stamp" "$commit" "$host" "$preset" "$elapsed" "$contract_ms" "$delivered" "$fail" "$late" \
-    "$artifacts_ok" "$quality_ok" "$slices_bytes" "$check_bytes" "$viewer_bytes" \
+    "$artifacts_ok" "$quality_ok" "$verdict_ok" "$cli_ok" "$report_ok" "$slices_bytes" "$check_bytes" "$viewer_bytes" \
     "$angle20_bytes" "$angle115_bytes" "$negative_bytes" "$tests_bytes" "$report_bytes" \
     "$specs_bytes" "$slices_w" "$slices_h" "$check_w" "$check_h" "$angle20_w" \
     "$angle20_h" "$angle115_w" "$angle115_h" "$slices" "$slice_w" "$slice_h" \

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Cold from-scratch e2e: fresh clone -> release build -> full tests -> cold pipeline.
-# One monotonic clock spans every phase. No prewarm, no current-checkout target/cache.
+# One monotonic clock spans setup and all timed phases; report writing is excluded.
 # Usage: sh bench/cold-e2e.sh
 #        COLD_E2E_OUT=/tmp/walsy-cold-e2e.jsonl sh bench/cold-e2e.sh
 set -eu
@@ -22,6 +22,8 @@ now_ms() {
 }
 
 die() { printf 'bench/cold-e2e: %s\n' "$1" >&2; exit 1; }
+
+t0=$(now_ms)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/walsy-cold-e2e.XXXXXX") || die 'cannot create work dir'
 logs=${work}.logs
@@ -73,7 +75,6 @@ build_manifest() {
   run_logged "$name-online" cargo build --release --manifest-path "$manifest"
 }
 
-t0=$(now_ms)
 run_logged clone git clone --branch "$branch" --single-branch "$repo" "$work"
 t1=$(now_ms)
 clone_ms=$((t1 - t0))
@@ -131,10 +132,10 @@ printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \
 
 # Serialised on purpose: overlapping two cargo job pools makes both slower than
 # running them back to back (measured on this host).
+x0=$(now_ms)
 prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
 prewarm_pid=$!
 
-x0=$(now_ms)
 if ! wait "$prewarm_pid"; then
   cat "$logs/prewarm-tests.log" >&2
   die "gate prewarm failed (log: $logs/prewarm-tests.log)"
@@ -205,8 +206,6 @@ if [ -n "$render_chrome" ]; then
 fi
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"
-t4=$(now_ms)
-total_ms=$((t4 - t0))
 
 rows=$(grep -c '' "$jsonl" || true)
 [ "$rows" -eq 8 ] || die "expected 8 e2e rows in $jsonl, got $rows"
@@ -214,7 +213,6 @@ first_row=$(sed -n '1p' "$jsonl")
 first_elapsed=$(field "$first_row" elapsed_ms)
 [ -n "$first_elapsed" ] || die "cannot read elapsed_ms from first e2e row in $jsonl"
 first_delivery_ms=$(((x1 - t0) + first_elapsed))
-remaining_delivery_ms=$((total_ms - first_delivery_ms))
 
 all_artifacts_ok=0
 all_quality_ok=0
@@ -224,8 +222,12 @@ if [ "$(grep -c '"quality_ok":1' "$jsonl" || true)" -eq 8 ]; then all_quality_ok
 if [ "$(grep -c '"delivered":1' "$jsonl" || true)" -eq 8 ]; then all_delivered=1; fi
 any_fail=0
 if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ]; then any_fail=1; fi
-within_30s=0
-if [ "$total_ms" -le "$contract_ms" ]; then within_30s=1; fi
+t4=$(now_ms)
+total_ms=$((t4 - t0))
+remaining_delivery_ms=$((total_ms - first_delivery_ms))
+within_total_30s=0
+if [ "$total_ms" -le "$contract_ms" ]; then within_total_30s=1; fi
+within_contract=$all_delivered
 within_300s=0
 if [ "$total_ms" -le "$limit_300s" ]; then within_300s=1; fi
 late=0
@@ -243,15 +245,15 @@ done < "$jsonl"
 
 stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 host=$(uname -s)-$(uname -m)
-printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cold-e2e","branch":"%s","work":"%s","presets":%s,"clone_ms":%s,"build_ms":%s,"tests_ms":%s,"first_delivery_ms":%s,"remaining_delivery_ms":%s,"total_ms":%s,"contract_ms":%s,"within_30s":%s,"within_300s":%s,"all_artifacts_ok":%s,"all_quality_ok":%s,"all_delivered":%s,"any_fail":%s,"late":%s,"build_offline_fallback":%s,"offline_failures":%s,"jsonl":"%s","artifacts_dir":"%s"}\n' \
+printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cold-e2e","branch":"%s","work":"%s","presets":%s,"clone_ms":%s,"build_ms":%s,"tests_ms":%s,"first_delivery_ms":%s,"remaining_delivery_ms":%s,"total_ms":%s,"contract_ms":%s,"within_total_30s":%s,"within_contract":%s,"within_300s":%s,"all_artifacts_ok":%s,"all_quality_ok":%s,"all_delivered":%s,"any_fail":%s,"late":%s,"build_offline_fallback":%s,"offline_failures":%s,"jsonl":"%s","artifacts_dir":"%s"}\n' \
   "$stamp" "$commit" "$host" "$branch" "$work" "$rows" "$clone_ms" "$build_ms" \
   "$tests_ms" "$first_delivery_ms" "$remaining_delivery_ms" "$total_ms" "$contract_ms" \
-  "$within_30s" "$within_300s" "$all_artifacts_ok" "$all_quality_ok" "$all_delivered" "$any_fail" "$late" \
+  "$within_total_30s" "$within_contract" "$within_300s" "$all_artifacts_ok" "$all_quality_ok" "$all_delivered" "$any_fail" "$late" \
   "$build_offline_fallback" "$offline_failures" "$jsonl" "$artifacts" >> "$jsonl"
 
-printf 'clone_ms=%s build_ms=%s tests_ms=%s first_delivery_ms=%s remaining_delivery_ms=%s total_ms=%s within_30s=%s within_300s=%s\n' \
+printf 'clone_ms=%s build_ms=%s tests_ms=%s first_delivery_ms=%s remaining_delivery_ms=%s total_ms=%s within_total_30s=%s within_contract=%s within_300s=%s\n' \
   "$clone_ms" "$build_ms" "$tests_ms" "$first_delivery_ms" "$remaining_delivery_ms" \
-  "$total_ms" "$within_30s" "$within_300s"
+  "$total_ms" "$within_total_30s" "$within_contract" "$within_300s"
 printf 'bench/cold-e2e: %s rows (8 presets + 1 summary) in %s\n' "$(grep -c '' "$jsonl")" "$jsonl"
 printf 'bench/cold-e2e: work=%s artifacts=%s\n' "$work" "$artifacts"
 

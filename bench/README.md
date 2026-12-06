@@ -81,9 +81,11 @@ more than one slice, positive slice size and agreement >= 0.6.
 
 `delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
 otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
-with a whole-second `date` fallback. `strip_bytes` is the measured size of
+monotonic with a whole-second `date` fallback and includes verdict/validation.
+`strip_bytes` is the measured size of
 `slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
-`*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels.
+`*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels;
+`verdict_ok`, `cli_ok`, `report_ok` expose the quality inputs.
 
 Self-check: `sh -n bench/e2e.sh`, then after a run
 `perl -MJSON::PP -e 'decode_json($_) while <>' bench/e2e-results.jsonl`.
@@ -134,7 +136,8 @@ suites in parallel.
 | `first_delivery_ms` | int | from run start to first preset's artifact-ready `elapsed_ms` |
 | `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`, including remaining presets and wrapper overhead |
 | `total_ms` | int | whole run, one monotonic clock |
-| `within_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
+| `within_total_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
+| `within_contract` | int | 1 when all 8 e2e rows report `delivered:1` (per-preset 30 s gate) |
 | `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 8 e2e rows agree |
 | `all_delivered` | int | 1 only when all 8 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
 | `any_fail` | int | 1 only on artifact/quality failure; a cold run over 30 s does not set it |
@@ -143,9 +146,9 @@ suites in parallel.
 | `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
 
 The eight rows before the summary keep the `bench/e2e.sh` schema above; their
-`elapsed_ms` is pipeline-only. `within_30s` therefore answers a different
-question from `e2e.sh` `delivered`, which is 30 s pipeline-only. A cold run can
-have `within_30s:0`, `all_delivered:0` and `any_fail:0` when every preset still
-passes artifact and quality checks but exceeds the warm contract. The script
+`elapsed_ms` includes verdict and validation. `within_total_30s` therefore answers a different
+question from `e2e.sh` `delivered`, which is 30 s per-preset. A cold run can
+have `within_total_30s:0`, `within_contract:1`, `all_delivered:1` and `any_fail:0` when every preset still
+passes artifact and quality checks but the whole run exceeds 30 s. The script
 exits 1 only for artifact/quality failures, not for `total_ms` over 30 s.
 
