@@ -165,3 +165,13 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 
 
 
+
+## Strict8 scripts-split A/B (rejected, no push)
+
+- Candidate `d0318a4` split the scripts-rs integration gate arm into A `sim_mesh_properties, sim_io_volume`, B `sim_geometry_laws, engine_helpers`, C the six remaining targets. Base `b638b27`. Eight alternating full cold pairs, 16 valid runs; `run-ab-8.sh`, `results.tsv` and logs `1-cand.log`…`16-base.log` in `/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T/opencode/angle-fix/scripts-split-ab/`.
+- All valid runs: `rc=0`, 14 PASS / 0 FAIL, 5/5 delivered / quality / artifacts, `1440x1080` both angles, orange agreement `0.978`, core artifact SHA parity. Paired total gains `+1.86%, -0.72%, +4.25%, +1.72%, -3.09%, +3.27%, +2.41%, -2.10%, -0.85%, +0.91%, +1.56%, -1.64%, +1.70%, -2.70%, +3.33%, -2.53%`. Only 2/16 pairs reached 3%; median `+0.44%` (slower). Reject; no source push.
+
+## Render-only Chrome override audit (no push without A/B)
+
+- Read-only subagent `ses_dadd4d4e1ffeg53DkR0vMO1952`: `WALSY_RENDER_CHROME` is read only in `render_angle` and isolated from lint verify, gesture harnesses, negative control and gate cache; `WALSY_CHROME` unchanged globally.
+- Findings: MEDIUM override is not gated on `hd`; LOW `llms.txt:123` omits the variable; LOW report command text changes by design. Required evidence before adoption: 12 full cold runs / 6 alternating pairs pinning full Chrome vs headless shell through `WALSY_E2E_RENDER_CHROME`, all quality/contract gates and core SHA parity, with every valid paired total <= -3% and median <= -3%.
