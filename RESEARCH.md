@@ -42,3 +42,9 @@ Baseline at research time: `b571cce` → `clone 1229 ms, build 17742 ms, prewarm
 - https://github.com/garris/BackstopJS, https://github.com/reg-viz/reg-suit — visual-regression workflows; current two-angle negative control + agreement gate covers the contract.
 
 Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinned Chrome for Testing, pixelmatch/odiff for visual regression. None adopted in this tour without a full-e2e A/B proof.
+
+## Post-tour measurement note
+
+- #41/#42 on `bdef9ef` and #44 on `8fdb7ee` showed build ~27-31 s, prewarm ~31 s and gates ~31-33 s, vs #40 build 17.7 s, prewarm 15.4 s and gates 20.8 s. #43 control on the old best commit `b571cce` under the same host load was also slow (`total_ms=101479`), so the change is environmental (host contention/thermal state), not a code regression. Best honest baseline remains #40 `55227 ms`.
+- Rejected capping `chrome_run` teardown grace (`rust/app/src/units/scripts.rs:1628-1633`): angle renders complete in ~1.0 s and `recv_timeout` returns on data, so the proposed cap saves ~0 ms and only risks truncated DOM output.
+- A fresh System One score gate returned confidence `0.1207` (< `0.8`) and is not a verdict. The three recorded near-limit approvals from the `b571cce` tour remain the governing evidence.
