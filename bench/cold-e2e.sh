@@ -95,6 +95,9 @@ export CARGO_PROFILE_DEV_DEBUG=0
 # ~63 s to ~17 s with identical slice dimensions and agreement values.
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# opt-level=1 cut 12 paired cold runs by 6048–12311 ms (median -10280.5 ms)
+# with byte-identical core artifacts and no quality or gate regression.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 
 prewarm_tests() {
   export CARGO_TARGET_DIR="$target"
