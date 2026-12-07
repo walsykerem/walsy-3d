@@ -173,8 +173,13 @@ cli=$target/release/walsy-cli
 # rust/cli reads WALSY_CLI as its app-helper override, so the CLI launched by
 # e2e.sh must drop the variable before its nested autopipeline call. e2e.sh also
 # treats WALSY_CLI as the app, so the wrapper forwards --walsy-compose to the
-# built views_to_slices and every other mode to the built CLI.
-cp "$cli" "$cli.real" || die "cannot preserve $cli"
+# built views_to_slices and every other mode to the built CLI. The wrapper must
+# live outside CARGO_TARGET_DIR because prewarm cargo rewrites the target CLI.
+wrap=$work/cli-wrap
+mkdir -p "$wrap" || die "cannot create $wrap"
+cp "$cli" "$wrap/walsy-cli.real" || die "cannot preserve $cli"
+cp "$target/release/views_to_slices" "$wrap/views_to_slices" || die "cannot preserve views_to_slices"
+cli=$wrap/walsy-cli
 printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
 chmod 755 "$cli" || die "cannot make $cli executable"
 # Viewer angle screenshots may use the smaller Playwright headless shell; the

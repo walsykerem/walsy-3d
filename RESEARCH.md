@@ -175,3 +175,11 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 
 - Read-only subagent `ses_dadd4d4e1ffeg53DkR0vMO1952`: `WALSY_RENDER_CHROME` is read only in `render_angle` and isolated from lint verify, gesture harnesses, negative control and gate cache; `WALSY_CHROME` unchanged globally.
 - Findings: MEDIUM override is not gated on `hd`; LOW `llms.txt:123` omits the variable; LOW report command text changes by design. Required evidence before adoption: 12 full cold runs / 6 alternating pairs pinning full Chrome vs headless shell through `WALSY_E2E_RENDER_CHROME`, all quality/contract gates and core SHA parity, with every valid paired total <= -3% and median <= -3%.
+- A/B attempt in `angle-fix/render-chrome-ab/results.tsv` was inconclusive: only candidate runs 2/7/10 had `rc=0` (totals `101345/116895/110031 ms`), every base run had `rc=1`. No valid alternating pairs, no push.
+
+## Cold-e2e wrapper relocation (harness fix, pushed)
+
+- Root cause: `bench/cold-e2e.sh` copied `walsy-cli` into `CARGO_TARGET_DIR` and wrapped it there; prewarm cargo can rewrite that release binary before the first preset, replacing the `--walsy-compose` shim with the real CLI and producing empty verdicts/quality under load.
+- Fix: `wrap=$work/cli-wrap`; copy `walsy-cli.real` and `views_to_slices` there, then point `cli` at `$wrap/walsy-cli`. Generated wrapper still uses `${0%/*}`; `%%` in the `printf` format is required to emit `%` and must not be changed in the generated script.
+- #57 full cold e2e after the fix: `rc=0`, 5/5 delivered / quality, both angles `1440x1080`, gates `14 PASS / 0 FAIL`. Per preset totals/visual ms: apple `8450/4921`, banana `3464/759`, grape `2561/768`, koltuk `757/530`, orange `1127/894`. `tests_log_bytes=44` in JSONL is stale metadata; copied `tests.log` contains the full gate log.
+- Focused System One push gate `93f2a443-218d-4a48-b4f0-4c14233bd3c2` returned `go 0.9820291424948797`. No product source change, no new dependency, no quality risk.
