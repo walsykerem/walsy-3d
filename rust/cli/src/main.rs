@@ -581,7 +581,6 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
             run("global test", cmd)
         });
         let units: Vec<_> = [
-            ("rust/scripts-rs/Cargo.toml", "--lib", "scripts-rs unit tests"),
             ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
             ("rust/app/Cargo.toml", "--bins", "app unit tests"),
             ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
