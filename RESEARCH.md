@@ -156,4 +156,12 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Three tested levers remain rejected: `gate-handoff` (median `+6941 ms`), `app-threads` (median `+664.5 ms`, 3/6 faster), `cgu32` (median `-10.47%`, 2/6 faster). No remaining safe build/link/scheduling lever has a measured ≥3% consistent full-cold gain.
 - Keep max-HD quality, honest full cold e2e and `<30 s` first visual unchanged; restart optimization only with a measured lever and a clean paired A/B.
 
+## Nice-prewarm tour (rejected; local candidate unpushed)
+
+- Focused System One implement gate `0.905851648357952` approved testing `renice -n 10 -p $$` plus `CARGO_BUILD_JOBS=4` inside `bench/cold-e2e.sh` prewarm. Grepika hard gate on the candidate worktree: 91 files / `310370` trigrams; `bench/cold-e2e.sh:99-125` confirmed the exact patch. Local candidate `de4b4a2` on branch `nice-cand`; base `1c648a1` on branch `nice-base`.
+- Six alternating full cold runs in `/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T/opencode/angle-fix/nice-prewarm/` (`results.tsv`, `1-cand.jsonl` … `6-base.jsonl`). Runs 2 (base) and 4 (candidate) had `rc=1`, discarded symmetrically; only two valid pairs remain. Candidate totals `104571,126043 ms` (median `115307`); base totals `140562,110083 ms` (median `125322`). Paired cand−base total deltas `-35991,+15960 ms`: sign disagrees, so no consistent gain.
+- Valid first visual cand `28766,38011 ms` (median `33388`) vs base `29659,27237 ms` (median `28448`): candidate median `4940 ms` slower and candidate run 5 breached `<30 s`. Host noise was large (`build_ms 23402–34938`, `prewarm_ms 36886–62024`), exceeding any plausible win. All valid runs kept artifact/quality parity where `rc=0`.
+- Focused System One decision gate `76700258-273a-48fb-b721-efe6a888338f` returned `reject 0.9851939718222549`. Persistent `CARGO_TARGET_DIR`/artifact caches were separately rejected by focused System One `0.987992808406857` as dishonest for a cold e2e. No source push; `fix12` stays at `1c648a1`.
+
+
 
