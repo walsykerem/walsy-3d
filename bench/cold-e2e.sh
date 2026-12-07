@@ -208,7 +208,7 @@ fi
 prewarm_ms=$(( $(now_ms) - x0 ))
 printf 'prewarm_ms=%s\n' "$prewarm_ms"
 gate_start=$(now_ms)
-run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
+run_logged tests-gates "$native_cli" --walsy-gates
 x1=$(now_ms)
 tests_ms=$((x1 - gate_start))
 # The deferred per-preset tests.log placeholders now hold the real gate log.
@@ -224,11 +224,15 @@ first_row=$(sed -n '1p' "$jsonl")
 first_elapsed=$(field "$first_row" elapsed_ms)
 [ -n "$first_elapsed" ] || die "cannot read elapsed_ms from first e2e row in $jsonl"
 first_visual=$(field "$first_row" visual_ms)
-[ -n "$first_visual" ] || first_visual=$first_elapsed
 # Cold-start-to-visual ends when the first angle PNG is valid, before report/lint/gates.
-first_delivery_ms=$(((e2e_start - t0) + first_visual))
+# An unobserved visual (null in e2e.sh) has no delivery time and misses the contract.
 visual_within_30s=0
-if [ "$first_delivery_ms" -le "$contract_ms" ]; then visual_within_30s=1; fi
+if [ -n "$first_visual" ]; then
+  first_delivery_ms=$(((e2e_start - t0) + first_visual))
+  if [ "$first_delivery_ms" -le "$contract_ms" ]; then visual_within_30s=1; fi
+else
+  first_delivery_ms=null
+fi
 
 all_artifacts_ok=0
 all_quality_ok=0
@@ -240,7 +244,8 @@ any_fail=0
 if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ]; then any_fail=1; fi
 t4=$(now_ms)
 total_ms=$((t4 - t0))
-remaining_delivery_ms=$((total_ms - first_delivery_ms))
+remaining_delivery_ms=null
+if [ "$first_delivery_ms" != null ]; then remaining_delivery_ms=$((total_ms - first_delivery_ms)); fi
 within_total_30s=0
 if [ "$total_ms" -le "$contract_ms" ]; then within_total_30s=1; fi
 within_contract=$all_delivered
@@ -275,6 +280,14 @@ printf 'bench/cold-e2e: work=%s artifacts=%s\n' "$work" "$artifacts"
 
 if [ "$any_fail" -ne 0 ]; then
   grep -E '"tool":"walsy-cli".*("artifacts_ok":0|"quality_ok":0)' "$jsonl" | while IFS= read -r row; do
+    p=$(sfield "$row" preset)
+    out=$(sfield "$row" out)
+    printf 'bench/cold-e2e: FAILED COMMAND: %s --walsy-pipeline %s --walsy-autorun %s\n' "$cli" "$p" "$out" >&2
+    cat "$out/pipeline.log" >&2
+  done || true
+  die "artifact/quality checks failed; see $jsonl"
+fi
+
     p=$(sfield "$row" preset)
     out=$(sfield "$row" out)
     printf 'bench/cold-e2e: FAILED COMMAND: %s --walsy-pipeline %s --walsy-autorun %s\n' "$cli" "$p" "$out" >&2
