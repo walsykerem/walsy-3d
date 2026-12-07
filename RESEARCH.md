@@ -183,3 +183,12 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Fix: `wrap=$work/cli-wrap`; copy `walsy-cli.real` and `views_to_slices` there, then point `cli` at `$wrap/walsy-cli`. Generated wrapper still uses `${0%/*}`; `%%` in the `printf` format is required to emit `%` and must not be changed in the generated script.
 - #57 full cold e2e after the fix: `rc=0`, 5/5 delivered / quality, both angles `1440x1080`, gates `14 PASS / 0 FAIL`. Per preset totals/visual ms: apple `8450/4921`, banana `3464/759`, grape `2561/768`, koltuk `757/530`, orange `1127/894`. `tests_log_bytes=44` in JSONL is stale metadata; copied `tests.log` contains the full gate log.
 - Focused System One push gate `93f2a443-218d-4a48-b4f0-4c14233bd3c2` returned `go 0.9820291424948797`. No product source change, no new dependency, no quality risk.
+
+## Render-only Chrome A/B (inconclusive, no push)
+
+- `angle-fix/render-chrome-ab/results.tsv`: 12 runs / 6 alternating pairs pinning full Chrome (B) vs headless shell (C) through `WALSY_E2E_RENDER_CHROME`. Only C runs 2/7/10 had `rc=0` (`101345/116895/110031 ms`); every B run and the other C runs had `rc=1`. No valid alternating pair, no core SHA comparison, no push.
+
+## Gate DOM virtual-time budget (keep 1500, reject 1000)
+
+- Read-only subagent `ses_dad879aebffe6ArYAIDPNYAenZ`: both `4000` sites are DOM-only (`rust/app/tests/global_t05_zoom_anchor.rs:65`, `rust/cli/src/main.rs:398`); renderer quality budget stays `1500` at `rust/app/src/units/scripts.rs:1673,1692`. No test pins `4000`.
+- `1000` leaves only ~850 ms virtual slack after the iframe's 150 ms result timer; t05 has no retry on a non-empty `pending` dump and CLI A6 has no retry at all. MEDIUM flake risk for `1000`; `1500` reduces it to LOW. Wall saving is 0–~10 s upper bound, likely <3% of a ~92 s run, because virtual time can fast-forward and both arms overlap other suites. No source change, no A/B, no push.
