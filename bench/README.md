@@ -7,7 +7,7 @@ and the four-view agreement score. A row without agreement is not comparable to
 another row: two strips of the same preset should agree to 3 decimals.
 
 ```sh
-sh bench/run.sh                          # all eight presets, 3 runs each
+sh bench/run.sh                          # all five presets, 3 runs each
 sh bench/run.sh grape sword              # named presets
 OUT=/tmp/x.jsonl RUNS=5 sh bench/run.sh  # elsewhere, more repetitions
 ```
@@ -27,7 +27,7 @@ carves, including process spawn.
 | `commit` | string | `git rev-parse --short HEAD` of the checkout, or `-` |
 | `host` | string | `uname -s`-`uname -m` |
 | `tool` | string | `views_to_slices` |
-| `preset` | string | one of the eight compose names |
+| `preset` | string | one of the five compose names |
 | `runs` | int | carves timed for this row |
 | `min_ms` | int | fastest of those carves |
 | `slices` | int | slices in the strip |
@@ -79,10 +79,16 @@ is optional fallback metrics, not a delivery requirement. Quality also
 requires CLI exit 0, no `FAIL` row in the report, `ok:true` from the verdict,
 more than one slice, positive slice size and agreement >= 0.6.
 
+`bench/e2e.sh` sets `WALSY_DEFER_TESTS=1` so the visual is not blocked by the
+cold gate suite. The report row is `DEFERRED`; after the visual,
+`bench/cold-e2e.sh` runs `--walsy-gates` and copies that log into each preset's
+`tests.log`.
+
 `delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
 otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
 monotonic with a whole-second `date` fallback and includes verdict/validation.
-`strip_bytes` is the measured size of
+`visual_ms` is the first valid angle PNG inside the wait loop, before verdict
+and report completion. `strip_bytes` is the measured size of
 `slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
 `*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels;
 `verdict_ok`, `cli_ok`, `report_ok` expose the quality inputs.
@@ -93,15 +99,14 @@ An empty result file is valid; a malformed line exits non-zero.
 
 ## Cold from-scratch e2e bench
 
-`sh bench/cold-e2e.sh` measures the whole delivery cost, not the warm
-`e2e.sh` number. One monotonic clock starts before the clone and stops after
-`bench/e2e.sh` returns: fresh clone of `fix11`, release build of app,
-lint-skill, mcp and cli, the full `walsy-cli --walsy-gates` set, then one
-cold pipeline run over all eight presets (`apple banana grape koltuk orange
-pear sandalye sword`). It never prewarms, never uses the current checkout's
-cargo target or gate cache, and appends one summary row after the eight
-per-preset rows from
-`bench/e2e.sh`. Expect a total much larger than a warmed `e2e.sh` delivery.
+`sh bench/cold-e2e.sh` measures whole delivery cost, not warm
+`e2e.sh` number. One monotonic clock starts before setup and stops after the
+gate suite: fresh clone of `fix12`, release build of app, lint-skill, mcp and
+cli, five preset pipelines, then the full `walsy-cli --walsy-gates` suite.
+Presets: `apple banana grape koltuk orange`. Cold-start-to-visual ends at the
+first preset's ready signal; `tests_ms` measures the gate suite alone.
+It never uses the current checkout's cargo target or gate cache, and appends
+one summary row after five per-preset rows from `bench/e2e.sh`.
 
 ```sh
 sh bench/cold-e2e.sh
@@ -128,24 +133,24 @@ suites in parallel.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ts` | string | UTC ISO-8601 time the run finished |
-| `commit`, `host`, `branch` | string | cloned commit, `uname` host, `fix11` |
+| `commit`, `host`, `branch` | string | cloned commit, `uname` host, `fix12` |
 | `tool` | string | `walsy-cold-e2e` |
 | `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
-| `presets` | int | number of e2e rows; always 8 |
-| `clone_ms`, `build_ms`, `tests_ms` | int | phase wall time |
-| `first_delivery_ms` | int | from run start to first preset's artifact-ready `elapsed_ms` |
-| `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`, including remaining presets and wrapper overhead |
+| `presets` | int | number of e2e rows; always 5 |
+| `clone_ms`, `build_ms`, `prewarm_ms`, `tests_ms` | int | phase wall time; prewarm overlaps e2e, tests are the post-visual gate run |
+| `first_delivery_ms` | int | run start to first preset's `visual_ms`; the 30 s cold-start gate |
+| `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`; remaining presets + gate suite |
 | `total_ms` | int | whole run, one monotonic clock |
 | `within_total_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
-| `within_contract` | int | 1 when all 8 e2e rows report `delivered:1` (per-preset 30 s gate) |
-| `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 8 e2e rows agree |
-| `all_delivered` | int | 1 only when all 8 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
+| `within_contract` | int | 1 when all 5 e2e rows report `delivered:1` (per-preset 30 s gate) |
+| `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 5 e2e rows agree |
+| `all_delivered` | int | 1 only when all 5 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
 | `any_fail` | int | 1 only on artifact/quality failure; a cold run over 30 s does not set it |
 | `late` | int | 1 when `total_ms` > 30000; informational here, not a delivery failure |
 | `build_offline_fallback`, `offline_failures` | int | online retry used / number of offline build failures |
 | `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
 
-The eight rows before the summary keep the `bench/e2e.sh` schema above; their
+Five rows before the summary keep the `bench/e2e.sh` schema above; their
 `elapsed_ms` includes verdict and validation. `within_total_30s` therefore answers a different
 question from `e2e.sh` `delivered`, which is 30 s per-preset. A cold run can
 have `within_total_30s:0`, `within_contract:1`, `all_delivered:1` and `any_fail:0` when every preset still

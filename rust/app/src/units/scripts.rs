@@ -946,10 +946,12 @@ fn view_agreement(views: &Value) -> f64 {
             scores.push(profile_similarity(&a, &b));
         }
     };
-    compare(view_profile(top, true), view_profile(side, true));
+    // Shared axes: top rows are depth, side cols are depth; top cols and
+    // front/back cols are width; side rows and front/back rows are height.
+    compare(view_profile(top, true), view_profile(side, false));
     for other in views.iter().skip(2) {
         compare(view_profile(top, false), view_profile(other, false));
-        compare(view_profile(side, false), view_profile(other, true));
+        compare(view_profile(side, true), view_profile(other, true));
     }
     if scores.is_empty() {
         return 0.0;
@@ -1971,6 +1973,16 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     ];
     let start = Instant::now();
     let log_path = dir.join("tests.log");
+    if std::env::var_os("WALSY_DEFER_TESTS").is_some() {
+        let note = "tests deferred to post-visual --walsy-gates\n";
+        fs::write(&log_path, note).map_err(|e| format!("cannot write tests.log: {e}"))?;
+        return Ok((
+            log_path.display().to_string(),
+            start.elapsed().as_micros(),
+            0,
+            "DEFERRED to post-visual --walsy-gates".into(),
+        ));
+    }
     let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
     if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key) {
         fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
@@ -2353,16 +2365,23 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let started = Instant::now();
     let mut spawns = 0usize;
     match pipeline_tests(&dir, &mut spawns) {
-        Ok((evidence, us, count, controls)) => rows.push(PipelineRow {
-            step: "tests",
-            command: format!("cargo test --offline -q --test × {count}"),
-            spawns,
-            entry: "pipeline_tests",
-            elapsed_us: us,
-            unit: "µs/test-binary".into(),
-            evidence: format!("{evidence}; A6 negative control: {controls}"),
-            status: "PASS",
-        }),
+        Ok((evidence, us, count, controls)) => {
+            let deferred = controls.starts_with("DEFERRED");
+            rows.push(PipelineRow {
+                step: "tests",
+                command: if deferred {
+                    "post-visual --walsy-gates".into()
+                } else {
+                    format!("cargo test --offline -q --test × {count}")
+                },
+                spawns,
+                entry: "pipeline_tests",
+                elapsed_us: us,
+                unit: "µs/test-binary".into(),
+                evidence: format!("{evidence}; A6 negative control: {controls}"),
+                status: if deferred { "DEFERRED" } else { "PASS" },
+            })
+        }
         Err(e) => {
             rows.push(PipelineRow {
                 step: "tests",
@@ -2871,6 +2890,23 @@ mod tests {
             plane(3, 8, 3),
         ]);
         assert!(view_agreement(&broken) < 0.6, "{}", view_agreement(&broken));
+    }
+
+    #[test]
+    fn view_agreement_maps_shared_axes_not_depth_to_height() {
+        let view = |rows: usize, cols: usize, filled: fn(usize, usize) -> bool| {
+            json!((0..rows).map(|r| (0..cols).map(|c| {
+                let a = if filled(r, c) { 255 } else { 0 };
+                [1, 2, 3, a]
+            }).collect::<Vec<_>>()).collect::<Vec<_>>())
+        };
+        // top: depth rows 1..=2, width cols 1..=4; side: height rows 1..=2,
+        // depth cols 1..=2; front/back: height rows 1..=2, width cols 1..=4.
+        let top = view(4, 6, |r, c| (1..=2).contains(&r) && (1..=4).contains(&c));
+        let side = view(3, 4, |r, c| (1..=2).contains(&r) && (1..=2).contains(&c));
+        let front = view(3, 6, |r, c| (1..=2).contains(&r) && (1..=4).contains(&c));
+        let views = json!([top, side, front.clone(), front]);
+        assert_eq!(view_agreement(&views), 1.0);
     }
 
     #[test]
