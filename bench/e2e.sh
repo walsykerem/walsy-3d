@@ -78,6 +78,11 @@ png_dim() {
   [ "$1" = 73 ] && [ "$2" = 72 ] && [ "$3" = 68 ] && [ "$4" = 82 ] || return 1
   w=$(( ($5 * 16777216) + ($6 * 65536) + ($7 * 256) + $8 ))
   h=$(( ($9 * 16777216) + (${10} * 65536) + (${11} * 256) + ${12} ))
+  # Positive IHDR can appear before Chrome finishes the file (CWE-367).
+  # Require IEND so visual_ms marks a complete PNG, not a partial write.
+  end=$(tail -c 8 "$png" 2>/dev/null | od -An -tu1 -N4) || return 1
+  set -- $end
+  [ $# -eq 4 ] && [ "$1" = 73 ] && [ "$2" = 69 ] && [ "$3" = 78 ] && [ "$4" = 68 ] || return 1
   [ "$w" -gt 0 ] && [ "$h" -gt 0 ] || return 1
   printf '%s %s' "$w" "$h"
 }

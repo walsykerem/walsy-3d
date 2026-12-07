@@ -946,10 +946,12 @@ fn view_agreement(views: &Value) -> f64 {
             scores.push(profile_similarity(&a, &b));
         }
     };
-    compare(view_profile(top, true), view_profile(side, true));
+    // Shared axes: top rows are depth, side cols are depth; top cols and
+    // front/back cols are width; side rows and front/back rows are height.
+    compare(view_profile(top, true), view_profile(side, false));
     for other in views.iter().skip(2) {
         compare(view_profile(top, false), view_profile(other, false));
-        compare(view_profile(side, false), view_profile(other, true));
+        compare(view_profile(side, true), view_profile(other, true));
     }
     if scores.is_empty() {
         return 0.0;
@@ -2888,6 +2890,23 @@ mod tests {
             plane(3, 8, 3),
         ]);
         assert!(view_agreement(&broken) < 0.6, "{}", view_agreement(&broken));
+    }
+
+    #[test]
+    fn view_agreement_maps_shared_axes_not_depth_to_height() {
+        let view = |rows: usize, cols: usize, filled: fn(usize, usize) -> bool| {
+            json!((0..rows).map(|r| (0..cols).map(|c| {
+                let a = if filled(r, c) { 255 } else { 0 };
+                [1, 2, 3, a]
+            }).collect::<Vec<_>>()).collect::<Vec<_>>())
+        };
+        // top: depth rows 1..=2, width cols 1..=4; side: height rows 1..=2,
+        // depth cols 1..=2; front/back: height rows 1..=2, width cols 1..=4.
+        let top = view(4, 6, |r, c| (1..=2).contains(&r) && (1..=4).contains(&c));
+        let side = view(3, 4, |r, c| (1..=2).contains(&r) && (1..=2).contains(&c));
+        let front = view(3, 6, |r, c| (1..=2).contains(&r) && (1..=4).contains(&c));
+        let views = json!([top, side, front.clone(), front]);
+        assert_eq!(view_agreement(&views), 1.0);
     }
 
     #[test]
