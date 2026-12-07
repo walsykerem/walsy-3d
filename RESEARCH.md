@@ -204,3 +204,21 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Env-only A/B, 12 alternating full cold runs after the local-harness fix. All `rc=0`, `14 PASS / 0 FAIL`, 5/5 delivered/quality/artifacts, both angles `1440x1080`, orange agreement `0.989`, visual `16114–20442 ms`, totals `63597–77885 ms`, 12/12 core SHA parity (`slices.png`, `check.png`, `viewer.html`, `negative-control.txt`).
 - Paired candidate−base total deltas: `-9155, -11432, -12311, -9004, -6048, -11406 ms`; median `-10280.5 ms` (`-14.0%`); every valid pair `<= -3%`. Host conditions same session; first run against stale public `fix12` timed out at 900 s and was excluded symmetrically.
 - System One focused push gate `0.9703151655315034`. Change is one export in `bench/cold-e2e.sh`; no product source, no dependency, no quality contract change. `sh -n bench/cold-e2e.sh` and `git diff --check` PASS.
+
+## Post-opt1 cargo-env audit (no lever, no push)
+
+- Read-only subagent `ses_dad200a9affefelrSMCdP4fkU7` at `2eec604`: 3% threshold is ~`2100 ms` of ~`70 s`; post-opt1 medians total `65.5 s`, build `14.6 s`, prewarm `19.6 s`, gates `31.3 s`.
+- Focused System One `c220b4fe-4e70-421f-9fc4-53c7e91168e2` chose `none` confidence `0.9427`. Best theoretical levers stay under threshold: codegen-units 8 `<=2.1%`, `STRIP=symbols` `<=0.7%`, `embed-bitcode=no` `<=0.4%`.
+- Rejected: `CARGO_PROFILE_BUILD_OPT_LEVEL` is the wrong key; release debug already off; `panic=abort` HIGH because it breaks `catch_unwind`/`Drop` in `rust/scripts-rs/src/runner.rs:176-186`; `target-cpu=native` MEDIUM parity risk; `-no_adhoc_codesign` HIGH exec risk; `-Z threads` nightly-only. No edit, no A/B, no push.
+
+## Post-opt1 verification and external-research audit (no lever, no push)
+
+- Full cold #57 on pushed `2eec604`: `clone=1296 ms`, `build=12490 ms`, `prewarm=20640 ms`, `tests=32706 ms`, first visual `16397 ms`, total `67248 ms`; `rc=0`, `within_contract=1`, `within_300s=1`, 5/5 delivered/quality/artifacts, 14 PASS / 0 FAIL, core parity, both angles `1440x1080`.
+- Read-only subagent `ses_dad1fe08bffeW1ZX11zY4kzzhk`: no untried honest lever has evidence for >3% full-cold gain. Conditional Chrome switch bundle (`--disable-background-networking`, `--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`, `--disable-extensions`, `--disable-breakpad`, `--disable-component-update`, `--disable-sync`) estimated `0.05–0.2 s/launch`, maybe `1–3 s/run`; requires 12 alternating full cold runs with strict quality/parity gates.
+- Rejected: virtual workspace root and `--all-targets` (<1 s), `bench` profile (ignored by `--release`), build-script tuning (no `build.rs`), persistent/warm caches, `sccache`, `nextest`, browser pools, reusable `CARGO_TARGET_DIR`, rustc parallel frontend (nightly). System One unavailable (`422`/`400`); fallback reasoning. No edit, no A/B, no push.
+
+## Post-opt1 gate-path audit (no lever, no push)
+
+- Read-only subagent `ses_dad1ff3fbffezGJAxkWtOTACu7` at `2eec604`: critical path clone `~0.13–0.23 s`, build `14.6 s`, prewarm `19.6 s`, e2e `~10.6 s` hidden, gates `31.3 s`, total `65.5 s`; 3% threshold `~2.1 s`.
+- Slowest gate arms: app group `25–30 s` (`rust/cli/src/main.rs:486-506`), scripts-rs `23–25 s`, cli `11–15 s`; all balancing levers already excluded in `RESEARCH.md`.
+- Only residual idea: drop `bench/cold-e2e.sh:118-120` prewarm and let `rust/cli/src/main.rs:557-582` compile those binaries in gate phase, estimated `2–5 s` saved but unvalidated and risking contention across 11 gate arms. No source change. System One anti-shirk gate failed (`API anahtarı eksik`); fallback reasoning used.
