@@ -124,4 +124,36 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Contract regression too: candidate first visual `39536 ms` in pair 2 (`<30 s` violated) and `28795 ms` in pair 5; base/candidate gate logs and artifact parity stayed clean, so no correctness tradeoff justifies the slower path.
 - Focused System One decision gate `734158e6-1e9f-44ed-8c5a-a905228eb8ff` returned `reject`, confidence `0.9909934551658215`. No source push; `fix12` HEAD remains `d423fee`; local candidate branch `gate-handoff` is kept only as A/B evidence.
 
+## Scheduler and codegen-unit lever tour (rejected; docs-only ledger)
+
+- Grepika hard gate re-run on the `fix12` worktree: 91 files / `305682` trigrams, index up to date. Harness race found before the tour: `bench/cold-e2e.sh` launched `prewarm_tests` concurrently with e2e, and the test rebuild relinked `$target/release/walsy-cli`, making `--walsy-compose` verdict output empty and falsely reporting `orange quality_ok=0` in two otherwise clean cold runs. Focused System One gate `8beb1b81-1804-4126-a405-9b175e9b3959` returned `fix_now 0.9086159352368308`. Fix applied only to local A/B harnesses: copy `walsy-cli`, `views_to_slices` and `lint-skill` into `$work/env/walsy-helpers` before prewarm and route the wrapper/lint memo to those frozen copies. Smoke run `rc=0`, `5/5` quality, 14 PASS / 0 FAIL. Not shipped; product source unchanged.
+- `app-threads` candidate `66d1996` added static `-- --test-threads=2` to the four app cargo arms in `rust/cli/src/main.rs`. Full 12-run alternating cold A/B (`.../app-threads-ab/`, `results.tsv`, `1-base.jsonl` … `6-cand.jsonl`): 12/12 `rc=0`, 14 PASS / 0 FAIL, 5/5 quality, 1440x1080 angles, deterministic-artifact parity, no offline fallback, first visual `<30 s`, total `<300 s`. Paired candidate−base `total_ms` deltas `+8320,+3668,+2347,-6252,-1018,-3202 ms`; only 3/6 faster, median `+664.5 ms` (~1.5% slower). Focused System One gate `6801fc80-983a-4824-b3e8-7de7f2d5e5cb` returned `reject_next_cgu32 0.9718910512616912`. Local branch `app-threads` remains unpushed.
+- `cgu32` candidate was env-only `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32` vs baseline `16`, with both A/B branches pinned to `c5383d5`. Full 12-run alternating cold A/B (`.../cgu32-ab/`, `results.tsv`, `1-base.jsonl` … `6-cand.jsonl`): 12/12 `rc=0`, 14 PASS / 0 FAIL, 5/5 quality, 1440x1080 angles, deterministic-artifact parity, commit parity true, no offline fallback, first visual `<30 s`, total `<300 s`. Paired candidate−base `total_ms` deltas `-11051,+6991,-956,+5789,+10800,+14206 ms`; only 2/6 faster, median gain `-10.47%` (slower). Focused System One gate `975a7ea4-b880-4a11-80f6-cd5b29fb33a9` returned `reject_record 0.8923288457821206`. No source change; nothing pushed from this lever.
+- Outcome: no measured lever clears the ≥3% consistent-gain source-push threshold. Best honest baseline remains `c5383d5`; `fix12` stays at that HEAD before this docs-only ledger. Helper-freeze remains a local harness correction, not a product behavior change.
+
+
+## Cold-e2e harness race fix (temp harness only; no source push)
+
+- Focused System One gate `8beb1b81-1804-4126-a405-9b175e9b3959` returned `fix_now 0.9086159352368308`: `prewarm_tests` relinked `$target/release/walsy-cli` while e2e was running, so the orange `--walsy-compose` verdict came back empty (`quality_ok=0`) even though the autopipeline reported PASS and all 10 artifacts existed.
+- Harness-only fix: copy `walsy-cli`, `views_to_slices`, `lint-skill` into `$work/env/walsy-helpers` before prewarm; the CLI wrapper and lint memo use those frozen copies. Applied identically to both A/B sides. Smoke run `rc=0`, 5/5 quality, 14 PASS / 0 FAIL. Patch stays in temp harness directories, not in the shipped repo.
+
+## app-threads tour (rejected; local candidate unpushed)
+
+- Candidate `66d1996` on local branch `app-threads`: static `-- --test-threads=2` on the four app cargo arms in `rust/cli/src/main.rs`. Grepika hard gate on 91 files passed; `cargo check` clean; CLI 14+16 tests PASS; LSP clean.
+- 12 alternating full cold runs: 12/12 `rc=0`, 14 PASS / 0 FAIL, 5/5 delivered/quality, two `1440x1080` angles, deterministic-artifact parity, no offline fallback, first visual `<30 s`, total `<300 s`.
+- Paired candidate−base `total_ms` deltas: `+8320,+3668,+2347,-6252,-1018,-3202 ms`. Only 3/6 faster; median `+664.5 ms` (~1.5% slower). No consistent ≥3% gain.
+- Focused System One decision gate `6801fc80-983a-4824-b3e8-7de7f2d5e5cb` returned `reject_next_cgu32 0.9718910512616912`. Not pushed; baseline stays `c5383d5`.
+
+## cgu32 tour (rejected; env-only, no source push)
+
+- Env-only candidate `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32` vs baseline `16`; both A/B branches point at `c5383d5`, so commit parity is true.
+- 12 alternating full cold runs: 12/12 `rc=0`, 14 PASS / 0 FAIL, 5/5 delivered/quality, two `1440x1080` angles, deterministic-artifact parity (`slices.png`, `check.png`, `viewer.html`, `negative-control.txt`), no offline fallback, first visual `<30 s`, total `<300 s`.
+- Paired candidate−base `total_ms` deltas: `-11051,+6991,-956,+5789,+10800,+14206 ms`. Only 2/6 faster; median gain `-10.47%` (slower). No consistent ≥3% gain.
+- Focused System One decision gate `975a7ea4-b880-4a11-80f6-cd5b29fb33a9` returned `reject_record 0.8923288457821206`. No source or harness change pushed; perf baseline remains `c5383d5`.
+
+## Near-limit status after the 2026-12-07 lever tour
+
+- Three tested levers remain rejected: `gate-handoff` (median `+6941 ms`), `app-threads` (median `+664.5 ms`, 3/6 faster), `cgu32` (median `-10.47%`, 2/6 faster). No remaining safe build/link/scheduling lever has a measured ≥3% consistent full-cold gain.
+- Keep max-HD quality, honest full cold e2e and `<30 s` first visual unchanged; restart optimization only with a measured lever and a clean paired A/B.
+
 
