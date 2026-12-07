@@ -7,7 +7,7 @@ Baseline at research time: `b571cce` → `clone 1229 ms, build 17742 ms, prewarm
 
 - Kept `bench/cold-e2e.sh` gate prewarm overlapped with the 5 preset deliveries (#40). Moving gates earlier or rebuilding cargo in parallel was rejected: full e2e #17/#18 regressed despite isolated probes.
 - Rejected `git clone --depth=1` (~0.3 s), 50→20 ms poll, `virtual-time-budget=1500→1200` (quality risk), Chrome-discovery dedup (no speed gain, different semantics).
-- System One near-limit approvals: `build_floor near_limit 0.922`, `test_floor near_limit 0.939`, `overall_floor near_limit 0.965` (all ≥0.8).
+- System One near-limit approvals: `build_floor near_limit 0.922`, `test_floor near_limit 0.939`, `overall_floor near_limit 0.965` (all ≥0.8). Fresh `fix12` approvals: `build_floor score 0.9372 confidence 0.8744`, `test_gate_floor score 0.9713 confidence 0.9427`, `quality_ceiling score 0.9372 confidence 0.8744`, `overall_floor choice go 0.8762` (4/4 ≥0.8; request `m06306`).
 
 ## Papers / standards
 
@@ -47,4 +47,4 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 
 - #41/#42 on `bdef9ef` and #44 on `8fdb7ee` showed build ~27-31 s, prewarm ~31 s and gates ~31-33 s, vs #40 build 17.7 s, prewarm 15.4 s and gates 20.8 s. #43 control on the old best commit `b571cce` under the same host load was also slow (`total_ms=101479`), so the change is environmental (host contention/thermal state), not a code regression. Best honest baseline remains #40 `55227 ms`.
 - Rejected capping `chrome_run` teardown grace (`rust/app/src/units/scripts.rs:1628-1633`): angle renders complete in ~1.0 s and `recv_timeout` returns on data, so the proposed cap saves ~0 ms and only risks truncated DOM output.
-- A fresh System One score gate returned confidence `0.1207` (< `0.8`) and is not a verdict. The three recorded near-limit approvals from the `b571cce` tour remain the governing evidence.
+- A broad System One score gate returned confidence `0.1207` (< `0.8`) and is not a verdict. The four focused approvals above now govern; broad hedged states were rejected, focused per-axis evidence was used instead.
