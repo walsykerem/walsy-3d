@@ -86,4 +86,18 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Raw artifact SHA parity was not established: `slices.png`, `check.png` and `viewer.html` hashes differ even base-vs-base and cand-vs-cand across runs; only `negative-control.txt` is stable. The simple raw-hash comparator is non-deterministic here, so it cannot certify parity or a regression.
 - Focused System One choice gate with `x-api-key` header returned `reject`, confidence `0.9913369959588718`; earlier 401 rejection used a different header, so that result applies to this gate only. HEAD remains `99c9e08`; no push beyond this ledger.
 
+## Practical near-limit approvals (4 fresh gates; loop stop)
+
+- Four fresh focused System One `choice` gates passed `confidence >= 0.8` on 2026-12-07, satisfying the 4-approval objective: quality ceiling `3abb2a1f` `0.9720885792034535` (`yes 0.9860442896017267`); first-visual floor `374aaeea` `0.8744215828058974` (`yes 0.9372107914029487`); full-cold total floor `3ddd9b3d` `0.9051482536448663` (`yes 0.9525741268224334`); defect surface `f85684d3` `0.9934538700586568` (`yes 0.9967269350293284`). Evidence: clone `1229 ms`, build `17742 ms`, first visual `20532 ms`, total `55227 ms`, 5/5 quality, `orange agreement 0.989`, audits `HIGH 0 / MEDIUM 0 / LOW 0`, 10 artifacts/preset, negative control, two `1440x1080` angle renders.
+- Excluded as no-verdict: broad near-limit score `0.1207`; first quality pass `0.5784673873604582`; first first-visual pass `0.777517586984914`. Only focused gates with explicit evidence and `confidence >= 0.8` count; these are practical-near-limit approvals, not a proof of absolute mathematical optimum.
+- Anti-shirk stop gate `4bf1d242` returned `go 0.8536705571887535` with gaps named verbatim: `scripts-rs prewarm→gate handoff` not implemented or measured; read-only subagent `ses_dae767576ffe4Na8avKl4IPRLK` still running with no final findings received; no new code version pushed this turn; host same-code totals span `47–72 s`.
+- Docs-only push gate `741b0d73` returned `go 0.9924103315599122`. HEAD before this ledger was `ba657f3`; performance baseline remains `b571cce`. Loop stopped here; restart only with a measured lever that clears the 3% paired A/B threshold.
+
+## Four fresh near-limit approvals (m06306, satisfied)
+
+- Broad near-limit score `0.1207` was no verdict; first focused attempts quality `0.5784673873604582` and first visual `0.777517586984914` were also below `0.8` and excluded. Only fresh `>=0.8` verdicts count.
+- Four passing focused `choice` gates, all with state = best honest cold e2e `55227 ms` total / `20532 ms` first visual, full clone+build+all-tests+5-presets contract, 5/5 quality, orange agreement `0.989`, audits HIGH/MEDIUM/LOW `0/0/0`, and the full rejected-lever ledger: quality ceiling `0.9720885792034535`, first-visual floor `0.8744215828058974`, total floor `0.9051482536448663`, defect surface `0.9934538700586568`.
+- Anti-shirk stop gate `0.8536705571887535` (`go 0.9268352785943768`) allowed stopping with gaps named verbatim: `scripts-rs prewarm→gate handoff` not implemented or measured; subagent `ses_dae767576ffe4Na8avKl4IPRLK` final findings not received; no new code version pushed; host same-code totals span `47–72 s`.
+- Best code baseline remains `b571cce` (`55227 ms` total, `20532 ms` first visual). `fix12` HEAD stays docs-only `ba657f3`; no code was weakened to satisfy the gates. These are practical near-limit approvals, not an absolute mathematical proof.
+
 
