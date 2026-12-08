@@ -321,3 +321,13 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 ## Pushed: `e76aba9` direct-exec gates (reliability)
 - Dedicated no-regression cold run (cand 8, bare-repo harness): `rc=0`, `q=1 A=1 d=1 fail=0`, first visual `20229 ms`, total `92803 ms`, `37 PASS / 0 FAIL` in `tests-gates.log`, 5/5 presets, both angle PNGs `1440x1080`.
 - `git push origin fix12` `618f5fd..e76aba9`. System One push gate go `0.926`.
+
+## Rejected: scripts-rs direct-exec integration arms (local `61b23a5`, no push)
+
+- Candidate split the scripts-rs gate arm in `rust/cli/src/main.rs`: one `cargo test --tests --no-run --message-format=json` build, then direct exec of the 10 integration binaries, plus a separate `cargo test --lib` arm. An early version also executed the lib test target as an 11th integration binary; filtered by `SCRIPTS_TESTS.contains(&name)` after warm gate showed `scripts_rs: PASS 7.7 s` twice.
+- Warm gate after the fix: `rc=0`, 47 PASS / 0 FAIL, `scripts-rs unit tests: PASS 23824551 µs`, ten direct integration lines, `lint check: PASS`. `agent-lsp` diagnostics clean; local CLI build clean.
+- Full cold A/B harness `angle-fix/cgab` (`source.git` branches `cg-base`@`dcabcb6` and `cg-cand`@`61b23a5`), 18 pairs (6 base-first 1-6, 6 reversed 7-12, 6 base-first 13-18). Invalid pairs: 1 (cand first visual `31788 ms`), 11 (base total `2132406 ms`), 12 (cand first visual `34950 ms`).
+- Valid paired total deltas (cand−base, ms): `-8098, -4248, +5530, +9268, +22092, +35313, -9579, -5620, -3073, -3001, +352, +4069, -1890, -1708, -3621`. Median `-1890 ms` (`-2.8 %`), mean `+3.0 %`, only `7/15` pairs at or below `-3 %`. Several large regressions in both run orders; no consistent gain.
+- Gate work itself improved in the late low-load pairs (`tests_ms` `40018→35926`, `36178→32274`, `36061→33426`, `34116→31861`, `40088→35012`), but build and prewarm swing with host load (load average `21-30`) and cancelled the win in the full total. All valid rows `rc=0`, `q=1 A=1 d=1 fail=0`, no fallback; check 9/10 gate logs `37 PASS / 0 FAIL` base and `47 PASS / 0 FAIL` cand; all five presets `1440x1080` both angles.
+- Core artifact SHA parity (`slices.png`, `check.png`, `viewer.html`, `angle20.png`, `angle115.png`, `negative-control.txt`) is OK in every pair whose temp artifact dirs survived; pairs 3-6 were reaped by the OS temp cleaner before hashing and were excluded from the parity claim. No shipped artifact was changed.
+- Implement gate confidence `0.3308` was below `0.8`, so normal reasoning governed. Verdict: NO-GO against the required consistent `≤-3 %` paired gain. `61b23a5` stays local/unpushed; `origin/fix12` remains `dcabcb6`.
