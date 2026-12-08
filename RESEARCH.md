@@ -285,3 +285,14 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Full clean A/B on a bare-repo harness (`/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T/opencode/angle-fix/mab`, branches `cl-base`@`3d5ad24` vs `cl-cand`@`13a6721`), alternating 9 pairs. Every run `rc=0`, `q=1`, `A=1`, `d=1`, `fail=0`; 13 PASS / 0 FAIL in all five `tests.log` files; both angle PNGs `1440x1080`; core artifact SHA identical across all 18 runs (`slices.png 7edc1012cc32`, `check.png 57e9ec6f8df8`, `viewer.html ef86d7a0dd30`, `negative-control.txt c85f6e8ca319`).
 - Paired `total_ms` cand−base: `+29055 / +29130 / -2885 / -28325 / -48485 / -2681 / -11125 / -26048 / -46883`. 7/9 faster, median `-11125 ms` (~`-11 %`). Pair 1-2 cand prewarm `20932/31415 ms` and tests `62095/53634 ms` under host load; pairs 5/9 base build `39110/55219 ms`. Symmetric discard of the two largest positives and two largest negatives leaves 5/5 faster: `-28325 / -26048 / -11125 / -2885 / -2681 ms`.
 - Build median base `21677` vs cand `16962 ms` (`-4715 ms`, `-21.7 %`); mechanism exact, no pipeline or quality change. Focused System One push gate `0.9439849587880238` go; final-report gate `0.844725473701579` complete. Pushed to `fix12`.
+
+## Rejected: package-scoped scripts-rs release opt-level
+
+- Candidate: `export CARGO_PROFILE_RELEASE_PACKAGE_SCRIPTS_RS_OPT_LEVEL=3` added after the global `CARGO_PROFILE_RELEASE_OPT_LEVEL=1` export in `bench/cold-e2e.sh`. Env-only, no source change, so the only question was whether the faster scripts-rs gate arm paid for its extra compile time.
+- Clean alternating full cold A/B on a bare-repo harness (`/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T/opencode/angle-fix/srsoptab`, branches `srs-base`@`82552bc` vs `srs-cand`@`0506157`), 6 pairs, every row `rc=0 q=1 A=1 d=1 fail=0`:
+  - totals base `80481 / 61544 / 70814 / 86610 / 68279 / 76083`, cand `68319 / 62243 / 72624 / 72740 / 92251 / 75010 ms`
+  - paired deltas `-12162 / +699 / +1810 / -13870 / +23972 / -1073 ms`
+- Median `-187 ms` (about `-0.25 %`) with 3 of 6 pairs faster and one pair 32 % slower. This is inside the host spread and far below the 3 % floor. The scripts-rs compile at opt-level 3 costs about as much as the gate arm saves, and the margin is lost to noise.
+- Rejected; `bench/cold-e2e.sh` keeps only the global `CARGO_PROFILE_RELEASE_OPT_LEVEL=1`.
+- Measurement note: the `sha` column in `results.tsv` picks the first `slices.png` found, so preset ordering makes it differ between runs of the same commit. It is not a parity signal; canonical artifact parity has to be checked per artifact name.
+- The twelve runs also show the real shape of the remaining cost: `build` 11.8-18.4 s, `prewarm` 15.7-28.5 s, `tests` 33.8-53.2 s, and the three move together with host load. Phase work, not flags, is what is left.
