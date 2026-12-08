@@ -253,3 +253,10 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Fix: child stderr now lands in `walsy-autopipeline-<pid>.err`, the poll loop calls `child.try_wait()`, and an early exit panics immediately with the exit status and the last 8 stderr lines.
 - Verified: target `11 passed; 0 failed … finished in 0.52s`; with a deliberately invalid preset the guard fires in 0.29 s and surfaces the child's own message (`argument --walsy-autopipeline: invalid choice: 'not-a-preset-xyz'`); two full `--walsy-gates` runs PASS every arm.
 - Why the child dies is still unknown and did NOT reproduce: standalone nested run rc=0 in 4.60 s with all 11 artifacts; four sequential gate phases 4/4 rc=0; two concurrent gate phases rc=0. Four concurrent phases do fail, but in `runner::tests::leaked_grandchild_does_not_hang_the_run` (a 15 s wall assert against a fixed 5 s `sleep` under 4× oversubscription) — a probe shape the contract never runs, so that assert was left alone.
+
+## Cold e2e #61 on the fail-fast gate fix (`1fc6329`)
+
+- `COLD_E2E_OUT=…/cold-e2e-61.jsonl sh bench/cold-e2e.sh` → `rc=0`, `clone 1408 / build 9759 / prewarm 8534 / tests 22138 / first visual 13378 / total 41909 ms`; `visual_within_30s=1`, `within_contract=1`, `within_300s=1`.
+- Quality: 5/5 `delivered`/`quality_ok` (apple/banana/grape/koltuk agreement `1.0`, orange `0.978`), 11 artifacts per preset, both angle renders `1440x1080`, negative control PASS, gate log 13 PASS / 0 FAIL.
+- `late=1` is only `total_ms > 30000` (the superseded total-under-30 s contract), not a defect. Disjoint per-preset deliveries start at `13378 ms`, so the `<30 s` first-visual contract holds with `16.6 s` of headroom.
+- Fastest honest total recorded so far: build `9759 ms` (vs `17742` in #40) and gates `22138 ms` (vs `20785`) — the plain `1fc6329` tree, nothing else changed.
