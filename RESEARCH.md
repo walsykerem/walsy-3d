@@ -239,3 +239,10 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 ## Rejected process-model / CDP render levers (no measurement)
 
 - Read-only subagent audit at `6d00b6b` ranked the rest: `--single-process --no-zygote` median `~900 ms` (1.3%, HIGH risk: one renderer crash kills both angle shots and lint), one-Chrome CDP two-angle sequence `0–1500 ms` but HIGH risk and needs new WebSocket code, headless-shell already in the baseline (`bench/cold-e2e.sh:187-198`), `--no-zygote` alone `0–600 ms`. None clears the `2017 ms` 3% floor, so nothing was implemented or measured.
+
+## Gate phase accounting (no change made)
+
+- Read-only audit of `gates()`/`small_suites()` at `a4aa329`: 11 cargo arms run concurrently (4 app groups at `rust/cli/src/main.rs:488-506`, 7 small suites at `:557-603`), plus 2 Chrome arms inside `html_harnesses` (`:429-440`). `small_suites` is called inline at `:507`, `lint check` is serialized after the small-suite joins at `:624-635`, gate fingerprint + cache write run after all joins at `:519-526`.
+- #58 (contended host) `tests_ms=58536` with the slowest arm at `58204503 µs`; #57 (cleaner) `tests_ms=32706` vs slowest arm 26906 ms. So `tests_ms` ≈ slowest app arm, and the excess is the serialized tail (`git rev-parse` + recursive source hash `rust/cli/src/main.rs:520-523` → `rust/scripts-rs/src/gate.rs:52-110`, JSON write `gate.rs:128-137`), aggregate 331.497 ms.
+- Only untried candidate: overlap the fingerprint with the arms (spawn `chrome_path()` + `gate::key` beside the arms, join before `collect_failures` at `:515`). Upper bound 331 ms = 0.57% of `tests_ms`, far below the ~2100 ms / 3% floor (`RESEARCH.md` earlier section). Not implemented.
+- Conclusion: the gate gap is a small serialized tail, not scheduling failure; every reordering lever is already rejected above. Nothing worth measuring.
