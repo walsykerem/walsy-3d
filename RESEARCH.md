@@ -260,3 +260,12 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Quality: 5/5 `delivered`/`quality_ok` (apple/banana/grape/koltuk agreement `1.0`, orange `0.978`), 11 artifacts per preset, both angle renders `1440x1080`, negative control PASS, gate log 13 PASS / 0 FAIL.
 - `late=1` is only `total_ms > 30000` (the superseded total-under-30 s contract), not a defect. Disjoint per-preset deliveries start at `13378 ms`, so the `<30 s` first-visual contract holds with `16.6 s` of headroom.
 - Fastest honest total recorded so far: build `9759 ms` (vs `17742` in #40) and gates `22138 ms` (vs `20785`) — the plain `1fc6329` tree, nothing else changed.
+
+## Cost-balanced gate groups (rejected, reverted)
+
+- Hypothesis: the four `global app tests` arms were split by array order (`TESTS.chunks(TESTS.len().div_ceil(4))` at `rust/cli/src/main.rs:486-489`), so one arm carried both heavy targets. Sorting the 27 targets by measured cost and greedily descending into the least-loaded of 4 bins is LPT scheduling, whose worst case is 4/3 of optimal.
+- Weights came from a warm per-target sweep (centiseconds): `global_t_presets` 1685, `global_a2_frames_strict_inspect` 1688, `global_a2_slices_max` 918, `global_t05_zoom_anchor` 348, `global_t06_slide_scan` 303, `global` 215, `global_t02_slice_contract` 202, `global_t03_dog_parity` 154, the rest <= 65.
+- Warm paired warm-gate A/B on the same host (`/tmp/walsy-cli-base` vs `/tmp/walsy-cli-lpt`, 3 alternating pairs, all `rc=0`, 13 PASS / 0 FAIL): slowest arm fell every time — base `33.9 / 41.8 / 39.2 s` vs lpt `31.9 / 33.6 / 30.3 s` — and leveling worked as designed, e.g. lpt run 3 spread `17.3 / 24.9 / 30.2 / 30.3 s`.
+- Full cold A/B, 3 alternating pairs, all `rc=0`, `q=1`: totals base `117386 / 88312 / 82810` vs cand `110760 / 85700 / 87293 ms`; paired deltas `-6626 / -2612 / +4483 ms`, median `-2612 ms` (-2.7%), below the 3% floor and not consistent in sign.
+- Rejected and reverted; `fix12` stays at `c56acd3`. The warm-gate win is real but sits inside the cold-run host variance, and the gate phase is not the binding constraint on `total_ms` anyway (prewarm and gates overlap the shared critical path).
+- Two host lessons paid for again: absolute gate walls on this machine are unusable (load 12-58 during these runs), and the lint binary lives at `env/walsy-cli-target/release/lint-skill`, not `rust/lint-skill/target/release/lint-skill` — a wrong `WALSY_LINT` aborts the run only at the final arm.
