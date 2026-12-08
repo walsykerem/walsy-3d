@@ -121,13 +121,15 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
     }
     let dir = std::env::temp_dir().join(format!("walsy-autopipeline-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+    let err_path = std::env::temp_dir().join(format!("walsy-autopipeline-{}.err", std::process::id()));
+    let err_file = fs::File::create(&err_path).expect("pipeline log");
     let mut child = Command::new(env!("CARGO_BIN_EXE_views_to_slices"))
         .args(["--walsy-autopipeline", "pear", "--walsy-autorun"])
         .arg(&dir)
         .env("WALSY_PIPELINE_DEPTH", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(err_file))
         // Own process group: kill_tree signals -pid, and without this the group is
         // the harness's own, so only the direct child dies and the cargo-test/Chrome
         // grandchildren keep writing into the directory deleted on the next line.
@@ -142,6 +144,7 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
     // cli/scripts-rs unit tests, which roughly triples the wall time of the spawned pipeline.
     let deadline = Instant::now() + Duration::from_secs(300);
     let mut missing = wanted.to_vec();
+    let mut exited = None;
     while Instant::now() < deadline {
         missing = wanted
             .iter()
@@ -151,11 +154,23 @@ fn autopipeline_actually_runs_and_writes_artifacts() {
         if missing.is_empty() {
             break;
         }
+        // A child that died early would otherwise burn the whole deadline: the
+        // files can never appear, so report its own failure instead of a stall.
+        if let Some(status) = child.try_wait().expect("wait views_to_slices") {
+            exited = Some(status);
+            break;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     scripts_rs::runner::kill_tree(&mut child);
     let _ = child.wait();
+    let log = fs::read_to_string(&err_path).unwrap_or_default();
+    let _ = fs::remove_file(&err_path);
     let _ = fs::remove_dir_all(&dir);
+    if let Some(status) = exited {
+        let tail: String = log.lines().rev().take(8).collect::<Vec<_>>().join(" / ");
+        panic!("pipeline exited early ({status}) before writing {missing:?}: {tail}");
+    }
     assert!(missing.is_empty(), "pipeline never wrote {missing:?}");
 }
 
