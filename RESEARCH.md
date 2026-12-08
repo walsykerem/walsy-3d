@@ -269,3 +269,13 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Full cold A/B, 3 alternating pairs, all `rc=0`, `q=1`: totals base `117386 / 88312 / 82810` vs cand `110760 / 85700 / 87293 ms`; paired deltas `-6626 / -2612 / +4483 ms`, median `-2612 ms` (-2.7%), below the 3% floor and not consistent in sign.
 - Rejected and reverted; `fix12` stays at `c56acd3`. The warm-gate win is real but sits inside the cold-run host variance, and the gate phase is not the binding constraint on `total_ms` anyway (prewarm and gates overlap the shared critical path).
 - Two host lessons paid for again: absolute gate walls on this machine are unusable (load 12-58 during these runs), and the lint binary lives at `env/walsy-cli-target/release/lint-skill`, not `rust/lint-skill/target/release/lint-skill` — a wrong `WALSY_LINT` aborts the run only at the final arm.
+
+## Concurrent Chrome launches inside `global_t_presets` (rejected, reverted)
+
+- Hypothesis: `static CHROME_LOCK: Mutex<()>` at `rust/app/tests/global_t_presets.rs:19` serialized six headless Chrome DOM dumps, so removing it would cut that arm's wall from ~18.6 s to ~4-6.6 s.
+- Isolated probe agreed: locked 18.64 s vs unlocked 3.92-6.61 s over six runs, 18/18 runs `10 passed; 0 failed`, and `html_harnesses` already drives two Chrome arms concurrently in every gate run.
+- Full clean cold A/B on a bare-repo harness (`/tmp/…/angle-fix/clab2`, branches `cl-base`@`2f6a728` vs `cl-cand`@`ef06236`), alternating base/cand ×6, every row `rc=0 q=1 A=1 d=1 fail=0`:
+  - totals base `81652 / 87362 / 81936 / 87705 / 83728 / 119497`, cand `84091 / 74486 / 79686 / 81941 / 86203 / 92482 ms`
+  - paired deltas `+2439 / -12876 / -2250 / -5764 / +2475 / -27015 ms`
+- Pair 6 discarded symmetrically (base `119497 ms` is a host outlier, 27 % above its own median). Median over pairs 1-5: base `81936` vs cand `79686 ms` = `-2250 ms` (-2.75 %), below the 3 % floor and positive in two of five pairs.
+- The arm-level win is real (`tests` median `45906` vs `42475 ms`) but it is 5 % of the gate phase and the gate phase is not the binding path, so it does not survive the cold-run host variance. Rejected; `ef06236` stays local on branch `chrome-lock`, not pushed, `fix12` stays at `2f6a728`.
