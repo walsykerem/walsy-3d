@@ -317,3 +317,7 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Proof: 10 consecutive full `--walsy-gates` runs on the warm target, all `rc=0`, 37 PASS lines each, zero `No such file` spawns. Separate defect tracked: `autopipeline_actually_runs_and_writes_artifacts` 300.03 s deadline failure (`global_a1_autopipeline_gates.rs:174`) — different mechanism.
 - Wall verdict: direct exec is wall-neutral (~+1 %) and removes the flake structurally: no concurrent cargo, no uplift window. Exempt from the 3 % perf floor (reliability fix); cold no-regression run required before push.
 
+
+## Pushed: `e76aba9` direct-exec gates (reliability)
+- Dedicated no-regression cold run (cand 8, bare-repo harness): `rc=0`, `q=1 A=1 d=1 fail=0`, first visual `20229 ms`, total `92803 ms`, `37 PASS / 0 FAIL` in `tests-gates.log`, 5/5 presets, both angle PNGs `1440x1080`.
+- `git push origin fix12` `618f5fd..e76aba9`. System One push gate go `0.926`.
