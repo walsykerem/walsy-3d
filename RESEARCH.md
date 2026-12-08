@@ -296,3 +296,13 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Rejected; `bench/cold-e2e.sh` keeps only the global `CARGO_PROFILE_RELEASE_OPT_LEVEL=1`.
 - Measurement note: the `sha` column in `results.tsv` picks the first `slices.png` found, so preset ordering makes it differ between runs of the same commit. It is not a parity signal; canonical artifact parity has to be checked per artifact name.
 - The twelve runs also show the real shape of the remaining cost: `build` 11.8-18.4 s, `prewarm` 15.7-28.5 s, `tests` 33.8-53.2 s, and the three move together with host load. Phase work, not flags, is what is left.
+
+## Accepted: scripts-rs release profile removed (test-only, `7782358`)
+
+- `rust/scripts-rs` has no bin target. Its `[profile.release]` (thin LTO + 16 CGUs) was ignored when the crate compiled as a path dependency of `app`/`cli`, and honoured only when it was its own root, which is exactly how `--walsy-gates` builds its ten integration binaries. Thin LTO was paying ~21 s on binaries nothing ships.
+- Isolated effect: from-scratch scripts-rs test compile `31.9 s` -> `11.3 s`. `views_to_slices` and `walsy-cli` unchanged.
+- Full cold A/B (`ab-lto`, branches `base`@`82552bc` vs `cand`@`7782358`), 3 alternating pairs, every row `rc=0`, 14 PASS / 0 FAIL, 5/5 `quality`, both angle PNGs `1440x1080`, no fallback:
+  - totals base `52099 / 60789 / 68835`, cand `53598 / 59865 / 59852 ms`; paired deltas `+1499 / -924 / -8983 ms`
+  - per-preset artifact SHA identical for `slices.png`, `check.png`, `viewer.html` on all five presets
+- Test-only change, so the 3 % floor does not apply; the cold run only has to show no regression. 2 of 3 pairs faster, median `-924 ms`. Accepted and pushed to `fix12`.
+- The gate wall did not follow the 20 s compile cut (`87912` -> `7782358` moved the total by under a second in the median), so the gate phase is bounded by something other than compile time. Its own log shows the arms finishing out of order (`app unit 0.8 s`, `cli unit 10.9 s`, then five `global app` arms at 25-32 s), which is the shape of arms waiting on a lock rather than a serial compile queue.
