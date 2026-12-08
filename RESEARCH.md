@@ -222,3 +222,9 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Read-only subagent `ses_dad1ff3fbffezGJAxkWtOTACu7` at `2eec604`: critical path clone `~0.13–0.23 s`, build `14.6 s`, prewarm `19.6 s`, e2e `~10.6 s` hidden, gates `31.3 s`, total `65.5 s`; 3% threshold `~2.1 s`.
 - Slowest gate arms: app group `25–30 s` (`rust/cli/src/main.rs:486-506`), scripts-rs `23–25 s`, cli `11–15 s`; all balancing levers already excluded in `RESEARCH.md`.
 - Only residual idea: drop `bench/cold-e2e.sh:118-120` prewarm and let `rust/cli/src/main.rs:557-582` compile those binaries in gate phase, estimated `2–5 s` saved but unvalidated and risking contention across 11 gate arms. No source change. System One anti-shirk gate failed (`API anahtarı eksik`); fallback reasoning used.
+
+## Accepted prewarm-drop tour (pushed `07e6575`)
+
+- Candidate `35781fc` dropped one scripts-rs `--release --no-run --tests` prewarm from `bench/cold-e2e.sh`; base `585bd16`; 12 alternating full cold runs (`.../angle-fix/prewarm-drop/`). All rc=0, 12 PASS / 0 FAIL, 5/5 delivered/quality/artifacts, first visual `<30 s`.
+- Paired candidate−base total deltas: `-4229,-5169,-3848,-5462,-3620,+1843 ms`; median `-4038.5 ms` (3% floor `2158 ms`), 5/6 pairs faster. Base median `71924 ms`.
+- Parity rerun: normalized artifact keys identical; core `slices.png`, `check.png`, `viewer.html`, `negative-control.txt` SHA equal; angle PNGs bytes differ only in timing text (decoded diff bbox `None`). System One keep gate `0.8146244427212481`; docs push gate `0.9617519264982224`. Source pushed as `07e6575 perf(e2e): let the gate compile scripts-rs tests`.
