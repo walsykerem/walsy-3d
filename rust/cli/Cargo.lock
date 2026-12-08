@@ -134,6 +134,7 @@ name = "walsy-cli"
 version = "0.1.0"
 dependencies = [
  "scripts-rs",
+ "serde_json",
 ]
 
 [[package]]

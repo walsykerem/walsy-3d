@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 scripts-rs = { path = "../scripts-rs" }
+serde_json = "1"
 
 [[bin]]
 name = "walsy-cli"
