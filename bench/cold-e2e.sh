@@ -118,7 +118,6 @@ prewarm_tests() {
   cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t11_mcp_protocol --manifest-path "$work/rust/mcp/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t09_lint_negative --manifest-path "$work/rust/lint-skill/Cargo.toml"
-  cargo test --offline -q --release --no-run --tests --manifest-path "$work/rust/scripts-rs/Cargo.toml"
 }
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
