@@ -127,7 +127,8 @@ export CARGO_TARGET_DIR="$target"
 # first delivery.
 build_manifest build-app "$work/rust/app/Cargo.toml"
 build_manifest build-lint-skill "$work/rust/lint-skill/Cargo.toml"
-build_manifest build-mcp "$work/rust/mcp/Cargo.toml"
+# rust/mcp ships no cold-path artifact: the gate prewarm below already compiles
+# the server via `--bins`, so building it here pays for it twice.
 build_manifest build-cli "$work/rust/cli/Cargo.toml"
 b1=$(now_ms)
 build_ms=$((b1 - b0))
