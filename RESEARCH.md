@@ -228,3 +228,14 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Candidate `35781fc` dropped one scripts-rs `--release --no-run --tests` prewarm from `bench/cold-e2e.sh`; base `585bd16`; 12 alternating full cold runs (`.../angle-fix/prewarm-drop/`). All rc=0, 12 PASS / 0 FAIL, 5/5 delivered/quality/artifacts, first visual `<30 s`.
 - Paired candidate−base total deltas: `-4229,-5169,-3848,-5462,-3620,+1843 ms`; median `-4038.5 ms` (3% floor `2158 ms`), 5/6 pairs faster. Base median `71924 ms`.
 - Parity rerun: normalized artifact keys identical; core `slices.png`, `check.png`, `viewer.html`, `negative-control.txt` SHA equal; angle PNGs bytes differ only in timing text (decoded diff bbox `None`). System One keep gate `0.8146244427212481`; docs push gate `0.9617519264982224`. Source pushed as `07e6575 perf(e2e): let the gate compile scripts-rs tests`.
+
+## Rejected Chrome startup-flag tour (no push)
+
+- Candidate `0211579` added env-gated `WALSY_RENDER_STARTUP_FLAGS` (8 `--disable-*` flags) to the `render_angle` Chrome args; base `585bd16` + `07e6575`. Harness `/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T/opencode/angle-fix/chrome-flags/{run_ab.py,analyze_ab.py,results.csv}`: 12 alternating full cold runs, only 10 valid.
+- Total deltas `-3589,-3494,-5813,-1464 ms` (median `-3541.5 ms`, 5.3%); one pair `-2.29%` below the 3% floor. Build median `-2765.5 ms` is two slow candidate builds at runs 2–3 (`32264/27679 ms`) plus later-run noise; render µs median is `496860` base vs `529107` candidate, i.e. the flag set does not make rendering faster.
+- Contract failures on the candidate: runs 2 and 3 had first visual `35271/30722 ms` (`visual_within_30s=0`). Pixel hashes (`px_art`, `px_full`) differ run-to-run even base-vs-base, so this harness cannot prove decoded-pixel parity; core SHA was identical across all 12.
+- Decision: reject, no source push. Reason: two `<30 s` visual violations on the candidate and no render-time gain outweigh a host-noise build delta.
+
+## Rejected process-model / CDP render levers (no measurement)
+
+- Read-only subagent audit at `6d00b6b` ranked the rest: `--single-process --no-zygote` median `~900 ms` (1.3%, HIGH risk: one renderer crash kills both angle shots and lint), one-Chrome CDP two-angle sequence `0–1500 ms` but HIGH risk and needs new WebSocket code, headless-shell already in the baseline (`bench/cold-e2e.sh:187-198`), `--no-zygote` alone `0–600 ms`. None clears the `2017 ms` 3% floor, so nothing was implemented or measured.
