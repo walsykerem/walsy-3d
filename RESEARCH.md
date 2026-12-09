@@ -345,13 +345,19 @@ Top 5 by expected value: sccache, nextest, reproducible-builds determinism, pinn
 - Gate scope: only untried scheduling idea is overlapping `gate::key` fingerprint (`rust/cli/src/main.rs`, `rust/scripts-rs/src/gate.rs:52-110`) with the arms; upper bound 331 ms = 0.57% of `tests_ms`, below the ~2100 ms / 3% floor. Serial `lint check` 33-176 ms. `html_harnesses` already in the suite scope. `mesh::geo_tests::deterministic_ten_thousand_op_fuzz_stays_valid` (`rust/scripts-rs/src/mesh.rs:2182-2241`) is one sequential RNG/mesh chain, cannot be sharded losslessly. App thread tuning rejected and near packing bound. Verdict: none.
 - Decision: no source change, no push. Under the stated constraints (all tests kept, honest cold e2e, no persistent caches, >=3% consistent paired gain) the pipeline is at its practical floor. Cold #74 on `33ced76` was host-contended (total 139775 ms, first visual 32652 ms >30 s); only same-session alternating paired deltas are decision-grade.
 
-## Accepted: merge scripts-rs integration test targets (`a88cee8`, test-only)
+## Post-`670ba58` untried-lever tour: no viable lever
 
-- Change: `rust/scripts-rs/tests/all.rs` adds one `#[path]` module per case; ten integration test files move verbatim into `rust/scripts-rs/tests/cases/` (git reports 100% renames, numstat 0/0). No source, binary, runtime, artifact, config or contract change.
-- `cargo test --tests` passed `68 + 30` tests. Base and candidate produce identical 37 normalized PASS labels in every preset's `tests.log`; `FAIL=0` on both sides.
-- Ten alternating paired cold A/B runs on one host, branches `cl-base`@`26d381f` and `cl-cand`@`a88cee8`: all `rc=0`, `q=1 A=1 d=1 fail=0 w=1`. Core artifact parity (`slices.png`, `check.png`, `viewer.html`, `angle20.png`, `angle115.png`, `negative-control.txt`) is 20/20 diff=0 in every pair. Raw full-artifact SHA differs only from render/log nondeterminism.
-- Paired total deltas (cand−base, %): `-3.72, -1.62, -16.97, -13.84, -21.64, +3.83, -7.36, -29.50, +7.59, -17.28`. Median `-10.60 %`, 8/10 candidate faster; the two positive pairs coincide with slow candidate builds (`+39.98 %` and `+112.33 %` build time). Test-only exemption from the 3% floor applies (`RESEARCH.md:300-307`); requirement is cold no-regression, met here.
-- Irreversible push gate returned `go` with confidence `0.9368`. Accepted and pushed to `fix12`. This is a harness consolidation, not a speed lever.
+- Fresh read-only explorer audited the cold path on `670ba58` with the full rejected-lever list. Verdict NONE. No untried lossless lever has evidence for a consistent >=3% cold-wall cut.
+- Closest idea is parallel five-preset delivery at `bench/e2e.sh:104-129`, overlapping with `bench/cold-e2e.sh:201-217`. It would require race control around the lint memo at `bench/cold-e2e.sh:141-172`.
+- Upper bound from best #61 at `RESEARCH.md:259`: clone `1408`, build `9759`, prewarm `8534`, tests `22138`, total `41909 ms`. E2E is <=`8534 ms` and fully hidden by prewarm. Ideal preset-parallel saving `7909 ms` yields `0 ms` cold saving while prewarm stays critical.
+- Decision: no A/B spent, no source change, no push. Overlap A/B result stays pending and no push claim is made until its verdict.
+
+## Overlap verdict recompute with next preset (rejected)
+
+- Candidate `d85feed` on local `overlap-verdict` changes `bench/e2e.sh` to start the next preset's verdict carve while the current delivery finishes. Five alternating full cold pairs in `mesh-inline/ab`: every run `rc=0`, `q=1 A=1 d=1 fail=0 w=1`.
+- Core artifact parity `20/20 diff=0` in all pairs. All 20 decoded PNGs per pair match pixel-for-pixel (`ImageChops.getbbox()` `None`); all 100 angle PNGs are `1440x1080`. Raw artifact SHA differs only from render/log timing metadata.
+- Paired total deltas (candidate−base, ms): `-1675, -10724, +7250, -10468, +7277`. Median `-1675 ms` (`-1.30 %`); 3/5 faster, 2 slower. No consistent `>=3 %` gain. First visual ranges `19176-33098 ms` base and `20045-42607 ms` candidate under host load, so this set gives no clean `<30 s` verdict either.
+- Verdict: REJECT. No source or harness push. The candidate is kept local only as a recorded experiment.
 
 ## Accepted: scripts-rs integration tests merged into one target (test-only)
 
