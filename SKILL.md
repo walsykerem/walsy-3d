@@ -118,7 +118,7 @@ What do you have?
 
 One 1x4 row: TOP, SIDE, FRONT, BACK on a flat background, gaps ≥40 px. TOP straight down with front pointing down; SIDE front pointing left; same scale everywhere.
 
-Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads. Never sharpen or blur enlargements; own sheets upscale 8x with nearest-neighbour, one art pixel = one source pixel.
+Density from the closest shot, not the output size: **chunky** 15–20 slices, ~25×48 px, shown 8–10x; **detailed** 26–44 slices, 36×72 to 46×107 px; **showcase** 36–56 slices, 30×30 to 148×148 px, 4–6x integer scale on HD; rails, lantern posts, tendrils and waterfalls keep the turn readable. Spend detail where it reads. Never sharpen or blur enlargements; own sheets upscale 8x with nearest-neighbour, one art pixel = one source pixel. The optional `?style=pixel|eagle|xbr|urp|smooth` viewer mode is screen-only and never changes sheet/slice detail, artData or exports.
 
 Draw the part that acts: a nozzle needs a lip and opening, a hinge for a moving panel, a contact patch for a wheel. Mark the attachment point and axis; use that pivot for effects and child parts. Design both mating surfaces when pieces latch.
 

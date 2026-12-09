@@ -210,6 +210,25 @@ fn failures(html: &str) -> Vec<&'static str> {
         out.push("exact links preserved");
     }
 
+    if !html.contains("const STYLES = {") {
+        out.push("opt-in style registry");
+    }
+    if !html.contains("const STYLE_ID = styleId(Q.get('style'));") {
+        out.push("initial style id read from query");
+    }
+    if !html.contains("if (!st.nearest) applyScreenStyle(st);") {
+        out.push("screen style pass only for non-pixel");
+    }
+    if html.contains("artData = applyScreenStyle")
+        || html.contains("exportStrip(style")
+        || html.contains("\"style\":")
+    {
+        out.push("style stays off art data and payload");
+    }
+    if !html.contains("ctx.imageSmoothingEnabled = st.smoothing;") {
+        out.push("style smoothing reset");
+    }
+
     if let Some(start) = html.find("els.stage.addEventListener('wheel'") {
         let end = html[start..]
             .find("}, { passive: false });")
