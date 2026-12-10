@@ -145,7 +145,7 @@ suites in parallel.
 | `within_contract` | int | 1 when all 5 e2e rows report `delivered:1` (per-preset 30 s gate) |
 | `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 5 e2e rows agree |
 | `all_delivered` | int | 1 only when all 5 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
-| `any_fail` | int | 1 only on artifact/quality failure; a cold run over 30 s does not set it |
+| `any_fail` | int | 1 on delivered/artifact/quality failure, first visual over 30 s, or total over 300 s |
 | `late` | int | 1 when `total_ms` > 30000; informational here, not a delivery failure |
 | `build_offline_fallback`, `offline_failures` | int | online retry used / number of offline build failures |
 | `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
@@ -154,6 +154,8 @@ Five rows before the summary keep the `bench/e2e.sh` schema above; their
 `elapsed_ms` includes verdict and validation. `within_total_30s` therefore answers a different
 question from `e2e.sh` `delivered`, which is 30 s per-preset. A cold run can
 have `within_total_30s:0`, `within_contract:1`, `all_delivered:1` and `any_fail:0` when every preset still
-passes artifact and quality checks but the whole run exceeds 30 s. The script
-exits 1 only for artifact/quality failures, not for `total_ms` over 30 s.
+passes artifact and quality checks, first visual is within 30 s, and the whole run
+is within 300 s. The script exits 1 for delivered/artifact/quality failure,
+`visual_within_30s:0`, or `within_300s:0`. `within_total_30s:0` alone does not
+fail the run.
 

@@ -245,7 +245,7 @@ if [ "$(grep -c '"artifacts_ok":1' "$jsonl" || true)" -eq "$preset_count" ]; the
 if [ "$(grep -c '"quality_ok":1' "$jsonl" || true)" -eq "$preset_count" ]; then all_quality_ok=1; fi
 if [ "$(grep -c '"delivered":1' "$jsonl" || true)" -eq "$preset_count" ]; then all_delivered=1; fi
 any_fail=0
-if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ]; then any_fail=1; fi
+if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ] || [ "$all_delivered" -ne 1 ]; then any_fail=1; fi
 t4=$(now_ms)
 total_ms=$((t4 - t0))
 remaining_delivery_ms=$((total_ms - first_delivery_ms))
@@ -254,6 +254,7 @@ if [ "$total_ms" -le "$contract_ms" ]; then within_total_30s=1; fi
 within_contract=$all_delivered
 within_300s=0
 if [ "$total_ms" -le "$limit_300s" ]; then within_300s=1; fi
+if [ "$within_300s" -ne 1 ] || [ "$visual_within_30s" -ne 1 ]; then any_fail=1; fi
 late=0
 if [ "$total_ms" -gt "$contract_ms" ]; then late=1; fi
 
@@ -282,11 +283,11 @@ printf 'bench/cold-e2e: %s rows (%s presets + 1 summary) in %s\n' "$(grep -c '' 
 printf 'bench/cold-e2e: work=%s artifacts=%s\n' "$work" "$artifacts"
 
 if [ "$any_fail" -ne 0 ]; then
-  grep -E '"tool":"walsy-cli".*("artifacts_ok":0|"quality_ok":0)' "$jsonl" | while IFS= read -r row; do
+  grep -E '"tool":"walsy-cli".*("delivered":0|"artifacts_ok":0|"quality_ok":0)' "$jsonl" | while IFS= read -r row; do
     p=$(sfield "$row" preset)
     out=$(sfield "$row" out)
     printf 'bench/cold-e2e: FAILED COMMAND: %s --walsy-pipeline %s --walsy-autorun %s\n' "$cli" "$p" "$out" >&2
     cat "$out/pipeline.log" >&2
   done || true
-  die "artifact/quality checks failed; see $jsonl"
+  die "contract checks failed; see $jsonl"
 fi
