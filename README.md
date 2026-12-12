@@ -47,7 +47,8 @@ No sheet yet? Carve a built-in preset instead of a PNG:
 views_to_slices --walsy-compose apple out/apple-slices.png --walsy-verdict
 ```
 
-Presets: `apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`.
+Presets: run `walsy-cli --list-presets` for the current names. That command
+prints the one source list from `rust/scripts-rs/src/compose.rs`.
 A plain-text shape spec works too (`examples/sword.shape`, grammar in
 `references/walsy_shape.gbnf`):
 
@@ -55,9 +56,9 @@ A plain-text shape spec works too (`examples/sword.shape`, grammar in
 views_to_slices --walsy-shape examples/sword.shape out/sword-slices.png
 ```
 
-## 30 s delivery contract
+## Delivery contract
 
-Input: object name + style intent → one existing preset (`apple`, `banana`, `grape`, `koltuk`, `orange`, `pear`, `sandalye`, `sword`). Run from the skill root:
+Input: object name + style intent → one existing preset from `walsy-cli --list-presets`. Run from the skill root:
 
 ```sh
 env/walsy-cli-target/release/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>
@@ -65,7 +66,7 @@ env/walsy-cli-target/release/walsy-cli --walsy-pipeline <preset> --walsy-autorun
 
 Deliver from `<dir>/`: `slices.png`, `check.png`, `viewer.html`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log`, `lint-check.log`, `lint-verify.log`, `autopipeline-report.md`.
 
-Quality: view agreement ≥0.6 (`--walsy-strict` refusal is `ERR: strict: ...`, exit 3), two Chrome angle screenshots, negative control, tests, lint check/verify. Timing evidence: `<dir>/autopipeline-report.md` (`Toplam: … µs/run`). Budget ≤30,000 ms; measured baseline 158,730 ms; claim it met only after a timed run you performed. Budget requires warm release binaries under `env/walsy-cli-target/release/` and a warm gate cache: after any source/build change, run one throwaway `walsy-cli --walsy-pipeline apple --walsy-autorun <tmp>` before timing. A cold gate cache costs minutes and is setup, not delivery; no cold build or install inside the timed run.
+Quality: view agreement ≥0.6 (`--walsy-strict` refusal is `ERR: strict: ...`, exit 3), two Chrome angle screenshots, negative control, tests, lint check/verify. Timing evidence: `<dir>/autopipeline-report.md`. It separates first image time from total run time; report both from that report for the run you performed. Do not assert a fixed total-time budget or a fixed baseline number here. A claim that a budget was met needs warm release binaries under `env/walsy-cli-target/release/`, a warm gate cache and a timed run you performed: after any source/build change, run one throwaway `walsy-cli --walsy-pipeline apple --walsy-autorun <tmp>` before timing. A cold gate cache costs minutes and is setup, not delivery; no cold build or install inside the timed run.
 
 ## CLI reference
 
@@ -116,6 +117,7 @@ Long flags accept any unique prefix (`--walsy-sli 40`); unknown flags exit 2.
 | Mode | Effect |
 | --- | --- |
 | *(bare)*, `-h`, `--help` | print the flag and gate reference |
+| `--list-presets` | print `compose.rs::PRESETS`, one name per line; no other work |
 | `--walsy-flags` | flag and gate reference |
 | `--walsy-shape-spec` (alias `--walsy-gbnf`) | sheet-spec grammar (`references/walsy_shape.gbnf`) |
 | `--walsy-gates` | 27 app integration targets (26 `global_*` files plus the `global` harness) + mcp/lint/cli suites + HTML gesture harness + `lint check` |
@@ -184,15 +186,15 @@ Exit 0 pass, 1 fail. The gate runs the app's 27 integration targets (26
 `global_*` files plus the `global` harness) in a scoped thread beside the mcp and
 lint global tests, the cli unit tests, the helper unit
 suites, the HTML gesture harness (needs a Chrome-family browser; two targets also
-need `node`), then `lint check`. `--walsy-pipeline` timing is recorded in its report (see "30 s delivery contract");
+need `node`), then `lint check`. `--walsy-pipeline` timing is recorded in its report (see "Delivery contract");
 `--walsy-verify` runs the lint half alone. Helpers resolve from `WALSY_CLI` /
 `WALSY_LINT`, then the source `rust/<crate>/target/release/` tree, then a shipped
 `bin/`. `CARGO_TARGET_DIR` defaults to `<root>/env/walsy-cli-target`.
 
 ## Bench
 
-`sh bench/run.sh` carves eight presets (apple, banana, grape, koltuk, orange,
-pear, sandalye, sword — pass names to change the set) and appends one JSON line per preset to
+`sh bench/run.sh` carves the presets from `walsy-cli --list-presets` by default
+(pass names to change the set) and appends one JSON line per preset to
 `bench/results.jsonl`. See `bench/README.md` for the schema and what the numbers
 do and do not prove.
 

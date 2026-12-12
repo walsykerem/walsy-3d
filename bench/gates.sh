@@ -17,6 +17,8 @@ import tempfile
 import time
 
 ROOT = os.environ["GATES_ROOT"]
+READER = os.path.join(ROOT, "bench/json_read.sh")
+
 TOKEN = os.environ.get("EVREN_API_KEY", "")
 if not TOKEN:
     sys.stderr.write("EVREN_API_KEY is required\n")
@@ -278,21 +280,24 @@ def e2e_gate():
         raise RuntimeError("no complete walsy bin dir")
     cache = tempfile.mkdtemp(prefix="walsy-gates-e2e-")
     try:
-        env = dict(os.environ, WALSY_BIN_DIR=bin_dir, E2E_CACHE_DIR=cache)
+        jsonl = os.path.join(cache, "e2e-results.jsonl")
+        env = dict(os.environ, WALSY_BIN_DIR=bin_dir, E2E_CACHE_DIR=cache,
+                   E2E_RESULTS=jsonl, E2E_OUT=os.path.join(cache, "e2e-out"))
         proc = subprocess.run(["sh", os.path.join(ROOT, "bench/e2e.sh")],
                               cwd=ROOT, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
-        try:
-            body = json.loads(proc.stdout)
-        except ValueError:
-            raise RuntimeError("e2e JSON: " + short(proc.stderr or proc.stdout))
-        failed = [s["step"] for s in body.get("steps", []) if not s.get("quality_pass")]
-        ok = proc.returncode == 0 and body.get("quality_pass") is True and body.get("rows") == 13
+        rows = []
+        if os.path.exists(jsonl):
+            out = subprocess.run(["sh", READER, "rows", jsonl],
+                                 stdout=subprocess.PIPE, text=True)
+            rows = [json.loads(line) for line in out.stdout.splitlines() if line]
+        failed = [r.get("preset") for r in rows
+                  if not (r.get("quality_ok") == 1 or r.get("quality_ok") is True)]
+        ok = proc.returncode == 0 and bool(rows) and not failed
         detail = {
-            "quality_pass": body.get("quality_pass"),
-            "rows": body.get("rows"),
-            "total_ms": body.get("total_ms"),
-            "failed_steps": failed,
+            "quality_pass": not failed,
+            "rows": len(rows),
+            "failed_presets": failed,
         }
         if not ok and proc.stderr:
             detail["error"] = short(proc.stderr)

@@ -7,7 +7,7 @@ and the four-view agreement score. A row without agreement is not comparable to
 another row: two strips of the same preset should agree to 3 decimals.
 
 ```sh
-sh bench/run.sh                          # all five presets, 3 runs each
+sh bench/run.sh                          # all presets from walsy-cli --list-presets, 3 runs each
 sh bench/run.sh grape sword              # named presets
 OUT=/tmp/x.jsonl RUNS=5 sh bench/run.sh  # elsewhere, more repetitions
 ```
@@ -27,7 +27,7 @@ carves, including process spawn.
 | `commit` | string | `git rev-parse --short HEAD` of the checkout, or `-` |
 | `host` | string | `uname -s`-`uname -m` |
 | `tool` | string | `views_to_slices` |
-| `preset` | string | one of the five compose names |
+| `preset` | string | one name from `walsy-cli --list-presets` (`compose.rs::PRESETS`) |
 | `runs` | int | carves timed for this row |
 | `min_ms` | int | fastest of those carves |
 | `slices` | int | slices in the strip |
@@ -51,7 +51,7 @@ carves, including process spawn.
 
 ## End-to-end delivery bench
 
-`sh bench/e2e.sh [preset...]` (default `apple grape pear sword`) measures the
+`sh bench/e2e.sh [preset...]` (default: all names from `walsy-cli --list-presets`) measures the
 prompt -> delivered-objects contract. It appends one JSON line per preset to
 `bench/e2e-results.jsonl` (`E2E_RESULTS` overrides the path). Each run uses a
 fresh directory under `bench/e2e-out` (`E2E_OUT` overrides it; TMPDIR is used
@@ -84,11 +84,14 @@ cold gate suite. The report row is `DEFERRED`; after the visual,
 `bench/cold-e2e.sh` runs `--walsy-gates` and copies that log into each preset's
 `tests.log`.
 
-`delivered:1` means elapsed <= 30000 ms, `artifacts_ok:1` and `quality_ok:1`;
-otherwise `delivered:0` and `fail`/`late` are 1. `elapsed_ms` uses `perl -MTime::HiRes`
-monotonic with a whole-second `date` fallback and includes verdict/validation.
-`visual_ms` is the first valid angle PNG inside the wait loop, before verdict
-and report completion. `strip_bytes` is the measured size of
+`delivered:1` means `elapsed_ms` below the per-preset contract (`contract_ms`),
+`artifacts_ok:1` and `quality_ok:1`; otherwise `delivered:0` and `fail`/`late`
+are 1. `elapsed_ms` uses `perl -MTime::HiRes` monotonic with a whole-second
+`date` fallback and includes verdict/validation: that is total time. `visual_ms`
+is the first image, the first valid angle PNG inside the wait loop, before
+verdict and report completion. First image time and total time are separate
+clocks; report both from `<dir>/autopipeline-report.md` and these fields for the
+run you performed, with no fixed total-time number asserted here. `strip_bytes` is the measured size of
 `slices.png`; `verdict_strip_bytes` is the untimed verdict's own count. The
 `*_bytes` and `*_w`/`*_h` fields are per-artifact sizes and PNG pixels;
 `verdict_ok`, `cli_ok`, `report_ok` expose the quality inputs.
@@ -138,23 +141,23 @@ suites in parallel.
 | `work`, `jsonl`, `artifacts_dir` | string | fresh work dir, JSONL path, artifact dir |
 | `presets` | int | number of e2e rows; always 5 |
 | `clone_ms`, `build_ms`, `prewarm_ms`, `tests_ms` | int | phase wall time; prewarm overlaps e2e, tests are the post-visual gate run |
-| `first_delivery_ms` | int | run start to first preset's `visual_ms`; the 30 s cold-start gate |
+| `first_delivery_ms` | int | run start to first preset's `visual_ms`; the cold-start first-image gate |
 | `remaining_delivery_ms` | int | `total_ms - first_delivery_ms`; remaining presets + gate suite |
 | `total_ms` | int | whole run, one monotonic clock |
-| `within_total_30s`, `within_300s` | int | 1 when `total_ms` <= 30000 / 300000 |
-| `within_contract` | int | 1 when all 5 e2e rows report `delivered:1` (per-preset 30 s gate) |
+| `within_total_30s`, `within_300s` | int | 1 when `total_ms` is below the short-total / long-total thresholds (`contract_ms` / 300 s) |
+| `within_contract` | int | 1 when all 5 e2e rows report `delivered:1` (per-preset 30-second gate) |
 | `all_artifacts_ok`, `all_quality_ok` | int | 1 only when all 5 e2e rows agree |
-| `all_delivered` | int | 1 only when all 5 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30 s pipeline gate |
-| `any_fail` | int | 1 on delivered/artifact/quality failure, first visual over 30 s, or total over 300 s |
+| `all_delivered` | int | 1 only when all 5 e2e rows report `delivered:1`, which includes `e2e.sh`'s 30-second pipeline gate |
+| `any_fail` | int | 1 on delivered/artifact/quality failure, first visual over the 30-second threshold, or total over 300 s |
 | `late` | int | 1 when `total_ms` > 30000; informational here, not a delivery failure |
 | `build_offline_fallback`, `offline_failures` | int | online retry used / number of offline build failures |
-| `contract_ms` | int | 30000, kept for comparison with `e2e.sh` |
+| `contract_ms` | int | per-preset first-image/contract threshold in ms, kept for comparison with `e2e.sh` |
 
 Five rows before the summary keep the `bench/e2e.sh` schema above; their
 `elapsed_ms` includes verdict and validation. `within_total_30s` therefore answers a different
-question from `e2e.sh` `delivered`, which is 30 s per-preset. A cold run can
+question from `e2e.sh` `delivered`, which is 30-second per-preset. A cold run can
 have `within_total_30s:0`, `within_contract:1`, `all_delivered:1` and `any_fail:0` when every preset still
-passes artifact and quality checks, first visual is within 30 s, and the whole run
+passes artifact and quality checks, first visual is within the 30-second threshold, and the whole run
 is within 300 s. The script exits 1 for delivered/artifact/quality failure,
 `visual_within_30s:0`, or `within_300s:0`. `within_total_30s:0` alone does not
 fail the run.

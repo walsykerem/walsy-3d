@@ -331,7 +331,7 @@ fn validate(text: &str) -> Vec<String> {
 }
 
 #[test]
-fn real_skill_passes_all_nineteen_checks() {
+fn drift_real_skill_passes_all_nineteen_checks() {
     let text = read_skill();
     let errors = validate(&text);
     assert!(errors.is_empty(), "{}", errors.join("\n"));

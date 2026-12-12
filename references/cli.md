@@ -12,6 +12,7 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 | Mode | Effect |
 | --- | --- |
 | `--walsy-flags`, `-h`, `--help` | Print the flag and gate reference |
+| `--list-presets` | Print `compose.rs::PRESETS`, one name per line; no other work |
 | `--version`, `-V`, `version` | Print `walsy-cli <crate version>` and exit 0 |
 | `--walsy-shape-spec` | Print the embedded sheet-spec grammar (`references/walsy_shape.gbnf`) |
 | `--walsy-gbnf` | Print the same embedded grammar, byte-identical |
@@ -25,7 +26,7 @@ Bare invocation prints the reference. Long flags use the `--walsy-` prefix. In `
 
 `--walsy-pipeline` and its `--walsy-coldstart` alias require `--walsy-autorun`; both split and `--walsy-autorun=<dir>` forms are accepted. An unknown mode prints `walsy-cli: unknown mode: ...` and exits 2. Helper errors are prefixed `walsy-cli: ` and exit 1.
 
-`--walsy-pipeline <preset>` takes a carve preset from `rust/scripts-rs/src/compose.rs` (`PRESETS`), matching the `views_to_slices --walsy-compose` list in order: `apple`, `banana`, `canta`, `fener`, `grape`, `koltuk`, `kule`, `orange`, `pear`, `sandalye`, `sword`.
+`--walsy-pipeline <preset>` takes a carve preset from the one source `rust/scripts-rs/src/compose.rs` (`PRESETS`). Run `walsy-cli --list-presets` for the current names in order; that same list feeds `views_to_slices --walsy-compose`. Do not keep a hand-written copy here.
 
 `--walsy-gates` splits the 27 targets in `TESTS` (in `rust/cli/src/main.rs`; 26 `global_*` files plus the `global` harness) into four `cargo test --offline -q --manifest-path rust/app/Cargo.toml` groups that run side by side in one scope. Beside them it runs, also in parallel, `global_t11_mcp_protocol`, `global_t09_lint_negative`, this crate's tests (12 unit + 15 dispatch integration tests), `scripts-rs --lib`, `scripts-rs --tests`, `app`/`mcp`/`lint-skill --bins` unit suites, and `html_harnesses` (template/gesture contract plus headless Chrome positive and negative control). Every arm's verdict is collected, so one failure never hides another. `lint check` runs last, after all suites pass. `--walsy-pipeline` runs the 26-target `PIPELINE_TESTS` subset. The app groups are joined last, so `lint check` may finish before them; an app failure still fails the gate. Both halves (app groups, small suites) are joined before the verdict, so a failure in either fails the gate. All cargo calls are `--offline -q`; exit 0 pass, 1 fail.
 

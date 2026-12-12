@@ -12,6 +12,7 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
 
   walsy-cli                                  this reference
   walsy-cli --version | -V | version         print walsy-cli and crate version
+  walsy-cli --list-presets                   print preset names, one per line
   walsy-cli --walsy-flags                    flag and gate reference
   walsy-cli --walsy-shape-spec               sheet-spec grammar (references/walsy_shape.gbnf)
   walsy-cli --walsy-gbnf                     the same grammar, raw and unabridged
@@ -25,7 +26,8 @@ const HELP: &str = "walsy-cli: one entry point for the walsy gate chain
   walsy-cli --walsy-coldstart <preset> --walsy-hd --walsy-autorun <dir>
                                              same, both angle PNGs at 1440x1080
 
-Every long flag uses the --walsy- prefix. --walsy-gates runs the app tests
+Gate flags use the --walsy- prefix; --list-presets prints the preset names.
+--walsy-gates runs the app tests
 alongside the smaller suites, so lint check may finish first; an app failure
 still fails the gate. --walsy-verify runs lint verify only, no tests.
 The pipeline report lands in <dir>/autopipeline-report.md.
@@ -851,6 +853,7 @@ fn mesh(workspace: &Path, target: &Path, rest: &[String]) -> Result<(), String> 
 #[derive(Debug)]
 enum Mode {
     Flags,
+    ListPresets,
     ShapeSpec,
     Gates,
     Verify,
@@ -862,6 +865,7 @@ enum Mode {
 fn mode_of(arg: Option<&str>) -> Result<Mode, String> {
     match arg.unwrap_or("--walsy-flags") {
         "--walsy-flags" | "-h" | "--help" => Ok(Mode::Flags),
+        "--list-presets" => Ok(Mode::ListPresets),
         "--walsy-shape-spec" | "--walsy-gbnf" => Ok(Mode::ShapeSpec),
         "--walsy-gates" => Ok(Mode::Gates),
         "--walsy-verify" => Ok(Mode::Verify),
@@ -913,7 +917,10 @@ fn main() -> ExitCode {
     };
     // The reference, grammar, gates and verify modes take no arguments; a
     // trailing token is a typo that must not be dropped on the floor.
-    if matches!(&mode, Mode::Flags | Mode::ShapeSpec | Mode::Gates | Mode::Verify) {
+    if matches!(
+        &mode,
+        Mode::Flags | Mode::ListPresets | Mode::ShapeSpec | Mode::Gates | Mode::Verify
+    ) {
         if let Some(extra) = rest.first() {
             eprintln!("walsy-cli: unexpected argument: {extra}");
             return ExitCode::from(2);
@@ -922,6 +929,10 @@ fn main() -> ExitCode {
     let result = match mode {
         Mode::Flags => {
             print!("{HELP}");
+            Ok(())
+        }
+        Mode::ListPresets => {
+            println!("{}", scripts_rs::compose::PRESETS.join("\n"));
             Ok(())
         }
         Mode::ShapeSpec => {
@@ -990,6 +1001,7 @@ mod tests {
         // The dispatcher is executed here, so a flag that only exists in the
         // help text cannot pass as a working mode.
         assert!(matches!(mode_of(Some("--walsy-flags")), Ok(Mode::Flags)));
+        assert!(matches!(mode_of(Some("--list-presets")), Ok(Mode::ListPresets)));
         assert!(matches!(mode_of(Some("--walsy-gates")), Ok(Mode::Gates)));
         assert!(matches!(mode_of(Some("--walsy-verify")), Ok(Mode::Verify)));
         assert!(matches!(mode_of(Some("--walsy-pipeline")), Ok(Mode::Pipeline)));
@@ -1009,6 +1021,7 @@ mod tests {
     fn reference_lists_every_mode() {
         for mode in [
             "--walsy-flags",
+            "--list-presets",
             "--walsy-gates",
             "--walsy-verify",
             "--walsy-pipeline",

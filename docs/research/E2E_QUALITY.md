@@ -21,38 +21,33 @@ Workspace `/Users/keremurhan/walsy-work/base`, indexed 89 files.
 - CLI-Hub catalog: `cli-hub list|search|info|launch` with `--json` output and documented exit codes is the agent-native CLI discovery shape. The requested catalog URL `https://reeceyang.sgp1.cdn.digitaloceanspaces.com/SKILL.md` is dead (DNS failure); CLI-Hub moved to canonical https://clianything.cc (repo https://github.com/HKUDS/CLI-Anything), with mirrors at https://clianything.cc/index.md and https://clianything.cc/docs.html (both live). No install attempted.
 - ungh.cc has no code-search endpoint. It exposes repo metadata, branches and `/repos/{owner}/{repo}/files/{branch}`. Used that file tree plus raw files to check the push target: `https://github.com/walsykerem/walsy-3d/tree/fix11` currently points at `63c7f6c` and has `bench/run.sh` only, no `bench/e2e.sh` or `docs/research/`. https://ungh.cc/
 
-## Tactics applied
+## Current measurement contract
 
-1. **Precomputed shape grammar**: first `probe_help` caches `walsy-cli --walsy-gbnf` with the flags reference, keyed by binary size and mtime. Later runs read the cache; no model has to rediscover the grammar.
-2. **Static tool list**: `mcp_tools_list` caches the `tools/list` JSON, keyed by `walsy-mcp` size and mtime. `flags_probe` reuses the cached flags output from `probe_help`.
-3. **Cached probes**: `mcp_help` caches both stderr and its expected rc (`2`). Cache hits are measured as real file reads and tagged `"cache":"hit"`; misses are tagged `"cache":"miss"`. `lint_check`, `carve`, `inspect`, `check_meta`, `verify_contract` and `final_listing` are never cached: they are the quality gates.
-4. **Honest dual clock**: `tool_ms` is the wall time of the step command. `agent_turn_ms` is the wall time from the previous tool result to the next tool call; it includes any `TURN_CMD`, setup, cache lookup and gate parsing. `total_ms` is independently measured from script start to JSON emission. No `sleep`, no estimated or replayed numbers; `tool_ms_sum` and `agent_turn_ms_sum` are audits of `total_ms`.
-5. **Real agent turns**: set `TURN_CMD` to a real turn command to include LLM discovery and decision latency. Without it, `turn_source` is `inline` and `agent_turn_ms` is only harness-side work; it must not be read as LLM latency. With it, `turn_source` is `turn_cmd`.
+`bench/e2e.sh` appends one JSONL object per preset to `bench/e2e-results.jsonl`.
+Set `E2E_RESULTS` to write elsewhere. It prints human progress lines, not JSON,
+so readers open the JSONL file; `bench/gates.sh` does the same. Each row carries
+`ts`, `commit`, `host`, `tool`, `preset`, `elapsed_ms`, `visual_ms`,
+`contract_ms`, `delivered`, `fail`, `late`, the `*_ok` inputs (`artifacts_ok`,
+`quality_ok`, `verdict_ok`, `cli_ok`, `report_ok`), artifact byte sizes and PNG
+dimensions read from disk, slice metrics from the verdict, and `agreement`.
+`bench/gates.sh`, `bench/e2e-compare.sh` and `bench/verify_final.sh` read those
+fields through `bench/json_read.sh`, which uses only the standard library and
+parses JSON instead of matching text patterns.
 
-## Contract
-
-```sh
-sh bench/e2e.sh                 # JSON only, inline turn accounting
-sh bench/e2e.sh --verbose apple # step table, then JSON
-TURN_CMD='real-turn-command' sh bench/e2e.sh apple
-WALSY_BIN_DIR=/path/to/release E2E_CACHE_DIR=/path/to/cache sh bench/e2e.sh apple
-```
-
-JSON fields: top level `preset`, `commit`, `total_ms`, `tool_ms_sum`, `agent_turn_ms_sum`, `quality_pass`, `turn_source`, `rows`, `steps`. Each step has `step`, `tool_ms`, `agent_turn_ms`, `quality_pass`, `object`, `rc`, `cache`. `quality_pass` is `true` only when `rc` matches the step contract and the observed object passes: `mcp_help` expects rc 2 plus `unknown argument`; `carve` expects `ok:true` and `agreement >= 0.6`; `inspect` expects `ok:true`; `verify_contract` reads `specs.json` and `verdict.json`; `check_meta` requires both `pixelWidth` and `pixelHeight`. `rows=13` is checked before emission. Exit 1 on any failed quality gate.
-
-## 20-30 second target and smoke baseline
-
-Cold-cache smoke with a repo-local release directory (`WALSY_BIN_DIR=/path/to/release`):
-
-- `total_ms=961`, `tool_ms_sum=591`, `agent_turn_ms_sum=350`, `quality_pass=true`, `rows=13`.
-- `bench/oneshot.sh` tool floor on the same binaries: `0.843439000 sn` across the same 13 steps.
-
-The 20-30s target is an **all-inclusive budget with real agent turns**, not a target for the tool floor. Tool work is ~0.6-0.8s; the remaining 19-29s must come from measured `TURN_CMD` turns (planning, schema injection, discovery). Do not pad to reach the range. Cached probes are expected to push a warm run below the range; report that as the win, with `cache` fields as evidence.
+`visual_ms` is the first complete angle PNG inside the wait loop. `elapsed_ms`
+is the full pipeline to artifact readiness including verdict and report checks.
+They are different clocks: neither is a model turn or an agent-turn measure.
+First image time and total run time come from `<dir>/autopipeline-report.md`
+and the timing fields in these rows. Report both as measured; do not quote a
+fixed total-time number.
 
 ## Risks
 
-- Inline mode does not include LLM inference. Use `TURN_CMD` and report `turn_source` before calling a number all-inclusive.
-- Cache keys use binary size + mtime only; a same-size, same-mtime replacement can serve stale probe output. Delete `E2E_CACHE_DIR` when in doubt.
-- `quality_pass` uses string checks on tool output, not a JSON parser, so the shipped tools must keep their current one-line JSON keys (`ok`, `agreement`, `sliceWidth`) and `CHECK PASS` lint text.
-- `check_meta` and `final_listing` use macOS `sips`/`stat -f`; this harness is Darwin-only, matching the repo.
-- `TURN_CMD` stdout/stderr goes to a log inside the temporary artifact dir; failing `TURN_CMD` aborts without JSON rather than emitting a partial timing.
+- A row without `quality_ok:1` is not comparable; the verdict may have failed.
+- `agreement` below 0.6 fails `--walsy-strict` with exit 3.
+- Artifact sizes and PNG dimensions are read from disk with `od`; a positive
+  IHDR alone is not a complete PNG, so `png_dim` also requires IEND.
+- Cache and gate timings live in `walsy-cli --walsy-gates` output and in
+  `autopipeline-report.md`, not in these rows.
+- A `delivered:0` row still carries the artifact checks that failed; use them
+  instead of re-running the whole pipeline.

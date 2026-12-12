@@ -267,9 +267,7 @@ fn unicode_and_space_paths_roundtrip() {
 #[test]
 fn every_compose_preset_generates_a_sheet() {
     let s = Scratch::new("presets");
-    for preset in [
-        "apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword",
-    ] {
+    for preset in scripts_rs::compose::PRESETS {
         let strip = s.path(&format!("{preset}.png"));
         let sheet = s.path(&format!("{preset}-sheet.png"));
         let spec = s.path(&format!("{preset}.json"));
@@ -553,4 +551,24 @@ fn conflict_and_usage_errors_keep_exact_contracts() {
         "stderr {stderr:?}"
     );
     assert!(!strip.exists(), "no strip from a directory spec");
+}
+
+#[test]
+fn help_lists_every_compose_preset_from_the_source() {
+    let out = run(&["--help"]);
+    ok(&out, "help");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let stale = "{apple,banana,grape,koltuk,orange,pear,sandalye,sword}";
+    assert!(
+        !text.contains(stale),
+        "stale 8-name compose list still in help: {text}"
+    );
+    let expected = format!("{{{}}}", scripts_rs::compose::PRESETS.join(","));
+    assert!(
+        text.contains(&expected),
+        "help missing preset list {expected:?}: {text}"
+    );
+    for preset in scripts_rs::compose::PRESETS {
+        assert!(text.contains(preset), "help missing preset {preset:?}");
+    }
 }

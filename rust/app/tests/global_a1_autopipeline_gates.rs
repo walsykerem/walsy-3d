@@ -60,7 +60,7 @@ fn missing_a6(src: &str) -> Vec<&'static str> {
 }
 
 #[test]
-fn autopipeline_runs_check_and_verify_gates() {
+fn drift_autopipeline_runs_check_and_verify_gates() {
     let src = source();
     assert!(src.contains("fn lint_gate("));
     // Both modes still run; they now overlap the angle renders inside one scoped thread.
@@ -80,7 +80,7 @@ fn autopipeline_runs_check_and_verify_gates() {
 }
 
 #[test]
-fn autopipeline_records_negative_control_and_tests() {
+fn drift_autopipeline_records_negative_control_and_tests() {
     let src = source();
     assert!(src.contains("match negative_control("));
     assert!(src.contains("pipeline_tests(&dir, &mut spawns)"));
@@ -92,7 +92,7 @@ fn autopipeline_records_negative_control_and_tests() {
 }
 
 #[test]
-fn mcp_global_test_is_in_the_chain() {
+fn drift_mcp_global_test_is_in_the_chain() {
     let src = source();
     assert!(src.contains("global_t11_mcp_protocol"));
     assert!(src.contains("rust/mcp/Cargo.toml"));
@@ -102,7 +102,7 @@ fn mcp_global_test_is_in_the_chain() {
 }
 
 #[test]
-fn every_global_rs_test_is_in_the_chain() {
+fn drift_every_global_rs_test_is_in_the_chain() {
     let names = global_rs_tests();
     assert!(names.len() >= 12);
     assert!(missing_entries(&source(), &names).is_empty());
@@ -182,7 +182,7 @@ fn chain_check_has_negative_control() {
 }
 
 #[test]
-fn cli_gate_runs_global_tests_before_check() {
+fn drift_cli_gate_runs_global_tests_before_check() {
     let cli = fs::read_to_string(root().join("rust/cli/src/main.rs")).expect("CLI source");
     // The verdict is part of the needle: `let _ = run(...)` (lint failure swallowed)
     // must not satisfy this test.
@@ -205,7 +205,7 @@ fn test_order_check_has_negative_control() {
 }
 
 #[test]
-fn a6_harnesses_are_wired_into_gate_paths() {
+fn drift_a6_harnesses_are_wired_into_gate_paths() {
     // Each gate file must name every A6 harness it drives, invoke the harness with
     // explicit positive/negative arguments, and consume its verdict; a filename
     // mention alone would let a dropped or argument-less call pass unnoticed.

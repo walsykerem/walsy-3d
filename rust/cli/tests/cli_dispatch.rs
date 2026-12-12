@@ -17,6 +17,7 @@ fn the_binary_prints_its_flag_reference() {
     let text = String::from_utf8_lossy(&out.stdout);
     for flag in [
         "--walsy-flags",
+        "--list-presets",
         "--walsy-gates",
         "--walsy-verify",
         "--walsy-pipeline",
@@ -369,4 +370,15 @@ fn mesh_requires_a_spec_before_resolving_the_helper() {
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("usage: --walsy-mesh <json|->"), "stderr was {text:?}");
     assert!(!text.contains("WALSY_CLI is set"), "stderr was {text:?}");
+}
+
+#[test]
+fn list_presets_prints_the_single_source_in_order() {
+    let out = cli().arg("--list-presets").output().expect("run walsy-cli");
+    assert!(out.status.success(), "exit {:?}", out.status);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("{}\n", scripts_rs::compose::PRESETS.join("\n"))
+    );
+    assert!(out.stderr.is_empty(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 }

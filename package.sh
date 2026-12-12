@@ -52,7 +52,7 @@ cp -R "$root/examples" "$root/references" "$root/tests" "$stage/"
 rm -f "$stage"/tests/global/.*-control-*.html
 cp "$root/mcp/opencode.json.example" "$stage/mcp/"
 
-# Sources only: the shipped binaries are built by the reader, never committed targets.
+# Sources only here: target/ is not shipped; prebuilt binaries go into bin/ below.
 for crate in app lint-skill mcp scripts-rs cli; do
   mkdir -p "$stage/rust/$crate"
   cp "$root/rust/$crate/Cargo.toml" "$stage/rust/$crate/"

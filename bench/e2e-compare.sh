@@ -2,6 +2,7 @@
 # Paired comparison of three objects. One line per object; all fields come from that object's run.
 # Usage: COMPARE_CMD='command' sh bench/e2e-compare.sh obj1 obj2 obj3
 set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 [ "$#" -eq 3 ] || { printf 'compare: expected three object names\n' >&2; exit 2; }
 [ -n "${COMPARE_CMD:-}" ] || { printf 'compare: COMPARE_CMD is required\n' >&2; exit 2; }
@@ -30,7 +31,7 @@ for object do
   wall_ms=$(python3 -c "print(round(($end - $start) * 1000, 3))")
   cpu=$(tr '\n\t\r' '   ' <"$timing")
   quality=0
-  if [ "$rc" -eq 0 ] && grep -Eq '"quality_ok":1|"status":"pass"|"quality_pass":true' "$out" "$err"; then
+  if [ "$rc" -eq 0 ] && [ "$(sh "$root/bench/json_read.sh" quality "$out" "$err")" = 1 ]; then
     quality=1
   fi
   printf '{"object":"%s","wall_ms":%s,"cpu":"%s","load_before":"%s","load_after":"%s","rc":%s,"quality":%s}\n' \
