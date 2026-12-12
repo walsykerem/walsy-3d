@@ -508,4 +508,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert!(runs[0].1.success(), "launch-race retry should recover");
     }
+
+    #[test]
+    fn unrelated_stderr_is_not_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("runner-no-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stamp = dir.join("stamp");
+        let script = dir.join("fail.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf x >> '{}'\necho 'unrelated failure' >&2\nexit 1\n",
+                stamp.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runs = run_all(&[bin(script.to_str().unwrap())]);
+        let launches = std::fs::read_to_string(&stamp).unwrap_or_default().len();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!runs[0].1.success(), "unrelated failure must stay failed");
+        assert!(runs[0].3.contains("unrelated failure"));
+        assert_eq!(launches, 1, "unrelated stderr must not trigger a retry");
+    }
 }
