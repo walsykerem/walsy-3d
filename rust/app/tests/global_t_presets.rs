@@ -10,13 +10,11 @@ use std::hint::black_box;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
 use std::time::Instant;
 
+#[path = "common/chrome_lock.rs"]
+mod chrome_lock;
 mod common;
-
-// One binary now drives three presets; Chrome crashes when launched concurrently.
-static CHROME_LOCK: Mutex<()> = Mutex::new(());
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -192,7 +190,7 @@ fn pear_extra_html(pass: &Value) {
 }
 
 fn run_html(root: &Path, preset: &Preset, control: bool) -> (Value, String) {
-    let _guard = CHROME_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = chrome_lock::guard();
     let stem = preset.name;
     let source = root.join("tests/global").join(preset.html);
     let temp = source.with_file_name(format!(".{stem}-sheet-control-{}.html", std::process::id()));
