@@ -1,6 +1,6 @@
 #!/bin/sh
 # Carve bench: one JSON line per preset, appended to bench/results.jsonl.
-# Usage: sh bench/run.sh [preset...]        (default: all eight compose presets)
+# Usage: sh bench/run.sh [preset...]        (default: all eleven compose presets)
 #        OUT=/tmp/x.jsonl sh bench/run.sh   (write elsewhere)
 #        RUNS=5 sh bench/run.sh             (repetitions per preset, min is reported)
 set -eu
@@ -8,7 +8,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${OUT:-$root/bench/results.jsonl}
 runs=${RUNS:-3}
-presets=${*:-apple banana grape koltuk orange pear sandalye sword}
+presets=${*:-apple banana canta fener grape koltuk kule orange pear sandalye sword}
 
 bin=${WALSY_VIEWS_TO_SLICES:-}
 if [ -z "$bin" ]; then

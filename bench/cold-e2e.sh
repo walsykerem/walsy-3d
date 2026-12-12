@@ -95,6 +95,9 @@ export CARGO_PROFILE_DEV_DEBUG=0
 # ~63 s to ~17 s with identical slice dimensions and agreement values.
 export CARGO_PROFILE_RELEASE_LTO=false
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+# opt-level=1 cut 12 paired cold runs by 6048–12311 ms (median -10280.5 ms)
+# with byte-identical core artifacts and no quality or gate regression.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 
 prewarm_tests() {
   export CARGO_TARGET_DIR="$target"
@@ -115,7 +118,6 @@ prewarm_tests() {
   cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t11_mcp_protocol --manifest-path "$work/rust/mcp/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t09_lint_negative --manifest-path "$work/rust/lint-skill/Cargo.toml"
-  cargo test --offline -q --release --no-run --tests --manifest-path "$work/rust/scripts-rs/Cargo.toml"
 }
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
@@ -125,7 +127,8 @@ export CARGO_TARGET_DIR="$target"
 # first delivery.
 build_manifest build-app "$work/rust/app/Cargo.toml"
 build_manifest build-lint-skill "$work/rust/lint-skill/Cargo.toml"
-build_manifest build-mcp "$work/rust/mcp/Cargo.toml"
+# rust/mcp ships no cold-path artifact: the gate prewarm below already compiles
+# the server via `--bins`, so building it here pays for it twice.
 build_manifest build-cli "$work/rust/cli/Cargo.toml"
 b1=$(now_ms)
 build_ms=$((b1 - b0))
@@ -173,8 +176,13 @@ cli=$target/release/walsy-cli
 # rust/cli reads WALSY_CLI as its app-helper override, so the CLI launched by
 # e2e.sh must drop the variable before its nested autopipeline call. e2e.sh also
 # treats WALSY_CLI as the app, so the wrapper forwards --walsy-compose to the
-# built views_to_slices and every other mode to the built CLI.
-cp "$cli" "$cli.real" || die "cannot preserve $cli"
+# built views_to_slices and every other mode to the built CLI. The wrapper must
+# live outside CARGO_TARGET_DIR because prewarm cargo rewrites the target CLI.
+wrap=$work/cli-wrap
+mkdir -p "$wrap" || die "cannot create $wrap"
+cp "$cli" "$wrap/walsy-cli.real" || die "cannot preserve $cli"
+cp "$target/release/views_to_slices" "$wrap/views_to_slices" || die "cannot preserve views_to_slices"
+cli=$wrap/walsy-cli
 printf '#!/bin/sh\ncase ${1:-} in\n  --walsy-compose) exec "${0%%/*}/views_to_slices" "$@" ;;\n  *) unset WALSY_CLI; exec "$0.real" "$@" ;;\nesac\n' > "$cli" || die "cannot wrap $cli"
 chmod 755 "$cli" || die "cannot make $cli executable"
 # Viewer angle screenshots may use the smaller Playwright headless shell; the
@@ -237,7 +245,7 @@ if [ "$(grep -c '"artifacts_ok":1' "$jsonl" || true)" -eq "$preset_count" ]; the
 if [ "$(grep -c '"quality_ok":1' "$jsonl" || true)" -eq "$preset_count" ]; then all_quality_ok=1; fi
 if [ "$(grep -c '"delivered":1' "$jsonl" || true)" -eq "$preset_count" ]; then all_delivered=1; fi
 any_fail=0
-if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ]; then any_fail=1; fi
+if [ "$all_artifacts_ok" -ne 1 ] || [ "$all_quality_ok" -ne 1 ] || [ "$all_delivered" -ne 1 ]; then any_fail=1; fi
 t4=$(now_ms)
 total_ms=$((t4 - t0))
 remaining_delivery_ms=$((total_ms - first_delivery_ms))
@@ -246,6 +254,7 @@ if [ "$total_ms" -le "$contract_ms" ]; then within_total_30s=1; fi
 within_contract=$all_delivered
 within_300s=0
 if [ "$total_ms" -le "$limit_300s" ]; then within_300s=1; fi
+if [ "$within_300s" -ne 1 ] || [ "$visual_within_30s" -ne 1 ]; then any_fail=1; fi
 late=0
 if [ "$total_ms" -gt "$contract_ms" ]; then late=1; fi
 
@@ -274,11 +283,11 @@ printf 'bench/cold-e2e: %s rows (%s presets + 1 summary) in %s\n' "$(grep -c '' 
 printf 'bench/cold-e2e: work=%s artifacts=%s\n' "$work" "$artifacts"
 
 if [ "$any_fail" -ne 0 ]; then
-  grep -E '"tool":"walsy-cli".*("artifacts_ok":0|"quality_ok":0)' "$jsonl" | while IFS= read -r row; do
+  grep -E '"tool":"walsy-cli".*("delivered":0|"artifacts_ok":0|"quality_ok":0)' "$jsonl" | while IFS= read -r row; do
     p=$(sfield "$row" preset)
     out=$(sfield "$row" out)
     printf 'bench/cold-e2e: FAILED COMMAND: %s --walsy-pipeline %s --walsy-autorun %s\n' "$cli" "$p" "$out" >&2
     cat "$out/pipeline.log" >&2
   done || true
-  die "artifact/quality checks failed; see $jsonl"
+  die "contract checks failed; see $jsonl"
 fi

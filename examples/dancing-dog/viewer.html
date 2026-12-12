@@ -66,6 +66,14 @@ footer{font-size:11px;color:#5d6673;margin-top:8px;line-height:1.5}
       <option value="scan">Slice scan</option>
       <option value="explode">Exploded</option>
     </select></label>
+  <label>Style
+    <select id="style">
+      <option value="pixel">Pixel</option>
+      <option value="eagle">Eagle</option>
+      <option value="xbr">xBR</option>
+      <option value="urp">URP</option>
+      <option value="smooth">Smooth</option>
+    </select></label>
   <div class="checks">
     <label class="check"><input id="chkLight" type="checkbox" checked>Light</label>
     <label class="check"><input id="chkShadow" type="checkbox" checked>Shadow</label>
@@ -89,13 +97,82 @@ const qnum = (key, fallback, min, max) => {
   return Number.isFinite(v) ? clampN(v, min, max) : fallback;
 };
 const MAX_CANVAS_SIDE = 16384, MAX_CANVAS_AREA = 16384 * 16384, MAX_VOXELS = 1 << 23, MAX_ART_PX = 1 << 22;
+// Style is a screen-only render policy. It never enters the embedded payload or
+// the 1x artData/export path; the default pixel profile keeps the nearest blit.
+const STYLES = {
+  pixel:  { name: 'Pixel',  nearest: true,  smoothing: false, edge: 0,    blend: 0,    threshold: 1 << 30, ring: false, palette: false },
+  eagle:  { name: 'Eagle',  nearest: false, smoothing: false, edge: 0.42, blend: 0.18, threshold: 96,     ring: true,  palette: true },
+  xbr:    { name: 'xBR',    nearest: false, smoothing: false, edge: 0.55, blend: 0.26, threshold: 72,     ring: true,  palette: true },
+  urp:    { name: 'URP',    nearest: false, smoothing: true,  edge: 0.32, blend: 0.30, threshold: 110,    ring: true,  palette: false },
+  smooth: { name: 'Smooth', nearest: false, smoothing: true,  edge: 0,    blend: 0.42, threshold: 1 << 30, ring: false, palette: false }
+};
+const styleId = (id) => Object.prototype.hasOwnProperty.call(STYLES, id) ? id : 'pixel';
+const STYLE_ID = styleId(Q.get('style'));
+const activeStyle = () => STYLES[styleId(state.style)] || STYLES.pixel;
+const luma8 = (r, g, b) => (r * 77 + g * 150 + b * 29) >> 8;
+let styleOut = null;
+function applyScreenStyle(st){
+  if (!st || st.nearest) return;
+  const w = view.width, h = view.height;
+  if (w < 3 || h < 3 || w * h > MAX_CANVAS_AREA) return;
+  const img = ctx.getImageData(0, 0, w, h);
+  const src = img.data;
+  if (!styleOut || styleOut.length !== src.length) styleOut = new Uint8ClampedArray(src.length);
+  styleOut.set(src);
+  const stride = w * 4;
+  const dist2 = (i, tr, tg, tb) => {
+    const dr = src[i] - tr, dg = src[i + 1] - tg, db = src[i + 2] - tb;
+    return dr * dr + dg * dg + db * db;
+  };
+  for (let y = 1; y < h - 1; y++){
+    const row = y * stride;
+    for (let x = 1; x < w - 1; x++){
+      const o = row + x * 4, l = o - 4, r = o + 4, u = o - stride, d = o + stride;
+      const cr = src[o], cg = src[o + 1], cb = src[o + 2];
+      const cc = luma8(cr, cg, cb);
+      const diff = Math.abs(cc - luma8(src[l], src[l + 1], src[l + 2]))
+        + Math.abs(cc - luma8(src[r], src[r + 1], src[r + 2]))
+        + Math.abs(cc - luma8(src[u], src[u + 1], src[u + 2]))
+        + Math.abs(cc - luma8(src[d], src[d + 1], src[d + 2]));
+      const ar = (src[l] + src[r] + src[u] + src[d]) * 0.25;
+      const ag = (src[l + 1] + src[r + 1] + src[u + 1] + src[d + 1]) * 0.25;
+      const ab = (src[l + 2] + src[r + 2] + src[u + 2] + src[d + 2]) * 0.25;
+      let nr, ng, nb;
+      if (diff > st.threshold){
+        nr = cr + (cr - ar) * st.edge;
+        ng = cg + (cg - ag) * st.edge;
+        nb = cb + (cb - ab) * st.edge;
+      } else {
+        nr = cr + (ar - cr) * st.blend;
+        ng = cg + (ag - cg) * st.blend;
+        nb = cb + (ab - cb) * st.blend;
+      }
+      if (st.ring){
+        nr = clampN(nr, Math.min(cr, src[l], src[r], src[u], src[d]), Math.max(cr, src[l], src[r], src[u], src[d]));
+        ng = clampN(ng, Math.min(cg, src[l + 1], src[r + 1], src[u + 1], src[d + 1]), Math.max(cg, src[l + 1], src[r + 1], src[u + 1], src[d + 1]));
+        nb = clampN(nb, Math.min(cb, src[l + 2], src[r + 2], src[u + 2], src[d + 2]), Math.max(cb, src[l + 2], src[r + 2], src[u + 2], src[d + 2]));
+      }
+      if (st.palette){
+        let best = o, bd = dist2(o, nr, ng, nb);
+        let dd = dist2(l, nr, ng, nb); if (dd < bd){ bd = dd; best = l; }
+        dd = dist2(r, nr, ng, nb); if (dd < bd){ bd = dd; best = r; }
+        dd = dist2(u, nr, ng, nb); if (dd < bd){ bd = dd; best = u; }
+        dd = dist2(d, nr, ng, nb); if (dd < bd){ best = d; }
+        nr = src[best]; ng = src[best + 1]; nb = src[best + 2];
+      }
+      styleOut[o] = nr; styleOut[o + 1] = ng; styleOut[o + 2] = nb; styleOut[o + 3] = src[o + 3];
+    }
+  }
+  img.data.set(styleOut);
+  ctx.putImageData(img, 0, 0);
+}
 const DEFAULTS = {
   angle: qnum('angle', 35, 0, 360), squash: qnum('squash', 0.75, MIN_SQ, 1), spacing: qnum('spacing', 1, 0, 4), scale: qnum('scale', 6, 2, 14), slices: qnum('slices', 0, 0, 256), // 0 = embedded strip's slice count
   playing: Q.get('playing') !== '0', time: qnum('time', 40, 0, 100), sun: qnum('sun', 315, 0, 360), light: true, shadow: true, outline: true,
-  mode: Q.get('mode') || 'stack'
+  mode: Q.get('mode') || 'stack', style: STYLE_ID
 };
 const state = { ...DEFAULTS, dirty: true, lastMs: 0, capNote: '', drawNote: '' };
-const ids = ['title','meta','readout','play','restart','angle','angleOut','squash','squashOut','spacing','spacingOut','scale','scaleOut','slices','time','timeOut','sun','sunOut','chkLight','chkShadow','chkOutline','mode','file','export','stage','view'];
+const ids = ['title','meta','readout','play','restart','angle','angleOut','squash','squashOut','spacing','spacingOut','scale','scaleOut','slices','time','timeOut','sun','sunOut','chkLight','chkShadow','chkOutline','mode','style','file','export','stage','view'];
 const els = {};
 for (const id of ids) els[id] = document.getElementById(id);
 const view = els.view, ctx = view.getContext('2d');
@@ -113,6 +190,7 @@ const ENVS = [
   { t: 70,  bg: [250, 224, 200], amb: [0.80, 0.66, 0.58], sun: [1.26, 0.84, 0.58], sunI: 1.00, pool: 0.95, shadowA: 0.26, outline: [58, 36, 32], ground: [212, 178, 152] },
   { t: 100, bg: [12, 16, 28],    amb: [0.44, 0.50, 0.70], sun: [0.55, 0.66, 1.00], sunI: 0.92, pool: 1.5, shadowA: 0.18, outline: [8, 10, 18],  ground: [26, 30, 44] }
 ];
+
 
 function phaseName(t){
   if (t < 22) return 'Night';
@@ -630,8 +708,12 @@ function walsyDrawFrame(){
   bloom(px);
   if (state.outline) outlinePass(px, env);
   artCtx.putImageData(artData, 0, 0);
+  const st = activeStyle();
+  ctx.imageSmoothingEnabled = st.smoothing;
+  if (st.smoothing && 'imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, view.width, view.height);
   ctx.drawImage(art, 0, 0, artW, artH, 0, 0, view.width, view.height);
+  if (!st.nearest) applyScreenStyle(st);
   els.stage.style.background = 'rgb(' + (env.bg[0] | 0) + ',' + (env.bg[1] | 0) + ',' + (env.bg[2] | 0) + ')';
   state.lastMs = performance.now() - t0;
   updateReadout(env);
@@ -681,6 +763,7 @@ function sync(){
   els.scaleOut.textContent = state.scale + 'x';
   els.slices.value = String(state.slices);
   els.mode.value = state.mode;
+  els.style.value = state.style;
   els.chkLight.checked = state.light;
   els.chkShadow.checked = state.shadow;
   els.chkOutline.checked = state.outline;
@@ -772,6 +855,10 @@ els.sun.addEventListener('input', () => {
 els.mode.addEventListener('change', () => {
   state.mode = els.mode.value;
   layout();
+});
+els.style.addEventListener('change', () => {
+  state.style = styleId(els.style.value);
+  state.dirty = true;
 });
 els.chkLight.addEventListener('change', () => { state.light = els.chkLight.checked; state.dirty = true; });
 els.chkShadow.addEventListener('change', () => { state.shadow = els.chkShadow.checked; state.dirty = true; });

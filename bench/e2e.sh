@@ -1,11 +1,11 @@
 #!/bin/sh
 # End-to-end bench: prompt (preset) -> delivered objects, one JSON line per preset.
-# Usage: sh bench/e2e.sh [preset...]        (default: apple grape pear sword)
+# Usage: sh bench/e2e.sh [preset...]        (default: apple banana canta fener grape koltuk kule orange pear sandalye sword)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 results=${E2E_RESULTS:-$root/bench/e2e-results.jsonl}
-presets=${*:-apple banana grape koltuk orange}
+presets=${*:-apple banana canta fener grape koltuk kule orange pear sandalye sword}
 contract_ms=30000
 
 die() { printf 'bench/e2e: %s\n' "$1" >&2; exit 1; }

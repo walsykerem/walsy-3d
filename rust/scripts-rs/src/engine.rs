@@ -2284,6 +2284,18 @@ mod tests {
         assert_eq!(TEMPLATE.matches("/*__EMBEDDED_STACK__*/null").count(), 1);
         assert!(TEMPLATE.contains("https://www.linkedin.com/in/kerem-urhan-225870436/"));
         assert!(TEMPLATE.contains("https://github.com/walsykerem/walsy-3d"));
+        for needle in [
+            "const STYLES = {",
+            "const STYLE_ID = styleId(Q.get('style'));",
+            "if (!st.nearest) applyScreenStyle(st);",
+            "els.style.value = state.style;",
+            "ctx.imageSmoothingEnabled = st.smoothing;",
+        ] {
+            assert!(TEMPLATE.contains(needle), "missing style wiring: {needle}");
+        }
+        assert!(!TEMPLATE.contains("\"style\":"));
+        assert!(!TEMPLATE.contains("artData = applyScreenStyle"));
+        assert!(!TEMPLATE.contains("exportStrip(style"));
     }
 
     #[test]

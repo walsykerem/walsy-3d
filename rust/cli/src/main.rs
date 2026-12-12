@@ -480,26 +480,88 @@ impl Drop for TempDir {
     }
 }
 
+/// Build every app test binary once, then run the executables directly in four
+/// parallel groups. Concurrent `cargo test` arms sharing one target dir each
+/// re-uplift `release/views_to_slices` (remove+copy) on every invocation, so a
+/// sibling arm's test can spawn a missing binary. One build removes that race.
+fn app_test_executables(workspace: &Path, target: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(["test", "--offline", "--release", "--manifest-path"])
+        .arg(workspace.join("rust/app/Cargo.toml"))
+        .args(["--bins", "--no-run", "--message-format=json"]);
+    for test in &TESTS {
+        cmd.arg("--test").arg(test);
+    }
+    cmd.env("CARGO_TARGET_DIR", target).current_dir(workspace);
+    let (status, out, err) = bounded(cmd, step_timeout(), Stdio::null())?;
+    if !status.success() {
+        return Err(format!(
+            "global app tests: app test build exit {}; out={} err={}",
+            status.code().unwrap_or(-1),
+            out.lines().rev().take(4).collect::<Vec<_>>().join(" | "),
+            err.lines().rev().take(4).collect::<Vec<_>>().join(" | ")
+        ));
+    }
+    println!("global app tests build: PASS");
+    let mut exes: Vec<(String, PathBuf)> = Vec::new();
+    for line in out.lines() {
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let target_kind = json.get("target").and_then(|t| t.get("kind"));
+        let executable = json.get("executable").and_then(|e| e.as_str());
+        let (Some(kind), Some(exe)) = (target_kind, executable) else {
+            continue;
+        };
+        // `profile.test` separates the runnable test harness from the plain
+        // binary cargo also reports for `--bins` (same name, needs real argv).
+        let is_test = json["profile"]["test"] == serde_json::Value::Bool(true);
+        if !is_test {
+            continue;
+        }
+        if kind.as_array().is_some_and(|k| k.iter().any(|v| v.as_str() == Some("test"))) {
+            let name = json["target"]["name"]
+                .as_str()
+                .ok_or("global app tests: test target without a name")?;
+            exes.push((name.to_string(), PathBuf::from(exe)));
+        } else if kind.as_array().is_some_and(|k| k.iter().any(|v| v.as_str() == Some("bin"))) {
+            exes.push(("views_to_slices (unit tests)".into(), PathBuf::from(exe)));
+        }
+    }
+    let missing: Vec<&str> = TESTS
+        .iter()
+        .copied()
+        .filter(|t| !exes.iter().any(|(n, _)| n == t))
+        .collect();
+    if !missing.is_empty() || !exes.iter().any(|(n, _)| n == "views_to_slices (unit tests)") {
+        return Err(format!(
+            "global app tests: missing executables {missing:?} (unit binary present: {})",
+            exes.iter().any(|(n, _)| n == "views_to_slices (unit tests)")
+        ));
+    }
+    Ok(exes)
+}
+
 fn gates(workspace: &Path, target: &Path) -> Result<(), String> {
-    // The 27 app test binaries share no state, so four cargo groups run them side by
-    // side; one cargo command runs them one after another.
+    // The 27 app test binaries plus the unit binary share no state, so four
+    // groups run them side by side; within a group they share one CARGO_TARGET_DIR.
     const GROUPS: usize = 4;
+    let exes = app_test_executables(workspace, target)?;
     std::thread::scope(|scope| {
-        let apps: Vec<_> = TESTS
-            .chunks(TESTS.len().div_ceil(GROUPS))
+        let apps: Vec<_> = exes
+            .chunks(exes.len().div_ceil(GROUPS))
             .map(|chunk| {
-                let mut command = Command::new("cargo");
-                command
-                    .args(["test", "--offline", "-q", "--release", "--manifest-path"])
-                    .arg(workspace.join("rust/app/Cargo.toml"));
-                for test in chunk {
-                    command.arg("--test").arg(test);
-                }
-                command
-                    .env("CARGO_TARGET_DIR", target)
-                    .current_dir(workspace);
+                let chunk: Vec<(String, PathBuf)> = chunk.to_vec();
                 scope.spawn(move || -> Result<(), String> {
-                    run("global app tests", command)?;
+                    for (name, exe) in &chunk {
+                        let mut command = Command::new(exe);
+                        command
+                            .current_dir(workspace.join("rust/app"))
+                            .env("CARGO_TARGET_DIR", target);
+                        run(&format!("app tests: {name}"), command).map_err(|e| {
+                            format!("{e}")
+                        })?;
+                    }
                     Ok(())
                 })
             })
@@ -582,7 +644,6 @@ fn small_suites(workspace: &Path, target: &Path) -> Result<String, String> {
         });
         let units: Vec<_> = [
             ("rust/scripts-rs/Cargo.toml", "--tests", "scripts-rs integration tests"),
-            ("rust/app/Cargo.toml", "--bins", "app unit tests"),
             ("rust/mcp/Cargo.toml", "--bins", "mcp unit tests"),
             ("rust/lint-skill/Cargo.toml", "--bins", "lint-skill unit tests"),
         ]

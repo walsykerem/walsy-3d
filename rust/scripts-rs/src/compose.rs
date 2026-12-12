@@ -4,7 +4,8 @@
 use std::f64::consts::PI;
 
 pub const PRESETS: &[&str] = &[
-    "apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword",
+    "apple", "banana", "canta", "fener", "grape", "koltuk", "kule", "orange", "pear", "sandalye",
+    "sword",
 ];
 
 pub struct PresetDefaults {
@@ -43,6 +44,28 @@ pub fn defaults(kind: &str) -> Option<PresetDefaults> {
             dark_thresh: 70,
             bg_tol: 28,
         },
+        "canta" => PresetDefaults {
+            slices: 32,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.2,
+            rounded: false,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
+        "fener" => PresetDefaults {
+            slices: 44,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.12,
+            rounded: true,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
         "grape" => PresetDefaults {
             slices: 40,
             top_nose: "down",
@@ -65,8 +88,19 @@ pub fn defaults(kind: &str) -> Option<PresetDefaults> {
             dark_thresh: 70,
             bg_tol: 28,
         },
+        "kule" => PresetDefaults {
+            slices: 28,
+            top_nose: "down",
+            side_nose: "left",
+            order: "reading",
+            colours: 24,
+            shade: 0.2,
+            rounded: false,
+            dark_thresh: 70,
+            bg_tol: 28,
+        },
         "sandalye" => PresetDefaults {
-            slices: 24,
+            slices: 32,
             top_nose: "down",
             side_nose: "left",
             order: "reading",
@@ -118,8 +152,11 @@ pub fn sheet(kind: &str) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     match kind {
         "apple" => Ok(apple_sheet()),
         "banana" => Ok(banana_sheet()),
+        "canta" => Ok(furniture_sheet("koltuk")),
+        "fener" => Ok(pear_sheet()),
         "grape" => Ok(grape_sheet()),
         "koltuk" => Ok(furniture_sheet("koltuk")),
+        "kule" => Ok(sword_sheet()),
         "sandalye" => Ok(furniture_sheet("sandalye")),
         "orange" => Ok(orange_sheet()),
         "pear" => Ok(pear_sheet()),
@@ -1096,10 +1133,10 @@ fn furniture_spec(kind: &str) -> Option<FurnitureSpec> {
         },
         "sandalye" => FurnitureSpec {
             left: 12,
-            right: 34,
+            right: 28,
             back: 6,
             seat: 24,
-            foot: 28,
+            foot: 36,
             arms: false,
             tones: [
                 [96, 66, 30, 255],
@@ -1509,11 +1546,14 @@ mod tests {
     fn presets_drive_carve_defaults() {
         assert_eq!(defaults("apple").unwrap().slices, 40);
         assert_eq!(defaults("banana").unwrap().slices, 14);
+        assert_eq!(defaults("canta").unwrap().slices, 32);
+        assert_eq!(defaults("fener").unwrap().slices, 44);
         assert_eq!(defaults("grape").unwrap().slices, 40);
         assert_eq!(defaults("koltuk").unwrap().slices, 40);
+        assert_eq!(defaults("kule").unwrap().slices, 28);
         assert_eq!(defaults("orange").unwrap().slices, 64);
         assert_eq!(defaults("pear").unwrap().slices, 40);
-        assert_eq!(defaults("sandalye").unwrap().slices, 24);
+        assert_eq!(defaults("sandalye").unwrap().slices, 32);
         assert_eq!(defaults("sword").unwrap().slices, 40);
         assert!(sheet("koltuk").is_ok());
         assert!(sheet("pear").is_ok());
@@ -1525,7 +1565,7 @@ mod tests {
 
     #[test]
     fn presets_keep_full_carve_defaults() {
-        assert_eq!(PRESETS.len(), 8);
+        assert_eq!(PRESETS.len(), 11);
         for name in PRESETS {
             let d = defaults(name).unwrap_or_else(|| panic!("missing defaults: {name}"));
             assert!(sheet(name).is_ok(), "missing sheet: {name}");
