@@ -2083,7 +2083,8 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
         return Err(format!("multisort negative control failed: {a7_negative}"));
     }
     Ok(format!(
-        "gesture NEGATIVE=true -> ok=false, drift {negative_drift}px (positive {drift}px)"
+        "gesture NEGATIVE=true -> ok=false, drift {negative_drift}px (positive {drift}px); \
+         multisort NEGATIVE=true -> ok=false, order_ok=false, contiguous_ok=false"
     ))
 }
 
@@ -2123,18 +2124,12 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     ];
     let start = Instant::now();
     let log_path = dir.join("tests.log");
-    if std::env::var_os("WALSY_DEFER_TESTS").is_some() {
-        let note = "tests deferred to post-visual --walsy-gates\n";
-        fs::write(&log_path, note).map_err(|e| format!("cannot write tests.log: {e}"))?;
-        return Ok((
-            log_path.display().to_string(),
-            start.elapsed().as_micros(),
-            0,
-            "DEFERRED to post-visual --walsy-gates".into(),
-        ));
-    }
     let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
-    if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key) {
+    // The CLI gate arm proves the gesture harness only, so a cached verdict without
+    // the multisort marker is a partial gate: run the suite instead of trusting it.
+    if let Some((cached_log, controls)) = scripts_rs::gate::read(&root, &key)
+        && controls.contains("multisort")
+    {
         fs::write(&log_path, cached_log).map_err(|e| format!("cannot write tests.log: {e}"))?;
         // No process was spawned: the full gate passed on this exact source fingerprint.
         return Ok((
@@ -2581,20 +2576,15 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let mut spawns = 0usize;
     match pipeline_tests(&dir, &mut spawns) {
         Ok((evidence, us, count, controls)) => {
-            let deferred = controls.starts_with("DEFERRED");
             rows.push(PipelineRow {
                 step: "tests",
-                command: if deferred {
-                    "post-visual --walsy-gates".into()
-                } else {
-                    format!("cargo test --offline -q --test × {count}")
-                },
+                command: format!("cargo test --offline -q --test × {count}"),
                 spawns,
                 entry: "pipeline_tests",
                 elapsed_us: us,
                 unit: "µs/test-binary".into(),
-                evidence: format!("{evidence}; A6 negative control: {controls}"),
-                status: if deferred { "DEFERRED" } else { "PASS" },
+                evidence: format!("{evidence}; browser controls: {controls}"),
+                status: "PASS",
             })
         }
         Err(e) => {
@@ -2655,7 +2645,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         elapsed_us: total_us,
         unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
         evidence: dir.join("autopipeline-report.md").display().to_string(),
-        status: if errors.is_empty() && rows.iter().all(|r| r.status != "DEFERRED") {
+        status: if errors.is_empty() {
             "PASS"
         } else {
             "FAIL"
@@ -2669,7 +2659,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             row.step, row.elapsed_us, row.unit, row.evidence
         );
     }
-    if errors.is_empty() && rows.iter().all(|r| r.status != "DEFERRED") {
+    if errors.is_empty() {
         Ok(())
     } else {
         Err(format!("{}; report: {report}", errors.join("; ")))

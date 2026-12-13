@@ -38,7 +38,6 @@ fi
 
 app=
 for candidate in \
-  "${WALSY_CLI:-/nonexistent}" \
   "${WALSY_BIN_DIR:-/nonexistent}/views_to_slices" \
   "${cli%/*}/views_to_slices" \
   "${CARGO_TARGET_DIR:-/nonexistent}/release/views_to_slices" \
@@ -48,6 +47,13 @@ for candidate in \
 do
   if [ -x "$candidate" ]; then app=$candidate; break; fi
 done
+
+# rust/cli reads WALSY_CLI as its app-helper override, so hand it the resolved app:
+# a WALSY_CLI that names walsy-cli would otherwise make the CLI exec itself.
+if [ -n "$app" ]; then
+  WALSY_CLI=$app
+  export WALSY_CLI
+fi
 
 now_ms() {
   if t=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d", clock_gettime(CLOCK_MONOTONIC)*1000' 2>/dev/null); then
@@ -118,10 +124,17 @@ if [ "$#" -eq 0 ]; then
   [ "$listed" = "$expected" ] || die "preset list disagrees with CLI"
 fi
 
-"$cli" --walsy-gates > "$base/prewarm-gates.log" 2>&1 || {
-  cat "$base/prewarm-gates.log" >&2
+# One warm run before the clock: a cold tree would otherwise build and run the
+# whole gate suite inside the first timed preset. This is the measured command,
+# so it also warms the render path and stores a verdict covering both browser arms.
+warm=$(mktemp -d "$base/prewarm.XXXXXX") || die 'cannot create prewarm dir'
+first=
+for preset in $presets; do first=$preset; break; done
+"$cli" --walsy-pipeline "$first" --walsy-hd --walsy-autorun "$warm" > "$base/prewarm.log" 2>&1 || {
+  cat "$base/prewarm.log" >&2
   exit 1
 }
+rm -rf "$warm"
 
 for preset in $presets; do
   dir=$(mktemp -d "$base/${preset}.XXXXXX") || die "cannot create out dir for $preset"

@@ -102,19 +102,10 @@ export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 prewarm_tests() {
   export CARGO_TARGET_DIR="$target"
   set -e
-  app_flags=''
-  for t in global global_a1_cli_contract global_a1_pipeline_index global_a3_mesh_bridge \
-    global_a1_global_html global_a1_skill_gate global_a1_autopipeline_gates \
-    global_a2_frames_strict_inspect global_a2_front_back_mirror global_a2_shape_spec \
-    global_a2_shape_stdin_verdict global_a2_side_nose global_a2_slices_max \
-    global_a2_slices_one global_a2_slices_zero global_t01_payload_contract \
-    global_t02_slice_contract global_t03_dog_parity global_t04_turntable \
-    global_t05_zoom_anchor global_t06_slide_scan global_t07_projection \
-    global_t08_html_links global_t10_gate_chain global_t12_viewer_keys \
-    global_t12_viewer_script_drift global_t_presets; do
-    app_flags="$app_flags --test $t"
-  done
-  cargo test --offline -q --release --no-run --bins --manifest-path "$work/rust/app/Cargo.toml" $app_flags
+  # The pipeline's tests row already builds and runs the integration targets; only
+  # the bare `global` target is exclusive to the gate, so compile that plus the
+  # suites the gate runs on their own.
+  cargo test --offline -q --release --no-run --bins --test global --manifest-path "$work/rust/app/Cargo.toml"
   cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t11_mcp_protocol --manifest-path "$work/rust/mcp/Cargo.toml"
   cargo test --offline -q --release --no-run --bins --test global_t09_lint_negative --manifest-path "$work/rust/lint-skill/Cargo.toml"
@@ -198,8 +189,8 @@ if [ -n "$render_chrome" ]; then
   printf 'bench/cold-e2e: viewer render chrome %s\n' "$render_chrome"
 fi
 
-# Compile gate binaries while the five presets render; e2e has no cargo step
-# because pipeline_tests is deferred to the post-visual gate run.
+# Compile the gate-only test binaries while e2e runs: its warm pipeline builds the
+# integration targets the pipeline's tests row needs, these are the gate's own.
 x0=$(now_ms)
 prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
 prewarm_pid=$!

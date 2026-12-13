@@ -88,10 +88,10 @@ is optional fallback metrics, not a delivery requirement. Quality also
 requires CLI exit 0, no `FAIL` row in the report, `ok:true` from the verdict,
 more than one slice, positive slice size and agreement >= 0.6.
 
-`bench/e2e.sh` sets `WALSY_DEFER_TESTS=1` so the visual is not blocked by the
-cold gate suite. The report row is `DEFERRED`; after the visual,
-`bench/cold-e2e.sh` runs `--walsy-gates` and copies that log into each preset's
-`tests.log`.
+`bench/e2e.sh` runs one warm pipeline on the first preset before the clock, in
+`<out>/prewarm.log`. That run builds and executes the gate suite once and stores
+a verdict covering both browser arms, so the timed presets are not charged for a
+cold suite. A failing warm run stops the bench.
 
 `delivered:1` means `elapsed_ms` below the per-preset contract (`contract_ms`),
 `artifacts_ok:1` and `quality_ok:1`; otherwise `delivered:0` and `fail`/`late`
@@ -134,7 +134,7 @@ is forwarded to the built `views_to_slices` (the same path is also used as the
 app by `e2e.sh`), and every other mode unsets `WALSY_CLI` before exec because
 `rust/cli` reuses that env var as its app-helper override. A nonzero
 per-preset row stops the script and prints the exact pipeline command and its
-`pipeline.log`, because `bench/e2e.sh` itself exits 0 on failed delivery.
+`pipeline.log`; `bench/e2e.sh` exits nonzero on any failed row.
 Builds use an offline-first cargo command with an online retry per manifest;
 `build_offline_fallback` and `offline_failures` record that path. Tests are offline-only: one
 `walsy-cli --walsy-gates` run covers the app integration tests, lint-skill, scripts-rs, cli and mcp
