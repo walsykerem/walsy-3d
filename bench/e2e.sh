@@ -55,6 +55,13 @@ if [ -n "$app" ]; then
   export WALSY_CLI
 fi
 
+# The lint rows shell out to rust/lint-skill, which rebuilds itself when stale.
+# Warm it outside the clock: a stale binary cost 20 s and blew a 30 s contract.
+if [ -f "$root/rust/lint-skill/Cargo.toml" ]; then
+  cargo build --offline -q --release --manifest-path "$root/rust/lint-skill/Cargo.toml" ||
+    die "lint-skill build failed; warm it before timing"
+fi
+
 now_ms() {
   if t=$(perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d", clock_gettime(CLOCK_MONOTONIC)*1000' 2>/dev/null); then
     printf '%s' "$t"
