@@ -2228,7 +2228,9 @@ fn pipeline_tests(dir: &Path, spawns: &mut usize) -> Result<(String, u128, usize
     };
     let elapsed_us = start.elapsed().as_micros();
     fs::write(&log_path, &log).map_err(|e| format!("cannot write tests.log: {e}"))?;
-    // Cache only a fully passing gate; a tree with any changed source/key reruns.
+    // Cache only a fully passing gate; a tree with any changed source/key reruns. The
+    // suites above may rebuild binaries, so store under the key the next run computes.
+    let key = scripts_rs::gate::key(&root, &scripts_rs::gate::chrome_path().unwrap_or_default());
     scripts_rs::gate::write(&root, &key, &log, &controls);
     Ok((
         log_path.display().to_string(),
