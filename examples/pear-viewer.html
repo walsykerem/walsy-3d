@@ -91,6 +91,18 @@ const EPS = 1e-6;
 const MIN_SQ = 0.45, MAX_SINP = Math.sqrt(1 - MIN_SQ * MIN_SQ);
 const sinPitch = () => Math.sqrt(Math.max(0, 1 - state.squash * state.squash));
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
+// Ground-plane Y-sort for whole stacks; one object's slices stay together.
+function walsySortStacks(objects, angleDeg){
+  const a = angleDeg * DEG, sa = Math.sin(a), ca = Math.cos(a);
+  const order = objects.map((o, i) => ({ i, n: o.n, d: o.ground[0] * sa + o.ground[1] * ca }))
+    .sort((p, q) => (p.d - q.d) || (p.i - q.i));
+  const draws = [];
+  for (const entry of order) {
+    const n = Math.max(0, Math.floor(entry.n));
+    for (let z = 0; z < n; z++) draws.push({ object: entry.i, z: z });
+  }
+  return draws;
+}
 const Q = new URLSearchParams(location.search);
 const qnum = (key, fallback, min, max) => {
   const v = Q.has(key) ? Number(Q.get(key)) : fallback;

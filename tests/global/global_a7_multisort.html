@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>global a7 shipped-viewer multi-stack ground sort contract</title>
+<style>
+body{font:12px/1.4 ui-monospace,Menlo,monospace;background:#eceef1;color:#1c2026;margin:12px}
+iframe{width:420px;height:420px;border:1px solid #d7dbe0;background:#f7f8f9}
+pre{white-space:pre-wrap;word-break:break-all}
+</style>
+</head>
+<body>
+<p style="font:12px/1.6 ui-monospace,Menlo,monospace;word-break:break-all"><a href="https://www.linkedin.com/in/kerem-urhan-225870436/" title="my linkedin → https://www.linkedin.com/in/kerem-urhan-225870436/">my linkedin<span> → https://www.linkedin.com/in/kerem-urhan-225870436/</span></a> <a href="https://github.com/walsykerem/walsy-3d" title="github star me → https://github.com/walsykerem/walsy-3d">github star me<span> → https://github.com/walsykerem/walsy-3d</span></a></p>
+<iframe id="ship" src="../../examples/dancing-dog/viewer.html" title="shipped viewer ground sort"></iframe>
+<pre id="result">pending</pre>
+<script>
+(function () {
+  'use strict';
+  // Mutation target for the negative control: false → true.
+  const NEGATIVE = false;
+  const r = {
+    ok: false, negative: NEGATIVE, error: null, loaded: false, helper: false,
+    order_ok: false, contiguous_ok: false, single_ok: false, linked: false,
+    angles: null
+  };
+  const emit = () => {
+    document.getElementById('result').textContent = JSON.stringify(r);
+  };
+  const finish = (err) => {
+    if (err) r.error = String(err && err.message || err);
+    r.ok = !r.error && r.loaded && r.helper && r.order_ok && r.contiguous_ok &&
+      r.single_ok && r.linked;
+    emit();
+  };
+  const frame = document.getElementById('ship');
+  frame.addEventListener('load', () => setTimeout(run, 150));
+
+  function run() {
+    try {
+      const w = frame.contentWindow;
+      if (typeof w.walsySortStacks !== 'function') throw new Error('shipped viewer walsySortStacks missing');
+      r.loaded = true;
+      r.helper = true;
+      if (NEGATIVE) {
+        // Negative control: interleave slices across objects instead of drawing whole stacks.
+        w.walsySortStacks = function (objects) {
+          const draws = [];
+          for (let z = 0; z < 4; z++) {
+            for (let i = 0; i < objects.length; i++) {
+              if (z < Math.floor(objects[i].n)) draws.push({ object: i, z: z });
+            }
+          }
+          return draws;
+        };
+      }
+
+      const objects = [
+        { ground: [2, 0], n: 3 },
+        { ground: [0, 10], n: 2 },
+        { ground: [-4, -3], n: 4 }
+      ];
+      const angles = [0, 90, 180, 270, 37];
+      const expect = (angle) => objects
+        .map((o, i) => ({ i, d: o.ground[0] * Math.sin(angle * Math.PI / 180) +
+                             o.ground[1] * Math.cos(angle * Math.PI / 180) }))
+        .sort((p, q) => (p.d - q.d) || (p.i - q.i))
+        .map((p) => p.i);
+
+      let orderOk = true, contiguousOk = true;
+      for (const angle of angles) {
+        const draws = w.walsySortStacks(objects, angle);
+        const seq = draws.map((d) => d.object);
+        const zs = draws.map((d) => d.z);
+        const wanted = expect(angle);
+        const whole = wanted.reduce((sum, i) => sum + Math.max(0, objects[i].n), 0);
+        const wantSeq = wanted.flatMap((i) => Array.from({ length: Math.max(0, objects[i].n) }, () => i));
+        const wantZs = wanted.flatMap((i) => Array.from({ length: Math.max(0, objects[i].n) }, (_, z) => z));
+        if (draws.length !== whole || JSON.stringify(seq) !== JSON.stringify(wantSeq) ||
+            JSON.stringify(zs) !== JSON.stringify(wantZs)) contiguousOk = false;
+        const uniq = seq.filter((v, i) => i === 0 || v !== seq[i - 1]);
+        if (JSON.stringify(uniq) !== JSON.stringify(wanted)) orderOk = false;
+      }
+      r.order_ok = orderOk;
+      r.contiguous_ok = contiguousOk;
+      r.angles = angles.length;
+
+      const one = w.walsySortStacks([{ ground: [7, -5], n: 3 }], 123);
+      r.single_ok = one.length === 3 && one.every((d, k) => d.object === 0 && d.z === k);
+
+      const anchor = (label, url) => Array.from(document.querySelectorAll('a[href]'))
+        .some((a) => a.getAttribute('href') === url && a.textContent.includes(label + ' → ' + url));
+      r.linked = anchor('my linkedin', 'https://www.linkedin.com/in/kerem-urhan-225870436/') &&
+        anchor('github star me', 'https://github.com/walsykerem/walsy-3d');
+      finish();
+    } catch (e) {
+      finish(e);
+    }
+  }
+})();
+</script>
+</body>
+</html>

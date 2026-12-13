@@ -558,10 +558,10 @@ fn help_lists_every_compose_preset_from_the_source() {
     let out = run(&["--help"]);
     ok(&out, "help");
     let text = String::from_utf8_lossy(&out.stdout);
-    let stale = "{apple,banana,grape,koltuk,orange,pear,sandalye,sword}";
+    let stale = "{apple,banana,canta,fener,grape,koltuk,kule,orange,pear,sandalye,sword}";
     assert!(
         !text.contains(stale),
-        "stale 8-name compose list still in help: {text}"
+        "stale 11-name compose list still in help: {text}"
     );
     let expected = format!("{{{}}}", scripts_rs::compose::PRESETS.join(","));
     assert!(

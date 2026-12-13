@@ -1,11 +1,11 @@
 #!/bin/sh
 # End-to-end bench: prompt (preset) -> delivered objects, one JSON line per preset.
-# Usage: sh bench/e2e.sh [preset...]        (default: apple banana canta fener grape koltuk kule orange pear sandalye sword)
+# Usage: sh bench/e2e.sh [preset...]        (default: apple banana grape koltuk orange pear sandalye sword)
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 results=${E2E_RESULTS:-$root/bench/e2e-results.jsonl}
-presets=${*:-apple banana canta fener grape koltuk kule orange pear sandalye sword}
+presets=${*:-apple banana grape koltuk orange pear sandalye sword}
 contract_ms=30000
 
 die() { printf 'bench/e2e: %s\n' "$1" >&2; exit 1; }
@@ -104,7 +104,7 @@ host=$(uname -s)-$(uname -m)
 for preset in $presets; do
   dir=$(mktemp -d "$base/${preset}.XXXXXX") || die "cannot create out dir for $preset"
   verdict_dir=$(mktemp -d "${TMPDIR:-/tmp}/walsy-e2e-verdict.XXXXXX") || die 'cannot create verdict dir'
-  files='slices.png check.png viewer.html negative-control.txt tests.log autopipeline-report.md'
+  files='slices.png check.png viewer.html normals.png emissive.png model.glb model.stl model.obj model.3mf model.step turntable.png inspect-result.json negative-control.txt tests.log autopipeline-report.md'
   angle20_name=$preset-angle-20.png
   angle115_name=$preset-angle-115.png
 
@@ -115,7 +115,7 @@ for preset in $presets; do
 
   start=$(now_ms)
   visual_ms=0
-  WALSY_DEFER_TESTS=1 "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
+  "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
   while :; do
     if [ "$visual_ms" -eq 0 ] && [ -s "$dir/$angle20_name" ]; then
@@ -179,6 +179,8 @@ for preset in $presets; do
 
   report_ok=1
   grep -q '| FAIL |' "$dir/autopipeline-report.md" 2>/dev/null && report_ok=0
+  grep -q '| DEFERRED |' "$dir/autopipeline-report.md" 2>/dev/null && report_ok=0
+  grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' "$dir/inspect-result.json" 2>/dev/null || report_ok=0
   quality_ok=0
   if [ "$verdict_ok" -eq 1 ] && [ "$cli_ok" -eq 1 ] && [ "$report_ok" -eq 1 ] &&
      [ "$slices" -gt 1 ] && [ "$slice_w" -gt 0 ] && [ "$slice_h" -gt 0 ] &&

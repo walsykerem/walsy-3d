@@ -5,7 +5,7 @@ root=${1:-.}
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 reader="$here/json_read.sh"
 errors=0
-cli_presets="apple banana canta fener grape koltuk kule orange pear sandalye sword"
+cli_presets="apple banana grape koltuk orange pear sandalye sword"
 
 err() {
   printf '%s\n' "$1" >&2
@@ -82,6 +82,13 @@ else
   if grep -q 'FAILED' "$tests" || [ "$suites" -lt 2 ]; then
     err "tests.log has failures or too few suites"
   fi
+  if grep -q 'DEFERRED' "$tests"; then
+    err "tests.log has deferred rows"
+  fi
+fi
+
+if grep -R -q --include=autopipeline-report.md '| DEFERRED |' "$root" 2>/dev/null; then
+  err "autopipeline report has DEFERRED rows"
 fi
 
 secret_errors=$(python3 - "$root" <<'PY'

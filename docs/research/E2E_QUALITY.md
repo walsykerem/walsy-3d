@@ -9,9 +9,9 @@ Research only for `bench/e2e.sh` and this file. `bench/oneshot.sh`, source and `
 Workspace `/Users/keremurhan/walsy-work/base`, indexed 89 files.
 
 - `bench/oneshot.sh:60-73` defines the 13 named steps. `bench/oneshot.sh:41-54` times only process execution and prints a markdown table; it has no agent-turn or total field.
-- `SKILL.md:22-33` makes per-step gates mandatory; `SKILL.md:238-249` requires cost visibility, cheap probes first, no re-running passing gates, and final hard gates.
-- `references/cli.md:10-24` shows the fast CLI paths: `--walsy-flags`, `--walsy-verify`, `--walsy-inspect`, `--walsy-gates`, `--walsy-pipeline`. `--walsy-gates` overlaps the app test thread, so wall time is not a sum of suites.
-- `SKILL.md:168-179` defines `--walsy-compose`, `--walsy-shape`, `--walsy-spec`, `--walsy-verdict` and `--walsy-gbnf`; these are the static inputs that remove discovery.
+- `SKILL.md` "Goal and Gate" makes per-step gates mandatory; "Cost and gates" requires cost visibility, cheap probes first, no re-running passing gates, and final hard gates.
+- `references/cli.md:10-24` shows the fast CLI paths: `--walsy-flags`, `--walsy-verify`, `--walsy-inspect`, `--walsy-gates`, `--walsy-pipeline`. `--walsy-gates` overlaps the app test thread, so wall time is not a sum of suites. Canonical delivery is `--walsy-pipeline <preset> --walsy-autorun <dir>`; `--walsy-coldstart` is its alias. `--list-presets` is the source of truth for preset names; the prompt object to preset table is in `README.md` and `SKILL.md`.
+- `SKILL.md` "Step 2. Carve and inspect" defines `--walsy-compose`, `--walsy-shape`, `--walsy-spec`, `--walsy-verdict` and `--walsy-gbnf`; these are the static inputs that remove discovery.
 
 ## External research
 
@@ -39,7 +39,9 @@ is the full pipeline to artifact readiness including verdict and report checks.
 They are different clocks: neither is a model turn or an agent-turn measure.
 First image time and total run time come from `<dir>/autopipeline-report.md`
 and the timing fields in these rows. Report both as measured; do not quote a
-fixed total-time number.
+fixed total-time number. Preset choice happens before the clock starts. The rows
+measure CLI carving and delivery from that preset; they do not measure discovery,
+prompt-to-preset interpretation or model turns.
 
 ## Risks
 

@@ -58,7 +58,22 @@ views_to_slices --walsy-shape examples/sword.shape out/sword-slices.png
 
 ## Delivery contract
 
-Input: object name + style intent → one existing preset from `walsy-cli --list-presets`. Run from the skill root:
+Input: object name + style intent → one existing preset from `walsy-cli --list-presets`. `--list-presets` is the source of truth for preset names. Map the prompt object before starting the CLI clock; the CLI times carving and delivery from an already chosen preset, not discovery or prompt interpretation.
+
+| Prompt object | Preset |
+| --- | --- |
+| apple / elma | `apple` |
+| banana / muz | `banana` |
+| grape / üzüm | `grape` |
+| pear / armut | `pear` |
+| orange / portakal | `orange` |
+| chair / sandalye | `sandalye` |
+| armchair / koltuk | `koltuk` |
+| sword / kılıç | `sword` |
+
+Bag (`çanta`), lantern (`fener`) and tower (`kule`) have no sheet of their own. They were aliases of `koltuk`, `pear` and `sword`; they are not presets. Ask for one of the eight objects above or use `--walsy-shape` for a new object.
+
+Canonical delivery command (`--walsy-coldstart` is an alias). Run from the skill root:
 
 ```sh
 env/walsy-cli-target/release/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>

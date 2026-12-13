@@ -381,4 +381,49 @@ fn list_presets_prints_the_single_source_in_order() {
         format!("{}\n", scripts_rs::compose::PRESETS.join("\n"))
     );
     assert!(out.stderr.is_empty(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    for name in ["canta", "fener", "kule"] {
+        assert!(
+            !String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line == name),
+            "retired preset still discoverable: {name}"
+        );
+    }
+}
+
+#[test]
+fn coldstart_is_an_alias_of_the_canonical_pipeline_flag() {
+    for hd in [false, true] {
+        let mut canonical = cli();
+        canonical
+            .args(["--walsy-pipeline", "koltuk", "--walsy-autorun", "out/a"])
+            .env("WALSY_CLI", "/nonexistent/views_to_slices");
+        let mut alias = cli();
+        alias
+            .args(["--walsy-coldstart", "koltuk", "--walsy-autorun", "out/a"])
+            .env("WALSY_CLI", "/nonexistent/views_to_slices");
+        if hd {
+            canonical.arg("--walsy-hd");
+            alias.arg("--walsy-hd");
+        }
+        let a = canonical.output().expect("run canonical pipeline");
+        let b = alias.output().expect("run alias pipeline");
+        assert!(!a.status.success(), "canonical pipeline must reach the helper");
+        assert_eq!(a.status.code(), b.status.code(), "alias exit differs");
+        assert_eq!(
+            String::from_utf8_lossy(&a.stdout),
+            String::from_utf8_lossy(&b.stdout),
+            "alias stdout differs"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&a.stderr),
+            String::from_utf8_lossy(&b.stderr),
+            "alias stderr differs"
+        );
+        assert!(
+            String::from_utf8_lossy(&a.stderr).contains("WALSY_CLI is set but is not a file"),
+            "pipeline did not reach dispatch: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+    }
 }

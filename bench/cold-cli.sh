@@ -6,7 +6,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${COLD_E2E_OUT:-$root/bench/cold-e2e.jsonl}
 phases_out=${COLD_E2E_PHASES:-$(dirname "$out")/phases.json}
-presets=${*:-apple banana canta fener grape koltuk kule orange pear sandalye sword}
+presets=${*:-apple banana grape koltuk orange pear sandalye sword}
 clock() { python3 -c 'import time; print(time.perf_counter())'; }
 work=$(mktemp -d "${TMPDIR:-/private/var/folders/_h/qvftqp9j125dppqpdv8kyb8m0000gn/T}/walsy-cold-e2e.XXXXXX")
 cleanup() { [ -n "${COLD_E2E_KEEP:-}" ] || rm -rf "$work"; }

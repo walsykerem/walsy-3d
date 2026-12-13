@@ -139,8 +139,8 @@ printf 'build_ms=%s build_offline_fallback=%s offline_failures=%s\n' \
 # in $target and the delivery below switches back to it.
 export CARGO_TARGET_DIR="$target"
 # lint check/verify are preset-independent; one cold-run result is enough. The
-# wrapper replays stdout/stderr/exit for later presets so eight deliveries do not
-# launch sixteen identical Chrome verifications.
+# wrapper replays stdout/stderr/exit for later presets so no extra Chrome
+# verification launches for each delivery.
 lint_real=$target/release/lint-skill
 lint_cache=$work/lint-memo
 lint_memo=$work/lint-skill-memo

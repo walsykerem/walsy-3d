@@ -6,8 +6,16 @@ each row also records what the carve produced: slice count and size, strip bytes
 and the four-view agreement score. A row without agreement is not comparable to
 another row: two strips of the same preset should agree to 3 decimals.
 
+Both benches time CLI work from an already chosen preset. They do not time
+prompt-to-preset interpretation, `--list-presets` discovery or model turns.
+`walsy-cli --list-presets` is the source of truth for preset names; the prompt
+object to preset table is in `README.md` and `SKILL.md`. Choose the preset before
+starting the clock. The canonical delivery command is
+`walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>`; `--walsy-coldstart`
+is its alias.
+
 ```sh
-sh bench/run.sh                          # all presets from walsy-cli --list-presets, 3 runs each
+sh bench/run.sh                          # hard-coded preset list, must match walsy-cli --list-presets, 3 runs each
 sh bench/run.sh grape sword              # named presets
 OUT=/tmp/x.jsonl RUNS=5 sh bench/run.sh  # elsewhere, more repetitions
 ```
@@ -51,8 +59,9 @@ carves, including process spawn.
 
 ## End-to-end delivery bench
 
-`sh bench/e2e.sh [preset...]` (default: all names from `walsy-cli --list-presets`) measures the
-prompt -> delivered-objects contract. It appends one JSON line per preset to
+`sh bench/e2e.sh [preset...]` measures the prompt -> delivered-objects contract.
+Its default preset list is hard-coded in `bench/e2e.sh` and must match
+`walsy-cli --list-presets`; pass presets explicitly for a controlled run. It appends one JSON line per preset to
 `bench/e2e-results.jsonl` (`E2E_RESULTS` overrides the path). Each run uses a
 fresh directory under `bench/e2e-out` (`E2E_OUT` overrides it; TMPDIR is used
 when that directory cannot be created) and invokes

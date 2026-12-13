@@ -383,6 +383,21 @@ fn parse(raw: &[&OsString]) -> Result<Option<Options>, String> {
             .as_ref()
             .map(|dir| Path::new(dir).join(name).to_string_lossy().into_owned())
     };
+    if o.autopipeline.is_some() {
+        // The timed run delivers the 3D artifact set from the same carve.
+        if o.normals.is_none() {
+            o.normals = autorun_path("normals.png");
+        }
+        if o.emissive.is_none() {
+            o.emissive = autorun_path("emissive.png");
+        }
+        if o.export.is_none() {
+            o.export = autorun_path("model.glb");
+        }
+        if o.turntable.is_none() {
+            o.turntable = autorun_path("turntable.png");
+        }
+    }
     let auto_out = autorun_path("slices.png");
     if let Some(path) = autorun_path("check.png")
         && !o.explicit.contains(&"--walsy-preview")
@@ -1394,6 +1409,17 @@ fn execute(o: &mut Options) -> Result<(), String> {
         if !o.verdict {
             println!("mesh -> {path}");
         }
+        if o.autopipeline.is_some() {
+            // One carve, every native mesh format: the harness checks all five.
+            let stem = Path::new(path).with_extension("");
+            for ext in ["stl", "obj", "3mf", "step"] {
+                let extra = stem.with_extension(ext).to_string_lossy().into_owned();
+                scripts_rs::io::write_mesh(&extra, &mesh).map_err(|e| format!("ERR: {e}"))?;
+                if !o.verdict {
+                    println!("mesh -> {extra}");
+                }
+            }
+        }
     }
     if let Some(path) = &o.turntable {
         ensure_parent(path)?;
@@ -1877,6 +1903,80 @@ fn a6_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
     serde_json::from_str(json).map_err(|e| format!("gesture harness bad result: {e}"))
 }
 
+const A7_MARKER: &str = "walsySortStacks";
+
+fn a7_contract(root: &Path) -> Result<(), String> {
+    let name = "global_a7_multisort";
+    let path = root.join("tests/global").join(format!("{name}.html"));
+    let source = fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    for pair in [A6_LINKEDIN, A6_GITHUB] {
+        if !source.contains(pair) {
+            return Err(format!("{name} missing exact pair: {pair}"));
+        }
+    }
+    for rel in [
+        "rust/scripts-rs/src/viewer.html",
+        "examples/dancing-dog/viewer.html",
+    ] {
+        let path = root.join(rel);
+        let source = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if !source.contains(A7_MARKER) {
+            return Err(format!("{rel} missing {A7_MARKER}"));
+        }
+    }
+    Ok(())
+}
+
+fn a7_chrome(root: &Path, negative: bool, dir: &Path) -> Result<Value, String> {
+    let chrome = scripts_rs::gate::chrome_path().ok_or("no Chrome binary found (set WALSY_CHROME)")?;
+    let (harness, profile) = if negative {
+        let original = root.join("tests/global/global_a7_multisort.html");
+        let source = fs::read_to_string(&original)
+            .map_err(|e| format!("cannot read {}: {e}", original.display()))?;
+        let shipped = file_url(&root.join("examples/dancing-dog/viewer.html"));
+        let mutated = source
+            .replace("const NEGATIVE = false;", "const NEGATIVE = true;")
+            .replace(
+                "src=\"../../examples/dancing-dog/viewer.html\"",
+                &format!("src=\"{shipped}\""),
+            );
+        let path = dir.join("global_a7_multisort_negative.html");
+        fs::write(&path, mutated).map_err(|e| format!("cannot write negative harness: {e}"))?;
+        (path, dir.join("a7-negative"))
+    } else {
+        (
+            root.join("tests/global/global_a7_multisort.html"),
+            dir.join("a7-positive"),
+        )
+    };
+    fs::create_dir_all(&profile).map_err(|e| format!("cannot create {}: {e}", profile.display()))?;
+    let mut runner = Command::new(&chrome);
+    runner
+        .args([
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--allow-file-access-from-files",
+            "--virtual-time-budget=4000",
+            "--window-size=900,700",
+            "--dump-dom",
+        ])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(file_url(&harness));
+    let output = chrome_run(runner, CHROME_LIMIT)?;
+    let dom = String::from_utf8_lossy(&output.stdout);
+    let json = dom
+        .split_once("<pre id=\"result\">")
+        .and_then(|(_, rest)| rest.split_once("</pre>"))
+        .map(|(json, _)| json)
+        .ok_or("multisort harness did not emit <pre id=\"result\">")?;
+    serde_json::from_str(json).map_err(|e| format!("multisort harness bad result: {e}"))
+}
+
 struct TempDir(PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -1886,6 +1986,7 @@ impl Drop for TempDir {
 
 fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     a6_contract(root)?;
+    a7_contract(root)?;
     let dir = TempDir(std::env::temp_dir().join(format!(
         "walsy-a6-{}-{}",
         std::process::id(),
@@ -1897,10 +1998,12 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
     // The negative arm writes the mutated harness at the temp root before its
     // profile dir exists, and the two arms race; create the root first.
     fs::create_dir_all(&dir.0).map_err(|e| format!("cannot create harness dir: {e}"))?;
-    // Each run owns its Chrome profile dir, so the two pairs never share state.
-    let (positive, negative) = std::thread::scope(|scope| {
+    // Each run owns its Chrome profile dir, so the pairs never share state.
+    let (positive, negative, a7_positive, a7_negative) = std::thread::scope(|scope| {
         let positive = scope.spawn(|| a6_chrome(root, false, &dir.0));
         let negative = scope.spawn(|| a6_chrome(root, true, &dir.0));
+        let a7_positive = scope.spawn(|| a7_chrome(root, false, &dir.0));
+        let a7_negative = scope.spawn(|| a7_chrome(root, true, &dir.0));
         (
             positive
                 .join()
@@ -1908,10 +2011,18 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
             negative
                 .join()
                 .unwrap_or_else(|_| Err("gesture negative: harness thread panicked".into())),
+            a7_positive
+                .join()
+                .unwrap_or_else(|_| Err("multisort positive: harness thread panicked".into())),
+            a7_negative
+                .join()
+                .unwrap_or_else(|_| Err("multisort negative: harness thread panicked".into())),
         )
     });
     let positive = positive?;
     let negative = negative?;
+    let a7_positive = a7_positive?;
+    let a7_negative = a7_negative?;
     log.push_str(&format!(
         "=== global_a6_gesture ===\npositive: {positive}\nnegative: {negative}\n"
     ));
@@ -1943,6 +2054,33 @@ fn html_harnesses(root: &Path, log: &mut String) -> Result<String, String> {
         return Err(format!(
             "gesture negative control did not drift: {negative_drift}px"
         ));
+    }
+    log.push_str(&format!(
+        "=== global_a7_multisort ===\npositive: {a7_positive}\nnegative: {a7_negative}\n"
+    ));
+    for key in [
+        "ok", "loaded", "helper", "order_ok", "contiguous_ok", "single_ok", "linked",
+    ] {
+        if !a7_positive.get(key).and_then(Value::as_bool).unwrap_or(false) {
+            return Err(format!("multisort positive {key} false: {a7_positive}"));
+        }
+    }
+    if a7_positive.get("negative").and_then(Value::as_bool).unwrap_or(true)
+        || a7_positive.get("angles").and_then(Value::as_u64).unwrap_or(0) == 0
+    {
+        return Err(format!(
+            "multisort positive flag or angles invalid: {a7_positive}"
+        ));
+    }
+    if !a7_negative.get("negative").and_then(Value::as_bool).unwrap_or(false)
+        || a7_negative.get("ok").and_then(Value::as_bool).unwrap_or(true)
+        || a7_negative.get("order_ok").and_then(Value::as_bool).unwrap_or(true)
+        || a7_negative
+            .get("contiguous_ok")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    {
+        return Err(format!("multisort negative control failed: {a7_negative}"));
     }
     Ok(format!(
         "gesture NEGATIVE=true -> ok=false, drift {negative_drift}px (positive {drift}px)"
@@ -2245,6 +2383,68 @@ fn write_pipeline_report(dir: &Path, preset: &str, rows: &[PipelineRow], total_u
     Ok(path.display().to_string())
 }
 
+fn artifact3d_rows(dir: &Path, mesh: &str) -> (Vec<PipelineRow>, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut errors = Vec::new();
+    for (name, step) in [
+        ("normals.png", "3d normals"),
+        ("emissive.png", "3d emissive"),
+        ("model.glb", "3d glb"),
+        ("model.stl", "3d stl"),
+        ("model.obj", "3d obj"),
+        ("model.3mf", "3d 3mf"),
+        ("model.step", "3d step"),
+        ("turntable.png", "3d turntable"),
+    ] {
+        let path = dir.join(name);
+        let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if bytes == 0 {
+            errors.push(format!("3D artifact missing or empty: {}", path.display()));
+        }
+        rows.push(PipelineRow {
+            step,
+            command: format!("stat {}", path.display()),
+            elapsed_us: 0,
+            unit: "µs/artifact".into(),
+            evidence: format!("{bytes} B"),
+            status: if bytes > 0 { "PASS" } else { "FAIL" },
+            spawns: 0,
+            entry: "execute",
+        });
+    }
+    let mesh_path = dir.join(mesh);
+    let started = Instant::now();
+    let report = scripts_rs::scene::inspect(&mesh_path.to_string_lossy().into_owned());
+    let elapsed_us = started.elapsed().as_micros();
+    let ok = report
+        .as_ref()
+        .map(|v| v.get("ok").and_then(Value::as_bool).unwrap_or(false))
+        .unwrap_or(false);
+    let body = match &report {
+        Ok(v) => serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string()),
+        Err(e) => json!({ "ok": false, "error": e }).to_string(),
+    };
+    let dest = dir.join("inspect-result.json");
+    let written = fs::write(&dest, format!("{body}\n")).is_ok();
+    if !ok {
+        errors.push(format!("inspect round-trip failed: {body}"));
+    }
+    if !written {
+        errors.push(format!("cannot write {}", dest.display()));
+    }
+    rows.push(PipelineRow {
+        step: "inspect round-trip".into(),
+        command: format!("inspect {}", mesh_path.display()),
+        elapsed_us,
+        unit: "µs/inspect".into(),
+        evidence: format!("{} -> {}", dest.display(), body.replace('\n', " ")),
+        status: if ok && written { "PASS" } else { "FAIL" },
+        spawns: 0,
+        entry: "scene::inspect",
+    });
+    (rows, errors)
+}
+
 fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
     let preset = o.autopipeline.as_deref().ok_or("autopipeline preset missing")?;
     let dir = PathBuf::from(o.autorun.as_deref().ok_or("--walsy-autorun <dir> required")?);
@@ -2277,6 +2477,9 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         entry: "execute",
     }];
     let mut errors: Vec<String> = Vec::new();
+    let (rows_3d, errors_3d) = artifact3d_rows(&dir, "model.glb");
+    rows.extend(rows_3d);
+    errors.extend(errors_3d);
 
     // Distinct pid+angle browser profiles; both renders exercise the same DOM gates.
     let dir_ref = dir.as_path();
@@ -2452,7 +2655,11 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
         elapsed_us: total_us,
         unit: format!("µs/run; {:.3} runs/s", 1_000_000.0 / total_us.max(1) as f64),
         evidence: dir.join("autopipeline-report.md").display().to_string(),
-        status: if errors.is_empty() { "PASS" } else { "FAIL" },
+        status: if errors.is_empty() && rows.iter().all(|r| r.status != "DEFERRED") {
+            "PASS"
+        } else {
+            "FAIL"
+        },
     });
     let report = write_pipeline_report(&dir, preset, &rows, total_us)?;
     println!("autopipeline report -> {report}");
@@ -2462,7 +2669,7 @@ fn autopipeline(o: &Options, execute_us: u128) -> Result<(), String> {
             row.step, row.elapsed_us, row.unit, row.evidence
         );
     }
-    if errors.is_empty() {
+    if errors.is_empty() && rows.iter().all(|r| r.status != "DEFERRED") {
         Ok(())
     } else {
         Err(format!("{}; report: {report}", errors.join("; ")))
@@ -2946,6 +3153,7 @@ mod tests {
     fn a6_harness_contract_and_negative_result_parsing() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         a6_contract(&root).expect("a6 contract");
+        a7_contract(&root).expect("a7 contract");
         let good: Value =
             serde_json::from_str(r#"{"ok":true,"negativeControl":true,"keys":9}"#).unwrap();
         assert!(good.get("ok").and_then(Value::as_bool).unwrap());
@@ -2954,6 +3162,33 @@ mod tests {
         let bad: Value = serde_json::from_str(r#"{"ok":false,"negative":true}"#).unwrap();
         assert!(!bad.get("ok").and_then(Value::as_bool).unwrap());
         assert!(bad.get("negative").and_then(Value::as_bool).unwrap());
+    }
+
+    #[test]
+    #[ignore = "manual: runs two headless Chrome arms"]
+    fn a7_chrome_positive_and_negative_control() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = temp_dir("a7-chrome");
+        let positive = a7_chrome(&root, false, &dir).expect("a7 positive");
+        let negative = a7_chrome(&root, true, &dir).expect("a7 negative");
+        for key in [
+            "ok", "loaded", "helper", "order_ok", "contiguous_ok", "single_ok", "linked",
+        ] {
+            assert!(
+                positive.get(key).and_then(Value::as_bool).unwrap_or(false),
+                "{key} false: {positive}"
+            );
+        }
+        assert!(!positive.get("negative").and_then(Value::as_bool).unwrap_or(true));
+        assert!(negative.get("negative").and_then(Value::as_bool).unwrap_or(false));
+        assert!(!negative.get("ok").and_then(Value::as_bool).unwrap_or(true));
+        assert!(!negative.get("order_ok").and_then(Value::as_bool).unwrap_or(true));
+        assert!(
+            !negative
+                .get("contiguous_ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        );
     }
 
     fn temp_dir(tag: &str) -> PathBuf {

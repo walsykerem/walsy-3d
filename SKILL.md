@@ -6,10 +6,27 @@ disable-model-invocation: true
 ---
 
 # walsy-3d
-**Cold start preset delivery (do this first):** For a prompt naming a preset from `walsy-cli --list-presets`, skip every other section. From the skill root run exactly `bin/walsy-cli --walsy-coldstart <preset> --walsy-autorun <dir>` (source checkout: `env/walsy-cli-target/release/walsy-cli`); HD prompt add `--walsy-hd` (both angle PNGs 1440x1080, sheet/slice detail stays native). Read only `<dir>/autopipeline-report.md`. It already carries every artifact with its byte size and both angle PNG pixel dimensions, so no `ls`, `sips` or `check.png` call is needed. If all rows are PASS, deliver the listed artifacts and stop: no `check.png` inspection, no gate rerun, no source reads. If any row FAIL or the report is missing, report that row and stop.
+
 ## Negative scope
 
 One job only: four flat views → carved horizontal slice strip → verified crisp turn in the target renderer. Rust + HTML only; the shipped toolchain is the sole executable surface. Tool ceiling is the frontmatter `allowed-tools`; never call anything outside it. Out of scope: scene extras, new engines, extra assets, a second render pipeline. No writes outside the artifact chain without approval. Explore flexibly — read the real renderer and source; add no ceremonial scaffolding. Long recipes stay in `references/engines.md`; do not copy them here.
+
+**Cold start preset delivery (do this first):** For a prompt naming a preset from `walsy-cli --list-presets`, skip every other section. `--list-presets` is the source of truth for preset names. From the skill root run exactly `bin/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>` (source checkout: `env/walsy-cli-target/release/walsy-cli`); `--walsy-coldstart` is an alias of `--walsy-pipeline`. HD prompt add `--walsy-hd` (both angle PNGs 1440x1080, sheet/slice detail stays native). Read only `<dir>/autopipeline-report.md`. It already carries every artifact with its byte size and both angle PNG pixel dimensions, so no `ls`, `sips` or `check.png` call is needed. If all rows are PASS, deliver the listed artifacts and stop: no `check.png` inspection, no gate rerun, no source reads. If any row FAIL or the report is missing, report that row and stop.
+
+### Object names to presets
+
+| Prompt object | Preset |
+| --- | --- |
+| apple / elma | `apple` |
+| banana / muz | `banana` |
+| grape / üzüm | `grape` |
+| pear / armut | `pear` |
+| orange / portakal | `orange` |
+| chair / sandalye | `sandalye` |
+| armchair / koltuk | `koltuk` |
+| sword / kılıç | `sword` |
+
+Bag (`çanta`), lantern (`fener`) and tower (`kule`) have no sheet of their own. They were aliases of `koltuk`, `pear` and `sword`; they are not presets. Ask for one of the eight objects above or use `--walsy-shape` for a new object.
 
 ### Keep scope exact
 
@@ -23,18 +40,15 @@ Every step: **entry gate** (inputs present and shaped right) → work → **exit
 
 Whole-job entry gate:
 - Subject + four views, or a prompt/idea; target engine and delivery size known.
-- A supplied sheet that already renders correctly → exit unchanged, no re-carve.
 - `BRIEF.md` written before any other artifact.
 
 Whole-job exit gate:
 - Delivery-size visual check passed; `check.png` and the full turn reviewed.
 - `check` and `verify` both pass (commands in `## Cost and gates`).
 - Per-step cost and skipped work reported.
-- **Never ship a carved stack without render + visual inspection.**
 
 ### Cheap probes
 
-Before any build, generation or export, run these gates in order; a failure stops the step:
 1. `walsy_lint` / `check` command — structural audit.
 2. Open `check.png` — inspect pixels, not file existence.
 3. `diff` artifacts — only intended changes.
@@ -45,8 +59,6 @@ Before any build, generation or export, run these gates in order; a failure stop
 - Nothing turns → stop at one still strip.
 - Supplied sheet turns correctly → exit unchanged.
 - Four views can be drawn or exported → skip image synthesis.
-- A flag fixes orientation or geometry → skip geometry edits.
-- Renderer already handles strips → skip integration changes.
 - Report every discount with the step it skipped.
 
 ### Traps and false positives
@@ -91,21 +103,12 @@ Fixed order, exact names, no ad-hoc renames: `BRIEF.md → specs.json → PLAN.m
 
 - `BRIEF.md`: subject, views, target engine, delivery size, motion.
 - `specs.json`: written by the carve (`--walsy-spec`), never by hand. Keys `title,slices,sliceWidth,sliceHeight,sheet,top,side,front,back,strip,check,viewer,mmPerPx,sliceHeightMm,sliceWidthMm`; drop any earlier estimate and trust these — slice width is the carved silhouette span, unknowable before carving.
-- `PLAN.md`: ordered steps, each with its gate; names only files in this chain.
-- `src/outputs/`: strip PNG, `check.png`, `viewer.html`, engine integration files.
 - Cleanup before exit: remove format/resolution/file residue — stray scales, wrong-size exports, temporary sheets, duplicate viewers, misnamed files.
-- User edits inside a chain file are bracketed by `walsy:user-begin` / `walsy:user-end`; keep them intact. Viewer payload marker `/*__EMBEDDED_STACK__*/null` at `rust/scripts-rs/src/viewer.html:80` stays intact when editing the viewer.
 
 Programmatic output contracts are tied to the `check` / `verify` test scripts below: gate fails on missing key, wrong dimension or missing file; no exceptions.
 
 ## Step 0. Pick the path
 
-```
-What do you have?
-├── Slice strip PNG ────▶ verify contract ▶ Step 3
-├── Sheet ──────────────▶ Step 1 gate ▶ Step 2 ▶ Step 3
-└── Prompt or idea ─────▶ Step 1 ▶ Step 2 ▶ Step 3
-```
 **Entry gate:** `BRIEF.md` exists. In an existing project, read the renderer first: engine, pixel scale, sprite draw/sort order, which objects turn. Fit the strip into that renderer; never add a second canvas or render pipeline.
 
 ## Done when
@@ -200,8 +203,6 @@ for (let z = 0; z < count; z++) {
 }
 ```
 
-Do not guess these:
-
 - **`spacing = 1.0`** screen px at art-pixel scale. **`squash = 0.75`** for angled top-down; 1.0 straight down, <0.6 flattens roofs. Tilting camera: `squash = sin(elevation)`, `spacing = cos(elevation)`.
 - **Rotation centre `(w - 1) * 0.5, (h - 1) * 0.5`** in pixel-index coordinates; the Rust renderer uses the same mid-slice pivot as `(x, y)` centred at `w/2, h/2`. `Math.round(...)` and `Math.floor(...)` are coordinate-convention choices, not different centres: `floor(x + w/2)` indexes pixel `x + (w - 1) * 0.5`. Never mix index and centred coordinates in one transform.
 - **Snap once at the final blit.** Keep bobbing, orbit and child projections in floating-point screen px; round only at the 1-screen-pixel `drawImage` destination (`Math.round(dx), Math.round(dy)`) at integer display `scale`.
@@ -216,8 +217,6 @@ Do not guess these:
 - **Underwater:** Beer-Lambert desaturation toward the water hue; soften or omit hard outlines; heave/pitch/roll from a damped spring-mass response to the wave field.
 - **Articulated strips:** dolphin fluke, manta wings, fish tail, bird wings; frames `f0..fN-1` with identical `(w, h, count)`, same pivot `(w - 1) * 0.5, (h - 1) * 0.5`, Z headroom 18–20 where 12–16 clips, frame chosen by deterministic physical phase.
 - **Spheres:** `R_z = R_xy * sqrt(1 - squash²) / spacing` for an exact circle; store albedo only, apply a world-space terminator at blit; draw ring particles with `y_local < 0` before the stack, `y_local >= 0` after, eclipsing those in the shadow cone.
-
-`references/engines.md` has Canvas, React, Godot, Unity and Phaser recipes. `rust/scripts-rs/src/viewer.html` is the web reference.
 
 ### When motion leaves a trace
 
@@ -239,7 +238,6 @@ Readability is the test, not a style mandate. On tiny sprites, RotSprite is an e
 
 - **Cost visibility:** report per-step cost and what was skipped. Cheap probes first; expensive work last.
 - **Approval gate:** image generation, dense re-carve, batch exports, installs and writes outside the chain require approval before starting.
-- **Hard gates:** before any irreversible or expensive step and before the final report, confirm the gate evidence; stop and ask if missing. A verdict never replaces a real check. **Speedup evidence:** if `do-fast-with-same-language` is used, report CPU share and per-unit cost (µs/item or µs/KB), not raw ms; projected gain = `share × (1 − 1/speedup)`, and below ~1% share call it a micro-optimization and stop.
 - **Trust results, not logs:** trust result artifacts, not log text. Never re-run a passing gate; re-run only if the artifact changed. **Lint self-audit:** after edits run both commands below; fix the cause, then re-run only if the artifact changed.
 ```
 cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- check
@@ -247,7 +245,7 @@ cargo run --offline --quiet --manifest-path rust/lint-skill/Cargo.toml -- verify
 ```
 Fast path: the shipped `bin/walsy-cli` (sources in `rust/cli/`, std-only) runs `--walsy-flags` or `--walsy-verify`, and the sibling `bin/lint-skill check`/`verify`; `--walsy-gates` and `--walsy-pipeline <preset> --walsy-autorun <dir>` need the full repo checkout (app `rust/` sources and tests). Modes, env and measured gains in `references/cli.md`.
 ## Delivery contract
-- Prompt = object name + style intent → one preset from `walsy-cli --list-presets`, no new preset. From skill root: `bin/walsy-cli --walsy-coldstart <preset> --walsy-autorun <dir>` (HD prompt adds `--walsy-hd` for 1440x1080 angle PNGs, output size only) (source checkout: `env/walsy-cli-target/release/walsy-cli`). After any source/build change, run one throwaway autopipeline first to warm the gate cache; a timed run needs warm release binaries AND warm gate cache, no cold build/install/edit inside it. Deliver `<dir>/slices.png`, `check.png`, `viewer.html`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log`, `lint-check.log`, `lint-verify.log`, `autopipeline-report.md`. Quality: agreement ≥0.6, strict exit 3 on `ERR: strict: ...`; both Chrome angles, negative control, tests and lint check/verify pass. Timing evidence: `<dir>/autopipeline-report.md` separates first image time from total run time; report both from that report for the run you performed. Do not assert a fixed total-time budget or a fixed baseline number here.
+- Prompt = object name + style intent → one preset from `walsy-cli --list-presets`, no new preset. From skill root: `bin/walsy-cli --walsy-pipeline <preset> --walsy-autorun <dir>` (HD prompt adds `--walsy-hd` for 1440x1080 angle PNGs, output size only) (source checkout: `env/walsy-cli-target/release/walsy-cli`). After any source/build change, run one throwaway autopipeline first to warm the gate cache; a timed run needs warm release binaries AND warm gate cache, no cold build/install/edit inside it. Deliver `<dir>/slices.png`, `check.png`, `viewer.html`, `<preset>-angle-20.png`, `<preset>-angle-115.png`, `negative-control.txt`, `tests.log`, `lint-check.log`, `lint-verify.log`, `autopipeline-report.md`. Quality: agreement ≥0.6, strict exit 3 on `ERR: strict: ...`; both Chrome angles, negative control, tests and lint check/verify pass. Timing evidence: `<dir>/autopipeline-report.md` separates first image time from total run time; report both from that report for the run you performed. Do not assert a fixed total-time budget or a fixed baseline number here.
 ## MCP server
 Rust stdio server at `rust/mcp/src/main.rs`. The installed skill ships prebuilt `bin/walsy-mcp`, `bin/views_to_slices`, `bin/lint-skill` and `bin/walsy-cli`; `mcp/opencode.json.example` points at the MCP binaries through `{env:WALSY_SKILL_DIR}`. After a source change rebuild `rust/mcp`, `rust/app`, `rust/lint-skill` and `rust/cli` with `--offline --release`, copy the four binaries into `bin/`, then restart the client. Use MCP (`walsy-3d` server) for repeated calls and CLI (`views_to_slices`) for one-offs. Arguments are tool-specific, not CLI mirrors; results are short text summaries with output paths and byte sizes, and `walsy_carve` returns the strip image inline while `walsy_preview` returns the check-sheet image inline.
 
