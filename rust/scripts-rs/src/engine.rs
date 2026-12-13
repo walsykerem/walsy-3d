@@ -991,11 +991,20 @@ fn assemble(views: &[Plane; 4], shade: f64, round: bool) -> Block {
     let (top, side, front, back) = (&views[0], &views[1], &views[2], &views[3]);
     let (length, width, depth) = (top.rows, top.cols, side.rows);
     let mut occupied = vec![false; depth * length * width];
+    // Reused per slice: these buffers were reallocated on every layer, which
+    // dominated the assembly of a deep carve.
+    let mut along = vec![false; length];
+    let mut across = vec![false; width];
+    let mut ys: Vec<usize> = Vec::with_capacity(length);
+    let mut xs: Vec<usize> = Vec::with_capacity(width);
+    let mut nearest: [Vec<usize>; 4] =
+        std::array::from_fn(|_| vec![0usize; length * width]);
+    let mut above = vec![false; length * width];
+    let mut close_above = vec![false; length * width];
+    let mut spread = vec![false; length * width];
     for z in 0..depth {
         let row = depth - 1 - z;
         let base = z * length * width;
-        let mut along = vec![false; length];
-        let mut across = vec![false; width];
         for y in 0..length {
             along[y] = solid(side, row, y);
         }
@@ -1008,8 +1017,10 @@ fn assemble(views: &[Plane; 4], shade: f64, round: bool) -> Block {
             }
         }
         if round {
-            let ys: Vec<usize> = along.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i).collect();
-            let xs: Vec<usize> = across.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i).collect();
+            ys.clear();
+            ys.extend(along.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i));
+            xs.clear();
+            xs.extend(across.iter().enumerate().filter(|(_, v)| **v).map(|(i, _)| i));
             if !ys.is_empty() && !xs.is_empty() {
                 let (y0, y1) = (ys[0], *ys.last().unwrap());
                 let (x0, x1) = (xs[0], *xs.last().unwrap());
@@ -1033,21 +1044,14 @@ fn assemble(views: &[Plane; 4], shade: f64, round: bool) -> Block {
     }
 
     let mut volume = Block::new(depth, length, width);
-    let mut above_mask = vec![false; length * width];
     for z in (0..depth).rev() {
         let row = depth - 1 - z;
-        let above = above_mask.clone();
         let base = z * length * width;
         let slice = &occupied[base..base + length * width];
-        for i in 0..above_mask.len() {
-            above_mask[i] |= slice[i];
-        }
         if !slice.iter().any(|v| *v) {
+            // An empty layer changes nothing for the layers below it.
             continue;
         }
-
-        let mut nearest: [Vec<usize>; 4] =
-            std::array::from_fn(|_| vec![0usize; length * width]);
         for y in 0..length {
             let mut empty_left = -1i64;
             let mut empty_right = width as i64;
@@ -1085,19 +1089,24 @@ fn assemble(views: &[Plane; 4], shade: f64, round: bool) -> Block {
             }
         }
 
-        let mut close_above = vec![false; length * width];
-        for dy in 0usize..5 {
-            for dx in 0usize..5 {
-                for y in 0..length {
-                    for x in 0..width {
-                        let py = y as i64 + dy as i64 - 2;
-                        let px = x as i64 + dx as i64 - 2;
-                        if py >= 0 && py < length as i64 && px >= 0 && px < width as i64 {
-                            close_above[y * width + x] |=
-                                above[py as usize * width + px as usize];
-                        }
-                    }
-                }
+        // The 5x5 dilation is a box OR, so a horizontal then a vertical pass
+        // gives the same mask in ten visits per pixel instead of twenty-five.
+        for y in 0..length {
+            let line = y * width;
+            for x in 0..width {
+                let lo = x.saturating_sub(2);
+                let hi = (x + 2).min(width - 1);
+                spread[line + x] = above[line + lo..=line + hi].iter().any(|v| *v);
+            }
+        }
+        for x in 0..width {
+            for y in 0..length {
+                let lo = y.saturating_sub(2);
+                let hi = (y + 2).min(length - 1);
+                close_above[y * width + x] = spread[lo * width + x..=hi * width + x]
+                    .iter()
+                    .step_by(width)
+                    .any(|v| *v);
             }
         }
 
@@ -1151,6 +1160,9 @@ fn assemble(views: &[Plane; 4], shade: f64, round: bool) -> Block {
                 }
                 volume.put(z, y, x, [rgb[0], rgb[1], rgb[2], 255]);
             }
+        }
+        for i in 0..above.len() {
+            above[i] |= slice[i];
         }
     }
     volume
