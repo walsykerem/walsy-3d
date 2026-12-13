@@ -36,7 +36,7 @@ elif [ "$(sh "$reader" valid-jsonl "$cold")" != 1 ]; then
 elif [ "$(sh "$reader" has-preset "$cold" apple)" != 1 ]; then
   err "apple: missing"
 else
-  for field in artifacts_ok quality_ok cli_ok verdict_ok report_ok quality_pass; do
+  for field in artifacts_ok quality_ok cli_ok verdict_ok report_ok; do
     check_ok_field apple "$field" "$cold"
   done
   fail=$(sh "$reader" preset-field apple fail "$cold" 0)

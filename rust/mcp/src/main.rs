@@ -299,7 +299,7 @@ fn tools() -> Vec<Value> {
                 "properties": {
                     "sheet": {"type": "string", "description": "Path to the four-view sheet image"},
                     "out": {"type": "string", "description": "Path for the carved slice strip"},
-                    "compose": {"type": "string", "enum": ["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"], "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
+                    "compose": {"type": "string", "enum": scripts_rs::compose::PRESETS, "description": "Generate a named four-view sheet before carving; pass \"-\" for sheet"},
                     "shape": {"type": "string", "description": "Path to a plain-text shape spec (view/poly/rect/line/circle/ellipse, see SKILL.md) that draws the four-view sheet before carving; pass \"-\" for sheet"},
                     "shape_text": {"type": "string", "description": "Plain-text shape spec sent on stdin; draws the four-view sheet and carves in one call. Pass \"-\" for sheet. Do not combine with shape"},
                     "order": {"type": "string", "enum": ["auto", "reading"]},

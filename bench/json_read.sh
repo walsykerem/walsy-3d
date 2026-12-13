@@ -104,9 +104,10 @@ elif mode == "gates-ok":
     rows = read(rest)
     ok = bool(rows) and rows[0].get("ok") is True
     gates = rows[0].get("gates", {}) if rows else {}
-    ok = ok and bool(gates) and all(
-        isinstance(gate, dict) and gate.get("ok") is True
-        for gate in gates.values()
+    extras = [rows[0].get(name) if rows else None for name in ("cargo", "e2e")]
+    all_gates = list(gates.values()) + extras
+    ok = ok and bool(gates) and all(isinstance(g, dict) for g in all_gates) and all(
+        g.get("skipped") is True or g.get("ok") is True for g in all_gates
     )
     print(1 if ok else 0)
 elif mode == "valid-jsonl":

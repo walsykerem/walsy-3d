@@ -162,7 +162,7 @@ fn global_t11_binary_carve_schema_matches_the_helper_contract() {
     assert_eq!(schema["properties"]["slices"]["maximum"], 128);
     assert_eq!(
         schema["properties"]["compose"]["enum"],
-        json!(["apple", "banana", "grape", "koltuk", "orange", "pear", "sandalye", "sword"])
+        json!(scripts_rs::compose::PRESETS)
     );
     assert_eq!(schema["properties"]["mm_per_px"]["type"], "number");
     for (name, min, max) in [("size", 64, 2048), ("posterize", 2, 255), ("quantize", 1, 256)] {

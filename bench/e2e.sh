@@ -22,6 +22,7 @@ if [ -n "${WALSY_CLI:-}" ]; then
   esac
 else
   for candidate in \
+    "${WALSY_BIN_DIR:-/nonexistent}/walsy-cli" \
     "${CARGO_TARGET_DIR:-/nonexistent}/release/walsy-cli" \
     "$root/env/walsy-cli-target/release/walsy-cli" \
     "$root/rust/cli/target/release/walsy-cli" \
@@ -38,6 +39,7 @@ fi
 app=
 for candidate in \
   "${WALSY_CLI:-/nonexistent}" \
+  "${WALSY_BIN_DIR:-/nonexistent}/views_to_slices" \
   "${cli%/*}/views_to_slices" \
   "${CARGO_TARGET_DIR:-/nonexistent}/release/views_to_slices" \
   "$root/env/walsy-cli-target/release/views_to_slices" \
@@ -92,7 +94,8 @@ dims_of() {
   printf '%s' "$d"
 }
 
-base=${E2E_OUT:-$root/bench/e2e-out}
+base=${E2E_OUT:-${E2E_CACHE_DIR:+$E2E_CACHE_DIR/e2e-out}}
+base=${base:-$root/bench/e2e-out}
 if ! mkdir -p "$base" 2>/dev/null; then
   base=$(mktemp -d "${TMPDIR:-/tmp}/walsy-e2e.XXXXXX") || die 'cannot create out dir'
 fi
@@ -100,6 +103,25 @@ mkdir -p "$(dirname -- "$results")" || die "cannot create $(dirname -- "$results
 commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)
 [ -n "$commit" ] || commit=-
 host=$(uname -s)-$(uname -m)
+overall=0
+
+listed=$("$cli" --list-presets)
+for preset in $presets; do
+  found=0
+  for name in $listed; do
+    [ "$preset" = "$name" ] && found=1
+  done
+  [ "$found" -eq 1 ] || die "preset $preset missing from CLI --list-presets"
+done
+if [ "$#" -eq 0 ]; then
+  expected=$(printf '%s\n' $presets)
+  [ "$listed" = "$expected" ] || die "preset list disagrees with CLI"
+fi
+
+"$cli" --walsy-gates > "$base/prewarm-gates.log" 2>&1 || {
+  cat "$base/prewarm-gates.log" >&2
+  exit 1
+}
 
 for preset in $presets; do
   dir=$(mktemp -d "$base/${preset}.XXXXXX") || die "cannot create out dir for $preset"
@@ -114,7 +136,9 @@ for preset in $presets; do
   }
 
   start=$(now_ms)
+  deadline=$(( start + contract_ms + 5000 ))
   visual_ms=0
+  expired=0
   "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
   while :; do
@@ -124,8 +148,12 @@ for preset in $presets; do
     fi
     if ready; then break; fi
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    if [ "$(now_ms)" -ge "$deadline" ]; then expired=1; break; fi
     sleep 0.05
   done
+  if [ "$expired" -eq 1 ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+  fi
   if wait "$pid"; then cli_ok=1; else cli_ok=0; fi
 
   artifacts_ok=1
@@ -200,6 +228,7 @@ for preset in $presets; do
     delivered=1
   fi
   fail=$late
+  [ "$fail" -eq 0 ] || overall=1
 
   stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf '{"ts":"%s","commit":"%s","host":"%s","tool":"walsy-cli","preset":"%s","elapsed_ms":%s,"visual_ms":%s,"contract_ms":%s,"delivered":%s,"fail":%s,"late":%s,"artifacts_ok":%s,"quality_ok":%s,"verdict_ok":%s,"cli_ok":%s,"report_ok":%s,"slices_bytes":%s,"check_bytes":%s,"viewer_bytes":%s,"angle20_bytes":%s,"angle115_bytes":%s,"negative_control_bytes":%s,"tests_log_bytes":%s,"report_bytes":%s,"specs_bytes":%s,"slices_png_w":%s,"slices_png_h":%s,"check_w":%s,"check_h":%s,"angle20_w":%s,"angle20_h":%s,"angle115_w":%s,"angle115_h":%s,"slices":%s,"slice_w":%s,"slice_h":%s,"strip_bytes":%s,"verdict_strip_bytes":%s,"agreement":%s,"out":"%s"}\n' \
@@ -217,3 +246,4 @@ for preset in $presets; do
 done
 
 printf 'bench/e2e: %s lines in %s\n' "$(grep -c '' "$results")" "$results"
+[ "$overall" -eq 0 ] || exit 1

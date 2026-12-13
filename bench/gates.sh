@@ -291,8 +291,14 @@ def e2e_gate():
             out = subprocess.run(["sh", READER, "rows", jsonl],
                                  stdout=subprocess.PIPE, text=True)
             rows = [json.loads(line) for line in out.stdout.splitlines() if line]
-        failed = [r.get("preset") for r in rows
-                  if not (r.get("quality_ok") == 1 or r.get("quality_ok") is True)]
+        def truthy(value):
+            return value == 1 or value is True
+
+        failed = [r.get("preset") for r in rows if not (
+            truthy(r.get("delivered")) and truthy(r.get("artifacts_ok"))
+            and truthy(r.get("quality_ok")) and truthy(r.get("cli_ok"))
+            and truthy(r.get("report_ok")) and not truthy(r.get("fail"))
+        )]
         ok = proc.returncode == 0 and bool(rows) and not failed
         detail = {
             "quality_pass": not failed,

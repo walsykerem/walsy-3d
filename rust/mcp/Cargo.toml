@@ -10,6 +10,7 @@ description = "Minimal MCP stdio server for walsy-3d workflows"
 # `arbitrary_precision` keeps request ids byte-exact on the way back, so an
 # int64 id above 2^53 is not re-encoded as a float the client cannot match.
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+scripts-rs = { path = "../scripts-rs" }
 
 [profile.release]
 # Thin LTO + 16 CGUs: clean release build 46s -> 28s, slice dimensions and agreement values unchanged.
