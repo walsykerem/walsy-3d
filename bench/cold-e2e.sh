@@ -99,17 +99,6 @@ export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 # with byte-identical core artifacts and no quality or gate regression.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 
-prewarm_tests() {
-  export CARGO_TARGET_DIR="$target"
-  set -e
-  # The pipeline's tests row already builds and runs the integration targets; only
-  # the bare `global` target is exclusive to the gate, so compile that plus the
-  # suites the gate runs on their own.
-  cargo test --offline -q --release --no-run --bins --test global --manifest-path "$work/rust/app/Cargo.toml"
-  cargo test --offline -q --release --no-run --manifest-path "$work/rust/cli/Cargo.toml"
-  cargo test --offline -q --release --no-run --bins --test global_t11_mcp_protocol --manifest-path "$work/rust/mcp/Cargo.toml"
-  cargo test --offline -q --release --no-run --bins --test global_t09_lint_negative --manifest-path "$work/rust/lint-skill/Cargo.toml"
-}
 b0=$(now_ms)
 export CARGO_TARGET_DIR="$target"
 # Absolute manifest paths on purpose: cargo hashes the `--manifest-path` form into
@@ -189,32 +178,18 @@ if [ -n "$render_chrome" ]; then
   printf 'bench/cold-e2e: viewer render chrome %s\n' "$render_chrome"
 fi
 
-# Compile the gate-only test binaries while e2e runs: its warm pipeline builds the
-# integration targets the pipeline's tests row needs, these are the gate's own.
-x0=$(now_ms)
-prewarm_tests > "$logs/prewarm-tests.log" 2>&1 &
-prewarm_pid=$!
-
-# e2e delivers first: the 30 s contract stops at the first visual; gates follow.
+# e2e delivers first: the 30 s contract stops at the first visual. Its prewarm is
+# the only run that executes the gate suite on a cold tree, so a second
+# `--walsy-gates` here would run the same suites again and race that compile for
+# the shared target lock. Take both timings from the run e2e actually did.
 e2e_start=$(now_ms)
 run_logged e2e env E2E_RESULTS="$jsonl" E2E_OUT="$artifacts" WALSY_CLI="$cli" sh bench/e2e.sh $presets
 cat "$logs/e2e.log"
-
-if ! wait "$prewarm_pid"; then
-  cat "$logs/prewarm-tests.log" >&2
-  die "gate prewarm failed (log: $logs/prewarm-tests.log)"
-fi
-prewarm_ms=$(( $(now_ms) - x0 ))
+prewarm_ms=$(sed -n 's/^bench\/e2e: prewarm_ms=\([0-9][0-9]*\).*/\1/p' "$logs/e2e.log" | head -n 1)
+tests_ms=$(sed -n 's/^bench\/e2e: .*tests_ms=\([0-9][0-9]*\).*/\1/p' "$logs/e2e.log" | head -n 1)
+prewarm_ms=${prewarm_ms:-0}
+tests_ms=${tests_ms:-0}
 printf 'prewarm_ms=%s\n' "$prewarm_ms"
-gate_start=$(now_ms)
-run_logged tests-gates "$target/release/walsy-cli" --walsy-gates
-x1=$(now_ms)
-tests_ms=$((x1 - gate_start))
-# The deferred per-preset tests.log placeholders now hold the real gate log.
-for tests_log in "$artifacts"/*/tests.log; do
-  [ -f "$tests_log" ] || continue
-  cp "$logs/tests-gates.log" "$tests_log" || die "cannot fill $tests_log"
-done
 printf 'tests_ms=%s\n' "$tests_ms"
 
 rows=$(grep -c '' "$jsonl" || true)

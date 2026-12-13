@@ -137,10 +137,15 @@ fi
 warm=$(mktemp -d "$base/prewarm.XXXXXX") || die 'cannot create prewarm dir'
 first=
 for preset in $presets; do first=$preset; break; done
+pw0=$(now_ms)
 "$cli" --walsy-pipeline "$first" --walsy-hd --walsy-autorun "$warm" > "$base/prewarm.log" 2>&1 || {
   cat "$base/prewarm.log" >&2
   exit 1
 }
+# This is the only run that pays the gate suite on a cold tree; report what it cost
+# so a caller (bench/cold-e2e.sh) does not have to run the gate a second time.
+prow_us=$(awk -F'|' '/^\| tests /{gsub(/[^0-9]/,"",$4); print $4; exit}' "$warm/autopipeline-report.md" 2>/dev/null || true)
+printf 'bench/e2e: prewarm_ms=%s tests_ms=%s\n' $(( $(now_ms) - pw0 )) $(( ${prow_us:-0} / 1000 ))
 rm -rf "$warm"
 
 for preset in $presets; do
@@ -158,13 +163,20 @@ for preset in $presets; do
   start=$(now_ms)
   deadline=$(( start + contract_ms + 5000 ))
   visual_ms=0
+  last_dim=0
   expired=0
   "$cli" --walsy-pipeline "$preset" --walsy-hd --walsy-autorun "$dir" > "$dir/pipeline.log" 2>&1 &
   pid=$!
   while :; do
     if [ "$visual_ms" -eq 0 ] && [ -s "$dir/$angle20_name" ]; then
-      vd=$(dims_of "$dir/$angle20_name")
-      if [ "${vd% *}" -gt 0 ]; then visual_ms=$(( $(now_ms) - start )); fi
+      # png_dim forks od+tail+od (~10 ms); a partial PNG only needs rechecking
+      # five times a second, not every 50 ms poll.
+      t=$(now_ms)
+      if [ $((t - last_dim)) -ge 200 ]; then
+        last_dim=$t
+        vd=$(dims_of "$dir/$angle20_name")
+        if [ "${vd% *}" -gt 0 ]; then visual_ms=$(( t - start )); fi
+      fi
     fi
     if ready; then break; fi
     if ! kill -0 "$pid" 2>/dev/null; then break; fi

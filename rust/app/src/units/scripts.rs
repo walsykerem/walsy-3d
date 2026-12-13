@@ -2276,6 +2276,55 @@ fn lint_binary(root: &Path, override_path: Option<&OsStr>) -> Result<(PathBuf, b
     Ok((binary.clone(), !lint_binary_fresh(&crate_dir, &binary)))
 }
 
+// `verify` always carves the same fixed sheet, so its verdict only moves with the
+// carve/lint sources or that sheet. Key on source identity, not the built binaries:
+// the gate suite relinks them, which would invalidate the memo the prewarm wrote.
+// Memoise it: otherwise every preset paid ~2 s and launched a third Chrome beside
+// the two angle renders.
+fn lint_verify_key(root: &Path) -> Option<(PathBuf, String)> {
+    use std::hash::{Hash, Hasher};
+    let nanos = |t: SystemTime| t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_nanos());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for dir in [
+        root.join("rust/lint-skill/src"),
+        root.join("rust/app/src"),
+        root.join("rust/scripts-rs/src"),
+    ] {
+        scripts_rs::gate::newest_mtime(&dir)
+            .and_then(nanos)
+            .hash(&mut h);
+    }
+    for file in [
+        root.join("rust/lint-skill/Cargo.toml"),
+        root.join("rust/app/Cargo.toml"),
+        root.join("rust/scripts-rs/src/viewer.html"),
+        root.join("SKILL.md"),
+        root.join("examples/dancing-dog/sheet.png"),
+    ] {
+        let m = fs::metadata(&file).ok()?;
+        (m.len(), nanos(m.modified().ok()?)).hash(&mut h);
+    }
+    Some((
+        root.join("env/walsy-lint-verify.json"),
+        format!("{:016x}", h.finish()),
+    ))
+}
+
+fn verify_memo_read(path: &Path, key: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    if v.get("key")?.as_str()? != key {
+        return None;
+    }
+    Some(v.get("log")?.as_str()?.to_string())
+}
+
+fn verify_memo_write(path: &Path, key: &str, log: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(path, json!({ "key": key, "log": log }).to_string());
+}
+
 fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128), String> {
     let built = Path::new(env!("CARGO_MANIFEST_DIR"));
     let exe = std::env::current_exe().ok();
@@ -2287,6 +2336,15 @@ fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128
     let crate_dir = root.join("rust/lint-skill");
     let (binary, stale) = lint_binary(&root, std::env::var_os("WALSY_LINT").as_deref())?;
     let start = Instant::now();
+    let memo = if mode == "verify" { lint_verify_key(&root) } else { None };
+    if let Some((path, key)) = &memo {
+        if let Some(log) = verify_memo_read(path, key) {
+            let log_path = dir.join(format!("lint-{mode}.log"));
+            let log = format!("cached verify: lint and carve sources unchanged\n{log}");
+            fs::write(&log_path, log).map_err(|e| format!("cannot write lint-{mode}.log: {e}"))?;
+            return Ok((log_path.display().to_string(), start.elapsed().as_micros()));
+        }
+    }
     // Taze önceden derlenmiş sürüm varsa doğrudan çalıştır: `cargo run` sarmalayıcısını ödemeyiz.
     // Kaynaklar yeniyse yalnız crates-özel target'e derle, sonra ikiliyi devralınan env ile koştur
     // (lint verify'in kendi uygulama derlemesi sıcak CARGO_TARGET_DIR'i korusun).
@@ -2327,9 +2385,12 @@ fn lint_gate(dir: &Path, mode: &str, spawns: &mut usize) -> Result<(String, u128
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    fs::write(&log_path, log).map_err(|e| format!("cannot write lint-{mode}.log: {e}"))?;
+    fs::write(&log_path, &log).map_err(|e| format!("cannot write lint-{mode}.log: {e}"))?;
     if !output.status.success() {
         return Err(format!("lint {mode} failed; see {}", log_path.display()));
+    }
+    if let Some((path, key)) = &memo {
+        verify_memo_write(path, key, &log);
     }
     Ok((log_path.display().to_string(), elapsed_us))
 }

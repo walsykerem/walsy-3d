@@ -732,11 +732,12 @@ fn check(override_md: Option<&str>) -> i32 {
     for dir in SKILL_TREE_DIRS {
         walk(&root.join(dir), &mut files, &mut missing);
     }
-    if files
+    for path in files
         .iter()
-        .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("py")))
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("py")))
     {
-        missing.push("forbidden .py file in skill tree".to_string());
+        let rel = path.strip_prefix(&root).unwrap_or(path);
+        missing.push(format!("forbidden .py file in skill tree: {}", rel.display()));
     }
     if files.iter().any(|p| p.to_string_lossy().contains("slice-bridge")) {
         missing.push("forbidden slice-bridge in skill tree".to_string());

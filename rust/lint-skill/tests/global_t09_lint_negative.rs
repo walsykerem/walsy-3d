@@ -231,7 +231,10 @@ fn negative_control_mutated_valid_fixture_fails_exactly() {
 fn forbidden_py_in_skill_tree_fails() {
     let out = run_with(VALID, &[("tests/tool.py", "")]);
     assert!(!out.status.success());
-    assert_eq!(stdout(&out), "CHECK FAIL\n- forbidden .py file in skill tree\n");
+    assert_eq!(
+        stdout(&out),
+        "CHECK FAIL\n- forbidden .py file in skill tree: tests/tool.py\n"
+    );
 }
 
 #[test]
@@ -388,7 +391,7 @@ fn uppercase_py_extension_fails() {
     let out = run_with(VALID, &[("tests/tool.PY", "")]);
     assert_eq!(
         stdout(&out),
-        "CHECK FAIL\n- forbidden .py file in skill tree\n",
+        "CHECK FAIL\n- forbidden .py file in skill tree: tests/tool.PY\n",
         "{}",
         stdout(&out)
     );
